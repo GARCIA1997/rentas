@@ -116,6 +116,17 @@ export const update = async (req, res, next) => {
   }
 };
 
+export const updateWhatsAppConsent = async (req, res, next) => {
+  try {
+    if (typeof req.body.optIn !== 'boolean') {
+      return res.status(422).json({ errors: [{ msg: 'optIn must be a boolean' }] });
+    }
+    res.json(await tenantService.setWhatsAppConsent(req.params.id, req.body.optIn));
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const remove = async (req, res, next) => {
   try {
     await tenantService.deleteTenant(req.params.id);

@@ -1,5 +1,7 @@
 import { prisma } from '../db/prisma.js';
 import { sendPushToUsers } from './pushService.js';
+import { enqueue } from '../whatsapp/outbox.js';
+import { reportUpdateMessage } from '../whatsapp/messages.js';
 
 const STATUS_LABELS = {
   REPORTED: 'Reportado',
@@ -25,6 +27,13 @@ const notify = async (userIds, notificationType, message, url) => {
   });
   await sendPushToUsers(userIds, { title: 'KsaRed', body: message, url });
 };
+
+// Por WhatsApp sí se llega al inquilino que todavía no tiene cuenta en la app. El aviso ya
+// está guardado en el hilo: si encolar falla, no se le devuelve un error al admin.
+const notifyTenantByWhatsApp = (report, eventId, text) =>
+  enqueue([
+    reportUpdateMessage({ tenantId: report.tenantId, tenant: report.tenant, reportId: report.id, eventId, text }),
+  ]).catch((err) => console.error('No se pudo encolar el aviso de reporte por WhatsApp:', err));
 
 const messageInclude = {
   sender: { select: { id: true, firstName: true, lastName: true, role: true } },
@@ -192,6 +201,7 @@ export const addAdminMessage = async (reportId, senderId, body) => {
       tenantReportUrl(reportId)
     );
   }
+  await notifyTenantByWhatsApp(report, message.id, `el administrador respondió tu reporte: ${message.body}`);
 
   return message;
 };
@@ -217,6 +227,13 @@ export const updateReportStatus = async (id, status) => {
       'REPORT_STATUS_CHANGED',
       `Tu reporte cambió de estatus a: ${STATUS_LABELS[status]}`,
       tenantReportUrl(id)
+    );
+  }
+  if (status !== report.status) {
+    await notifyTenantByWhatsApp(
+      report,
+      `${id}:${updated.updatedAt.toISOString()}`,
+      `tu reporte cambió de estatus a: ${STATUS_LABELS[status]}.`
     );
   }
 

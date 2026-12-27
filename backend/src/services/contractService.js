@@ -6,6 +6,8 @@ import { calculateSuggestedRent, isContractRenewalEligible } from '../utils/rent
 import { checkStatutoryCompliance } from '../db/legalFramework.js';
 import { mexicoToday } from '../utils/mexicoDate.js';
 import { notifyAdmins } from './notificationService.js';
+import { enqueue } from '../whatsapp/outbox.js';
+import { contractSignedMessage, isBackfilled } from '../whatsapp/messages.js';
 
 const UPLOADS_DIR = path.join(process.cwd(), 'uploads', 'contracts');
 
@@ -348,6 +350,10 @@ export const markAsSigned = async (id, signedDigitallyPhone, includeDeposit = tr
     });
 
     await tx.property.update({ where: { id: contract.propertyId }, data: { status: 'OCUPADA' } });
+
+    if (!isBackfilled(signed.startDate, signed.signedAt)) {
+      await enqueue([contractSignedMessage(signed)], tx);
+    }
 
     return signed;
   });

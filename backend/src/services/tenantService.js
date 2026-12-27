@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { prisma } from '../db/prisma.js';
 import { normalizeIneImageForStorage } from './imagePreprocessor.js';
+import { optOut } from '../whatsapp/outbox.js';
 
 const UPLOADS_DIR = path.join(process.cwd(), 'uploads', 'tenants');
 
@@ -64,6 +65,17 @@ export const createTenant = async (data) => {
       ineCic: data.ineCic,
     },
   });
+};
+
+// Registra que el inquilino autorizó (o retiró) los avisos por WhatsApp.
+export const setWhatsAppConsent = async (id, optIn) => {
+  const tenant = await getTenant(id);
+  if (optIn && !tenant.phone) {
+    throw { status: 400, message: 'Registra primero el teléfono del inquilino' };
+  }
+  if (optIn) await prisma.tenant.update({ where: { id }, data: { whatsappOptInAt: tenant.whatsappOptInAt ?? new Date() } });
+  else await optOut([id]);
+  return getTenant(id);
 };
 
 export const updateTenant = async (id, data) => {

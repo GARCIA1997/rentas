@@ -195,6 +195,7 @@ export interface Tenant {
   ineCic?: string | null;
   ineFrontUrl?: string | null;
   ineBackUrl?: string | null;
+  whatsappOptInAt?: string | null;
   createdAt: string;
   updatedAt: string;
   contracts?: TenantActiveContract[];
@@ -242,6 +243,8 @@ export const tenantsApi = {
     apiCall(`/api/tenants/${id}`, { method: 'PUT', body: JSON.stringify(data), token }),
   remove: (id: string, token: string) => apiCall(`/api/tenants/${id}`, { method: 'DELETE', token }),
   ineImageUrl: (tenantId: string, side: 'front' | 'back') => `${API_URL}/api/tenants/${tenantId}/ine-${side}`,
+  setWhatsAppConsent: (id: string, optIn: boolean, token: string) =>
+    apiCall(`/api/tenants/${id}/whatsapp-consent`, { method: 'PUT', body: JSON.stringify({ optIn }), token }) as Promise<Tenant>,
   getReports: (tenantId: string, token: string) =>
     apiCall(`/api/tenants/${tenantId}/reports`, { token }) as Promise<MaintenanceReport[]>,
 };
@@ -497,6 +500,8 @@ export interface RentPayment {
   // Sólo en el detalle (GET /rent-payments/:id) y en el portal del inquilino.
   transactions?: PaymentTransaction[];
   suggestedLateFee?: { amount: number; months: number; percentage: number } | null;
+  /** Sólo en la respuesta que liquida el pago: el worker ya tiene el recibo en cola. */
+  whatsappQueued?: boolean;
 }
 
 export interface RentPaymentInput {
@@ -735,6 +740,46 @@ export async function shareReceiptOnWhatsApp(payment: RentPayment, token: string
 
   return 'fallback';
 }
+
+// ---- WhatsApp (envío automático) ----
+
+export interface WhatsAppStatus {
+  workerOnline: boolean;
+  isBusy: boolean;
+  enabled: boolean;
+  status: 'UNLINKED' | 'PAIRING' | 'CONNECTING' | 'CONNECTED' | 'LOGGED_OUT' | 'BLOCKED';
+  phone: string | null;
+  pairingCode: string | null;
+  qrImage: string | null;
+  lastError: string | null;
+  authorizedTenants: number;
+  pending: number;
+}
+
+export interface WhatsAppMessage {
+  id: string;
+  kind: 'PAYMENT_UPCOMING' | 'PAYMENT_OVERDUE' | 'PAYMENT_RECEIPT' | 'CONTRACT_SIGNED' | 'CONTRACT_EXPIRING' | 'REPORT_UPDATE' | 'TEST';
+  body: string;
+  status: 'QUEUED' | 'SENDING' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | 'UNCONFIRMED' | 'CANCELLED';
+  lastError: string | null;
+  hasDocument: boolean;
+  createdAt: string;
+  sentAt: string | null;
+  tenant: { id: string; fullName: string } | null;
+}
+
+export const whatsappApi = {
+  status: (token: string) => apiCall('/api/whatsapp/status', { token }) as Promise<WhatsAppStatus>,
+  /** Con teléfono se vincula por código; sin él, por QR. */
+  link: (phone: string | null, token: string) =>
+    apiCall('/api/whatsapp/link', { method: 'POST', body: JSON.stringify({ phone }), token }) as Promise<WhatsAppStatus>,
+  unlink: (token: string) => apiCall('/api/whatsapp/unlink', { method: 'POST', token }) as Promise<WhatsAppStatus>,
+  setEnabled: (enabled: boolean, token: string) =>
+    apiCall('/api/whatsapp/settings', { method: 'PUT', body: JSON.stringify({ enabled }), token }) as Promise<WhatsAppStatus>,
+  sendTest: (token: string) => apiCall('/api/whatsapp/test', { method: 'POST', token }),
+  messages: (token: string) => apiCall('/api/whatsapp/messages', { token }) as Promise<WhatsAppMessage[]>,
+  retry: (id: string, token: string) => apiCall(`/api/whatsapp/messages/${id}/retry`, { method: 'POST', token }),
+};
 
 // ---- Me (tenant portal) ----
 

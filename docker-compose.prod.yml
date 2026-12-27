@@ -80,6 +80,38 @@ services:
     networks:
       - ksared_network
 
+  # Envía los mensajes de WhatsApp (ver "WhatsApp" en CLAUDE.md). Apagado por defecto: sólo
+  # arranca con COMPOSE_PROFILES=whatsapp en el .env. Sin puertos: habla con la API por la
+  # base de datos. Nunca correr dos réplicas con el mismo número.
+  whatsapp:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ksared_whatsapp
+    profiles: [whatsapp]
+    restart: unless-stopped
+    # Node directo, sin npm: así recibe SIGTERM y cierra la sesión limpiamente.
+    command: node src/whatsappWorker.js
+    init: true
+    stop_grace_period: 30s
+    # El VPS es compartido: Chromium sólo abre mientras genera un PDF, pero con tope.
+    mem_limit: 768m
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+      WHATSAPP_SESSION_DIR: /data/whatsapp
+      WHATSAPP_DAILY_LIMIT: ${WHATSAPP_DAILY_LIMIT:-100}
+    volumes:
+      # Las credenciales del número: quien las tenga puede enviar en su nombre. Sin este
+      # volumen habría que volver a vincular en cada deploy.
+      - ksared_whatsapp_session:/data/whatsapp
+      - ksared_uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ksared_network
+
   frontend:
     build:
       context: ./frontend
@@ -111,6 +143,7 @@ services:
 volumes:
   ksared_db_data:
   ksared_uploads:
+  ksared_whatsapp_session:
 
 networks:
   ksared_network:

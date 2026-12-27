@@ -149,10 +149,18 @@ export function PayPaymentModal({
           <p className="mt-1 text-[15px] leading-5 text-muted">
             {completedPayment.tenant?.fullName} · {completedPayment.property?.name}
           </p>
+          {completedPayment.whatsappQueued && (
+            <p className="mt-4 text-[15px] leading-5 text-accent">El recibo saldrá solo por WhatsApp.</p>
+          )}
           <div className="mt-8 flex flex-col gap-3">
-            <button onClick={handleSendReceipt} disabled={isSharing} type="button" className={btnPrimary}>
+            <button
+              onClick={handleSendReceipt}
+              disabled={isSharing}
+              type="button"
+              className={completedPayment.whatsappQueued ? btnNeutral : btnPrimary}
+            >
               <span className="material-symbols-outlined text-[22px]">chat</span>
-              {isSharing ? 'Enviando…' : receiptSent ? 'Reenviar recibo' : 'Enviar recibo por WhatsApp'}
+              {isSharing ? 'Enviando…' : receiptSent ? 'Reenviar recibo' : completedPayment.whatsappQueued ? 'Enviarlo a mano' : 'Enviar recibo por WhatsApp'}
             </button>
             <button onClick={handleDownloadReceipt} type="button" className={btnNeutral}>
               <span className="material-symbols-outlined text-[22px]">download</span>

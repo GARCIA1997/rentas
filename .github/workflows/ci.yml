@@ -107,6 +107,11 @@ jobs:
         working-directory: ./backend
         run: npm run test:smoke
 
+      # Cola y entregas con un proveedor falso: no se conecta a WhatsApp ni envía nada.
+      - name: Integración de WhatsApp
+        working-directory: ./backend
+        run: npm run test:whatsapp
+
       - name: Auditar plantillas de contrato
         working-directory: ./backend
         run: node scripts/audit-contract-templates.js

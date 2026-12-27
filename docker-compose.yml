@@ -50,6 +50,29 @@ services:
       - rentas_network
     command: npm run dev
 
+  # Apagado por defecto. Se enciende con COMPOSE_PROFILES=whatsapp en el .env.
+  whatsapp:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: rentas_whatsapp
+    profiles: [whatsapp]
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://${DB_USER:-rentas}:${DB_PASSWORD:-rentas_dev}@postgres:5432/${DB_NAME:-rentas_db}
+      WHATSAPP_SESSION_DIR: /data/whatsapp
+      WHATSAPP_DAILY_LIMIT: ${WHATSAPP_DAILY_LIMIT:-100}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+      - whatsapp_session:/data/whatsapp
+    networks:
+      - rentas_network
+    command: npm run dev:whatsapp
+
   frontend:
     build:
       context: ./frontend
@@ -74,6 +97,7 @@ services:
 
 volumes:
   postgres_data:
+  whatsapp_session:
 
 networks:
   rentas_network:

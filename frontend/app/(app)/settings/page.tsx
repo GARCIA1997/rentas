@@ -132,6 +132,7 @@ export default function SettingsPage() {
           <FormSection title="Gestión">
             <ListRow icon="badge" label="Representantes" href="/settings/representatives" />
             <ListRow icon="build" iconClass="bg-warning-fill" label="Reportes de inquilinos" href="/settings/reports" value={pendingReports || undefined} />
+            <ListRow icon="chat" label="WhatsApp" href="/settings/whatsapp" />
             <ListRow icon="bar_chart" iconClass="bg-accent-fill" label="Reportes financieros" href="/reports" />
           </FormSection>
         )}

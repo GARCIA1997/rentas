@@ -28,6 +28,7 @@ import { useConfirm } from '@/components/ConfirmProvider';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { useAppNavigation } from '@/hooks/useAppNavigation';
 import { ListSkeleton, SegmentedControl } from '@/components/ios/Controls';
+import { FormSection, SwitchField } from '@/components/ios/Form';
 import { btnCompact, btnCompactPrimary, btnDestructive } from '@/components/ios/buttons';
 
 const contractStatusLabels: Record<Contract['status'], string> = {
@@ -66,6 +67,7 @@ export default function TenantProfilePage() {
   const [revertingId, setRevertingId] = useState<string | null>(null);
   const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [isCreatingInvite, setIsCreatingInvite] = useState(false);
+  const [isSavingConsent, setIsSavingConsent] = useState(false);
 
   useEffect(() => {
     if (!token || !tenantId) return;
@@ -178,6 +180,19 @@ export default function TenantProfilePage() {
       showToast(err instanceof Error ? err.message : 'Error al revertir el pago', 'error');
     } finally {
       setRevertingId(null);
+    }
+  };
+
+  const handleWhatsAppConsent = async (optIn: boolean) => {
+    if (!token || !tenant) return;
+    setIsSavingConsent(true);
+    try {
+      const { whatsappOptInAt } = await tenantsApi.setWhatsAppConsent(tenant.id, optIn, token);
+      setTenant((current) => current && { ...current, whatsappOptInAt });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al guardar la autorización', 'error');
+    } finally {
+      setIsSavingConsent(false);
     }
   };
 
@@ -367,6 +382,16 @@ export default function TenantProfilePage() {
                 ))}
               </div>
             </section>
+
+            <FormSection footer="Actívalo sólo si el inquilino aceptó recibirlos. Puede salirse respondiendo BAJA.">
+              <SwitchField
+                label="Avisos por WhatsApp"
+                detail={tenant.phone ? 'Recibos, recordatorios y contrato' : 'Registra primero su teléfono'}
+                checked={Boolean(tenant.whatsappOptInAt)}
+                disabled={isSavingConsent || !tenant.phone}
+                onChange={handleWhatsAppConsent}
+              />
+            </FormSection>
 
             {/* Detalles del arrendamiento */}
             {activeContract && (

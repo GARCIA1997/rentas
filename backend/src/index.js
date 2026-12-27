@@ -17,6 +17,7 @@ import inviteRoutes from './routes/invites.js';
 import reportRoutes from './routes/reports.js';
 import paymentProofRoutes from './routes/paymentProofs.js';
 import expenseRoutes from './routes/expenses.js';
+import whatsappRoutes from './routes/whatsapp.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { startScheduler } from './scheduler.js';
 
@@ -55,6 +56,7 @@ app.use('/api/invites', inviteRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/payment-proofs', paymentProofRoutes);
 app.use('/api/expenses', expenseRoutes);
+app.use('/api/whatsapp', whatsappRoutes);
 
 // 404 handler
 app.use((req, res) => {

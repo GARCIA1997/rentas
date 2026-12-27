@@ -3,6 +3,8 @@ import { prisma } from '../db/prisma.js';
 import { buildReceiptHtml, generatePdfBuffer } from './pdfService.js';
 import { addDays, mexicoToday } from '../utils/mexicoDate.js';
 import { calculateLateFee } from '../utils/lateFee.js';
+import { enqueue } from '../whatsapp/outbox.js';
+import { isBackfilled, receiptMessage } from '../whatsapp/messages.js';
 
 const includeRelations = {
   tenant: { select: { id: true, fullName: true, phone: true } },
@@ -37,9 +39,10 @@ const lockPayment = async (tx, id) => {
 };
 
 // Único lugar que escribe amountPaid, paidDate y status: los deriva de los abonos.
-// paidDate sólo existe cuando el pago quedó liquidado.
+// paidDate sólo existe cuando el pago quedó liquidado; en ese momento se encola su recibo en la
+// misma transacción, y `whatsappQueued` le dice a la app que ya no hace falta enviarlo a mano.
 const syncPayment = async (tx, id) => {
-  const { transactions, amountDue, dueDate, paymentMethod } = await tx.rentPayment.findUnique({
+  const { transactions, amountDue, dueDate, paymentMethod, status: previousStatus } = await tx.rentPayment.findUnique({
     where: { id },
     include: { transactions: { orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }] } },
   });
@@ -47,7 +50,7 @@ const syncPayment = async (tx, id) => {
   const isSettled = transactions.length > 0 && amountPaid.gte(amountDue);
   const last = transactions.at(-1);
 
-  return tx.rentPayment.update({
+  const payment = await tx.rentPayment.update({
     where: { id },
     data: {
       amountPaid,
@@ -57,6 +60,11 @@ const syncPayment = async (tx, id) => {
     },
     include: includeDetail,
   });
+
+  const justSettled = isSettled && previousStatus !== 'PAID';
+  if (!justSettled || isBackfilled(payment.dueDate, payment.createdAt)) return payment;
+  const queued = await enqueue([receiptMessage(payment)], tx);
+  return { ...payment, whatsappQueued: queued > 0 };
 };
 
 const toPaidAt = (value) => {
