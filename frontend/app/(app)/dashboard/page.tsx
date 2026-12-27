@@ -15,17 +15,18 @@ import {
   ContractRenewalAlert,
   rentPaymentsApi,
   buildWhatsAppReminderUrl,
+  getBalance,
+  getPaymentLabel,
 } from '@/lib/api';
-import { formatDate } from '@/lib/formatDate';
+import { daysUntil, formatDate } from '@/lib/formatDate';
+import { formatMoney as money } from '@/lib/formatMoney';
 import { useToast } from '@/components/ToastProvider';
 import { NavigationBar } from '@/components/ios/NavigationBar';
 import { EmptyState, ListSkeleton } from '@/components/ios/Controls';
 import { FormSection, ValueRow } from '@/components/ios/Form';
 import { btnCompact, btnNeutral, btnPrimary } from '@/components/ios/buttons';
 
-const money = (n: number | string) => `$${Number(n).toLocaleString('es-MX')}`;
 const MONTHS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-const daysTo = (iso: string) => Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
 const currentPeriod = () => {
   const d = new Date();
   return `${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
@@ -87,8 +88,8 @@ function AdminDashboard() {
   }, [token]);
 
   // Próximos cobros: los pendientes más cercanos (vencidos primero) + lo pagado más reciente.
-  const upcoming = [...payments]
-    .filter((p) => p.status !== 'PAID')
+  const upcoming = payments
+    .filter((p) => p.status !== 'PAID' && p.contract?.status !== 'CANCELLED')
     .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())
     .slice(0, 4);
 
@@ -137,13 +138,13 @@ function AdminDashboard() {
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-[17px] leading-[22px] font-semibold text-heading">{p.tenant?.fullName ?? '—'}</p>
                           <p className="truncate text-[15px] leading-5 text-muted">
-                            {p.paymentType === 'DEPOSIT' ? 'Depósito' : 'Renta'} · {p.property?.name ?? '—'}
+                            {getPaymentLabel(p)} · {p.property?.name ?? '—'}
                           </p>
                           <p className={`text-[13px] leading-[18px] ${overdue ? 'text-danger' : 'text-muted'}`}>
                             {overdue ? 'Venció' : 'Vence'} el {formatDate(p.dueDate)}
                           </p>
                         </div>
-                        <span className="text-[17px] font-semibold text-heading tabular-nums">{money(p.amountDue)}</span>
+                        <span className="text-[17px] font-semibold text-heading tabular-nums">{money(getBalance(p))}</span>
                         <button
                           type="button"
                           onClick={() => window.open(buildWhatsAppReminderUrl(p), '_blank')}
@@ -218,7 +219,7 @@ function TenantDashboard() {
   };
 
   const nextPayment = payments
-    .filter((p) => p.status !== 'PAID')
+    .filter((p) => p.status !== 'PAID' && p.contract?.status !== 'CANCELLED')
     .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())[0];
   const recentPayments = payments
     .filter((p) => p.status === 'PAID')
@@ -226,7 +227,7 @@ function TenantDashboard() {
     .slice(0, 3);
 
   const isOverdue = nextPayment?.status === 'OVERDUE';
-  const daysLeft = nextPayment ? daysTo(nextPayment.dueDate) : 0;
+  const daysLeft = nextPayment ? daysUntil(nextPayment.dueDate) : 0;
 
   return (
     <>
@@ -243,10 +244,10 @@ function TenantDashboard() {
               {nextPayment ? (
                 <>
                   <p className="text-[15px] leading-5 text-muted">Próximo pago</p>
-                  <p className="mt-1 text-[34px] leading-[41px] font-bold tracking-tight text-heading tabular-nums">{money(nextPayment.amountDue)}</p>
+                  <p className="mt-1 text-[34px] leading-[41px] font-bold tracking-tight text-heading tabular-nums">{money(getBalance(nextPayment))}</p>
                   <p className={`text-[15px] leading-5 ${isOverdue ? 'text-danger' : 'text-subtle'}`}>
                     {isOverdue ? 'Venció' : 'Vence'} el {formatDate(nextPayment.dueDate)}
-                    {!isOverdue && daysLeft >= 0 && ` · en ${daysLeft} días`}
+                    {!isOverdue && (daysLeft === 0 ? ' · hoy' : ` · en ${daysLeft} ${daysLeft === 1 ? 'día' : 'días'}`)}
                   </p>
                 </>
               ) : (
@@ -286,7 +287,7 @@ function TenantDashboard() {
                       <div className="min-w-0 flex-1">
                         <p className="text-[17px] leading-[22px] font-semibold text-heading tabular-nums">{money(p.amountDue)}</p>
                         <p className="truncate text-[15px] leading-5 text-muted">
-                          {p.paymentType === 'DEPOSIT' ? 'Depósito' : 'Renta'} · {formatDate(p.paidDate ?? p.dueDate)}
+                          {getPaymentLabel(p)} · {formatDate(p.paidDate ?? p.dueDate)}
                         </p>
                       </div>
                       <button type="button" onClick={() => handleDownloadReceipt(p.id)} disabled={downloadingId === p.id} className={btnCompact}>

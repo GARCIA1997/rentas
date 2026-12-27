@@ -107,6 +107,8 @@ const TYPE_META: Record<Notification['notificationType'], { icon: string; title:
   REPORT_STATUS_CHANGED: { icon: 'sync_alt', title: 'Cambio de estatus', box: 'bg-heading/10 text-heading' },
   PAYMENT_REMINDER: { icon: 'receipt_long', title: 'Recordatorio de pago', box: 'bg-warning/15 text-warning' },
   PAYMENT_CONFIRMED: { icon: 'payments', title: 'Pago confirmado', box: 'bg-accent/15 text-accent' },
+  PAYMENT_PROOF: { icon: 'upload_file', title: 'Comprobante de pago', box: 'bg-warning/15 text-warning' },
+  CONTRACT_EXPIRED: { icon: 'event_busy', title: 'Contrato terminado', box: 'bg-warning/15 text-warning' },
   CONTRACT_SIGNED: { icon: 'history_edu', title: 'Contrato firmado', box: 'bg-heading/10 text-heading' },
 };
 
@@ -120,7 +122,10 @@ function notificationHref(n: Notification, role?: string): string | null {
     case 'PAYMENT_REMINDER':
     case 'PAYMENT_CONFIRMED':
       return admin ? '/payments' : '/dashboard';
+    case 'PAYMENT_PROOF':
+      return admin ? '/payments' : '/profile';
     case 'CONTRACT_SIGNED':
+    case 'CONTRACT_EXPIRED':
       return admin ? '/contracts' : '/profile';
     default:
       return null;

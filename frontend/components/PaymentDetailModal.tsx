@@ -1,0 +1,154 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { Modal } from './Modal';
+import { useConfirm } from './ConfirmProvider';
+import { useToast } from './ToastProvider';
+import { ListSkeleton } from './ios/Controls';
+import { FormError, FormSection, ListRow, ValueRow } from './ios/Form';
+import { useAuth } from '@/hooks/useAuth';
+import { getBalance, getPaymentLabel, paymentMethodLabels, rentPaymentsApi, PaymentTransaction, RentPayment } from '@/lib/api';
+import { formatDate } from '@/lib/formatDate';
+import { formatMoney } from '@/lib/formatMoney';
+
+/** Abonos de un cobro: se corrige uno solo, sin revertir todo, y se cobra la mora pactada. */
+export function PaymentDetailModal({ paymentId, onClose, onChanged }: { paymentId: string | null; onClose: () => void; onChanged: () => void }) {
+  const { token } = useAuth();
+  const { showToast } = useToast();
+  const confirm = useConfirm();
+  const [payment, setPayment] = useState<RentPayment | null>(null);
+  const [error, setError] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!token || !paymentId) return;
+    try {
+      setPayment(await rentPaymentsApi.get(paymentId, token));
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cargar el pago');
+    }
+  }, [token, paymentId]);
+
+  useEffect(() => {
+    setPayment(null);
+    load();
+  }, [load]);
+
+  const run = async (action: () => Promise<unknown>, successMessage: string) => {
+    setIsSaving(true);
+    try {
+      await action();
+      showToast(successMessage, 'success');
+      onChanged();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo guardar el cambio');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleRemove = async (transaction: PaymentTransaction) => {
+    if (!token || !payment) return;
+    const ok = await confirm({
+      title: 'Eliminar abono',
+      message: `Se quitará el abono de ${formatMoney(transaction.amount)} del ${formatDate(transaction.paidAt)} y el saldo volverá a subir.`,
+      confirmLabel: 'Eliminar',
+      destructive: true,
+    });
+    if (ok) await run(() => rentPaymentsApi.removeTransaction(payment.id, transaction.id, token), 'Abono eliminado.');
+  };
+
+  const lateFee = payment?.suggestedLateFee;
+  const handleLateFee = async () => {
+    if (!token || !payment || !lateFee) return;
+    const ok = await confirm({
+      title: 'Cobrar recargo por mora',
+      message: `Se creará un cobro aparte de ${formatMoney(lateFee.amount)}. Si después lo condonas, basta con eliminarlo.`,
+      confirmLabel: 'Cobrar recargo',
+    });
+    if (ok) await run(() => rentPaymentsApi.chargeLateFee(payment.id, token), 'Recargo agregado a los pagos por cobrar.');
+  };
+
+  const handleDelete = async () => {
+    if (!token || !payment) return;
+    const ok = await confirm({
+      title: 'Condonar recargo',
+      message: `Se eliminará el recargo de ${formatMoney(payment.amountDue)}.`,
+      confirmLabel: 'Condonar',
+      destructive: true,
+    });
+    if (!ok) return;
+    setIsSaving(true);
+    try {
+      await rentPaymentsApi.remove(payment.id, token);
+      showToast('Recargo condonado.', 'success');
+      onChanged();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo condonar el recargo');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const transactions = payment?.transactions ?? [];
+
+  return (
+    <Modal isOpen={!!paymentId} onClose={onClose} title="Detalle del pago" subtitle={payment?.tenant?.fullName}>
+      <div className="space-y-6">
+        <FormError>{error}</FormError>
+        {!payment ? (
+          !error && <ListSkeleton rows={3} />
+        ) : (
+          <>
+            <FormSection>
+              <ValueRow label="Concepto">{getPaymentLabel(payment)}</ValueRow>
+              <ValueRow label="Propiedad">{payment.property?.name ?? '—'}</ValueRow>
+              <ValueRow label="Vencimiento">{formatDate(payment.dueDate)}</ValueRow>
+              <ValueRow label="Monto">{formatMoney(payment.amountDue)}</ValueRow>
+              <ValueRow label="Saldo">{formatMoney(getBalance(payment))}</ValueRow>
+            </FormSection>
+
+            <FormSection title="Abonos" footer={transactions.length > 0 ? 'Toca un abono para eliminarlo.' : undefined}>
+              {transactions.length === 0 ? (
+                <p className="px-4 py-4 text-[15px] leading-5 text-muted">Aún no se ha recibido nada de este pago.</p>
+              ) : (
+                transactions.map((t) => (
+                  <ListRow
+                    key={t.id}
+                    label={formatMoney(t.amount)}
+                    detail={`${formatDate(t.paidAt)} · ${paymentMethodLabels[t.method]}`}
+                    onClick={() => handleRemove(t)}
+                    disabled={isSaving}
+                    trailingIcon="delete"
+                  />
+                ))
+              )}
+            </FormSection>
+
+            {lateFee && (
+              <FormSection
+                title="Recargo por mora"
+                footer={`${lateFee.percentage}% mensual pactado en el contrato, ${lateFee.months} ${lateFee.months === 1 ? 'mes' : 'meses'} de atraso.`}
+              >
+                <ListRow icon="add" iconClass="bg-warning-fill" label={`Cobrar ${formatMoney(lateFee.amount)}`} onClick={handleLateFee} disabled={isSaving} />
+              </FormSection>
+            )}
+            {payment.lateFee && (
+              <FormSection title="Recargo por mora">
+                <ValueRow label={payment.lateFee.status === 'PAID' ? 'Pagado' : 'Por cobrar'}>{formatMoney(payment.lateFee.amountDue)}</ValueRow>
+              </FormSection>
+            )}
+            {payment.lateFeeForId && transactions.length === 0 && (
+              <FormSection>
+                <ListRow icon="money_off" iconClass="bg-danger-fill" label="Condonar recargo" onClick={handleDelete} disabled={isSaving} />
+              </FormSection>
+            )}
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}

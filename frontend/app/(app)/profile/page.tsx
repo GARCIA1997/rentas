@@ -3,22 +3,16 @@
 import { Suspense, useEffect, useState, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
-import {
-  meApi,
-  MyTenant,
-  Contract,
-  RentPayment,
-  MaintenanceReport,
-  getPaymentsDue,
-  getScheduledPayments,
-} from '@/lib/api';
+import { meApi, MyTenant, Contract, RentPayment, MaintenanceReport, getBalance, getPaymentLabel, getPaymentsDue, getScheduledPayments } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
 import { useToast } from '@/components/ToastProvider';
+import { formatMoney } from '@/lib/formatMoney';
 import { Modal } from '@/components/Modal';
+import { SubmitProofModal } from '@/components/SubmitProofModal';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { EmptyState, ListSkeleton, SegmentedControl } from '@/components/ios/Controls';
 import { FormSection, TextAreaField } from '@/components/ios/Form';
-import { btnNeutral } from '@/components/ios/buttons';
+import { btnCompact, btnNeutral } from '@/components/ios/buttons';
 import { ReportCard } from '@/components/ReportCard';
 
 function TenantProfile() {
@@ -35,6 +29,7 @@ function TenantProfile() {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadingReceiptId, setDownloadingReceiptId] = useState<string | null>(null);
   const [paymentSegment, setPaymentSegment] = useState<'pending' | 'paid' | 'scheduled'>('pending');
+  const [proofTarget, setProofTarget] = useState<RentPayment | null>(null);
   const [reports, setReports] = useState<MaintenanceReport[]>([]);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [reportDescription, setReportDescription] = useState('');
@@ -100,11 +95,14 @@ function TenantProfile() {
     () =>
       paidPayments.filter((p) => {
         if (!p.paidDate) return false;
-        return new Date(p.paidDate) <= new Date(p.dueDate);
+        return p.paidDate.slice(0, 10) <= p.dueDate.slice(0, 10);
       }),
-    [paidPayments]
+    [paidPayments],
   );
-  const punctualityPercent = useMemo(() => (paidPayments.length > 0 ? Math.round((punctualPayments.length / paidPayments.length) * 100) : 0), [paidPayments, punctualPayments]);
+  const punctualityPercent = useMemo(
+    () => (paidPayments.length > 0 ? Math.round((punctualPayments.length / paidPayments.length) * 100) : 0),
+    [paidPayments, punctualPayments],
+  );
 
   // Filter payments by segment
   const pendingPayments = useMemo(() => getPaymentsDue(payments), [payments]);
@@ -116,7 +114,7 @@ function TenantProfile() {
         : paymentSegment === 'paid'
           ? [...paidPayments].sort((a, b) => new Date(b.paidDate ?? b.dueDate).getTime() - new Date(a.paidDate ?? a.dueDate).getTime())
           : scheduledPayments,
-    [paymentSegment, pendingPayments, scheduledPayments, paidPayments]
+    [paymentSegment, pendingPayments, scheduledPayments, paidPayments],
   );
 
   const activeContract = contracts.find((c) => c.status === 'ACTIVE') ?? contracts[0];
@@ -131,9 +129,7 @@ function TenantProfile() {
         showAccount
         title="Mi renta"
         subtitle={tenant?.currentProperty?.name}
-        actions={
-          tenant && tab === 'reportes' && <BarButton isProminent icon="add" label="Reportar incidencia" onClick={() => setIsReportModalOpen(true)} />
-        }
+        actions={tenant && tab === 'reportes' && <BarButton isProminent icon="add" label="Reportar incidencia" onClick={() => setIsReportModalOpen(true)} />}
       >
         <SegmentedControl
           segments={[
@@ -284,30 +280,33 @@ function TenantProfile() {
                               ? ['bg-info/12 text-heading', 'Programado']
                               : ['bg-warning/12 text-warning', 'Próximo'];
                       return (
-                        <div key={payment.id} className="flex items-center justify-between py-2.5">
-                          <div>
-                            <p className="text-[0.8125rem] font-semibold text-heading">
-                              {formatDate(paymentSegment === 'paid' ? payment.paidDate ?? payment.dueDate : payment.dueDate)}
-                            </p>
-                            <p className="text-[12px] text-muted">
-                              ${Number(payment.amountDue).toLocaleString('es-MX')}
-                              {payment.paymentNumber ? ` · ${payment.paymentNumber}/${payment.totalPaymentsInContract}` : ''}
-                            </p>
+                        <div key={payment.id} className="py-2.5">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <p className="text-[0.8125rem] font-semibold text-heading">
+                                {formatDate(paymentSegment === 'paid' ? (payment.paidDate ?? payment.dueDate) : payment.dueDate)}
+                              </p>
+                              <p className="text-[12px] text-muted">
+                                {getPaymentLabel(payment)} · {formatMoney(payment.amountDue)}
+                                {payment.paymentNumber ? ` · ${payment.paymentNumber}/${payment.totalPaymentsInContract}` : ''}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className={`px-2 py-0.5 rounded-full text-[12px] font-semibold ${badge[0]}`}>{badge[1]}</span>
+                              {paymentSegment === 'paid' && (
+                                <button
+                                  onClick={() => handleDownloadReceipt(payment.id)}
+                                  disabled={downloadingReceiptId === payment.id}
+                                  aria-label="Descargar recibo"
+                                  className="h-11 w-11 -mr-2 flex items-center justify-center text-heading rounded-full active:bg-fill disabled:opacity-50"
+                                  type="button"
+                                >
+                                  <span className="material-symbols-outlined text-[18px]">receipt_long</span>
+                                </button>
+                              )}
+                            </div>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span className={`px-2 py-0.5 rounded-full text-[12px] font-semibold ${badge[0]}`}>{badge[1]}</span>
-                            {paymentSegment === 'paid' && (
-                              <button
-                                onClick={() => handleDownloadReceipt(payment.id)}
-                                disabled={downloadingReceiptId === payment.id}
-                                aria-label="Descargar recibo"
-                                className="h-11 w-11 -mr-2 flex items-center justify-center text-heading rounded-full active:bg-fill disabled:opacity-50"
-                                type="button"
-                              >
-                                <span className="material-symbols-outlined text-[18px]">receipt_long</span>
-                              </button>
-                            )}
-                          </div>
+                          {payment.status !== 'PAID' && <ProofStatus payment={payment} onSend={() => setProofTarget(payment)} />}
                         </div>
                       );
                     })}
@@ -333,6 +332,8 @@ function TenantProfile() {
         )}
       </main>
 
+      <SubmitProofModal payment={proofTarget} onClose={() => setProofTarget(null)} onSent={() => token && meApi.getPayments(token).then(setPayments)} />
+
       <Modal
         isOpen={isReportModalOpen}
         onClose={() => setIsReportModalOpen(false)}
@@ -357,6 +358,30 @@ function TenantProfile() {
         </FormSection>
       </Modal>
     </>
+  );
+}
+
+/** Abonado, saldo y el comprobante más reciente de un pago sin liquidar. */
+function ProofStatus({ payment, onSend }: { payment: RentPayment; onSend: () => void }) {
+  if (payment.contract?.status === 'CANCELLED') return null;
+  const latest = payment.proofs?.[0];
+  return (
+    <div className="mt-2 space-y-2">
+      {Number(payment.amountPaid) > 0 && (
+        <p className="text-[13px] leading-[18px] text-subtle">
+          Abonaste {formatMoney(payment.amountPaid)}. Te falta {formatMoney(getBalance(payment))}.
+        </p>
+      )}
+      {latest?.status === 'REJECTED' && <p className="text-[13px] leading-[18px] text-danger">Comprobante rechazado: {latest.rejectionReason}</p>}
+      {latest?.status === 'PENDING' ? (
+        <p className="text-[13px] leading-[18px] text-warning">Comprobante de {formatMoney(latest.amount)} en revisión.</p>
+      ) : (
+        <button type="button" onClick={onSend} className={`${btnCompact} w-full`}>
+          <span className="material-symbols-outlined text-[20px]">upload_file</span>
+          Enviar comprobante
+        </button>
+      )}
+    </div>
   );
 }
 

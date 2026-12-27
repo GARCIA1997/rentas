@@ -2,17 +2,20 @@
 
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
-import { rentPaymentsApi, RentPayment } from '@/lib/api';
-import { formatDate } from '@/lib/formatDate';
+import { dashboardApi, expensesApi, Expense, getPaymentLabel, MonthlyIncome, rentPaymentsApi, RentPayment } from '@/lib/api';
+import { formatDate, todayIso } from '@/lib/formatDate';
+import { formatMoney as money } from '@/lib/formatMoney';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { ListSkeleton, SegmentedControl } from '@/components/ios/Controls';
-import { FormSection, SelectField, TextField } from '@/components/ios/Form';
+import { FormSection, SelectField, TextField, ValueRow } from '@/components/ios/Form';
 import { useToast } from '@/components/ToastProvider';
 
 export default function ReportsPage() {
   const { token } = useAuth();
   const { showToast } = useToast();
   const [payments, setPayments] = useState<RentPayment[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [income, setIncome] = useState<MonthlyIncome[]>([]);
   const [filtered, setFiltered] = useState<RentPayment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
@@ -27,8 +30,12 @@ export default function ReportsPage() {
   useEffect(() => {
     if (!token) return;
     setIsLoading(true);
-    rentPaymentsApi.list(token)
-      .then(setPayments)
+    Promise.all([rentPaymentsApi.list(token), expensesApi.list({ from: `${todayIso().slice(0, 4)}-01-01` }, token), dashboardApi.income(token)])
+      .then(([paymentList, expenseList, monthlyIncome]) => {
+        setPayments(paymentList);
+        setExpenses(expenseList);
+        setIncome(monthlyIncome);
+      })
       .finally(() => setIsLoading(false));
   }, [token]);
 
@@ -70,7 +77,7 @@ export default function ReportsPage() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `pagos-${new Date().toISOString().split('T')[0]}.csv`;
+      link.download = `pagos-${todayIso()}.csv`;
       link.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -80,14 +87,13 @@ export default function ReportsPage() {
     }
   };
 
-  const now = new Date();
-  const periodStart =
-    period === 'month'
-      ? new Date(now.getFullYear(), now.getMonth(), 1)
-      : period === 'quarter'
-        ? new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3, 1)
-        : new Date(now.getFullYear(), 0, 1);
-  const inPeriod = filtered.filter((p) => new Date(p.dueDate) >= periodStart && new Date(p.dueDate) <= now);
+  // Las fechas se guardan como día de calendario: se comparan como texto, sin zona horaria.
+  const today = todayIso();
+  const [year, month] = today.split('-');
+  const firstMonth = { month: Number(month), quarter: Math.floor((Number(month) - 1) / 3) * 3 + 1, year: 1 }[period];
+  const periodStart = `${year}-${String(firstMonth).padStart(2, '0')}-01`;
+  const isInPeriod = (date: string) => date.slice(0, 10) >= periodStart && date.slice(0, 10) <= today;
+  const inPeriod = filtered.filter((p) => p.contract?.status !== 'CANCELLED' && isInPeriod(p.dueDate));
   const collected = inPeriod.reduce((sum, p) => sum + Number(p.amountPaid || 0), 0);
   const pendingList = inPeriod.filter((p) => p.status !== 'PAID');
   const overdueList = inPeriod.filter((p) => p.status === 'OVERDUE');
@@ -97,18 +103,17 @@ export default function ReportsPage() {
   const totalDue = inPeriod.reduce((sum, p) => sum + Number(p.amountDue), 0);
   const rate = totalDue > 0 ? Math.round((collected / totalDue) * 100) : 0;
 
-  // Ingresos cobrados por mes (fecha de pago) en los últimos 6 meses.
-  const months = Array.from({ length: 6 }, (_, k) => {
-    const d = new Date(now.getFullYear(), now.getMonth() - 5 + k, 1);
-    const total = payments
-      .filter((p) => p.paidDate && new Date(p.paidDate).getFullYear() === d.getFullYear() && new Date(p.paidDate).getMonth() === d.getMonth())
-      .reduce((sum, p) => sum + Number(p.amountPaid || 0), 0);
-    return { label: d.toLocaleDateString('es-MX', { month: 'short' }).replace('.', ''), total };
-  });
+  // El depósito en garantía se devuelve: no es ingreso.
+  const earned = inPeriod.filter((p) => p.paymentType !== 'DEPOSIT').reduce((sum, p) => sum + Number(p.amountPaid || 0), 0);
+  // Los gastos son por propiedad: sólo ese filtro les aplica.
+  const spent = expenses
+    .filter((e) => isInPeriod(e.date) && (e.property?.name ?? '').toLowerCase().includes(filters.property.toLowerCase()))
+    .reduce((sum, e) => sum + Number(e.amount), 0);
+
+  const months = income.map(({ month: label, total }) => ({ label: label.slice(0, 3), total }));
   const maxMonth = Math.max(1, ...months.map((m) => m.total));
   const sixTotal = months.reduce((sum, m) => sum + m.total, 0);
   const k = (n: number) => (n >= 1000 ? `$${(n / 1000).toFixed(1)}k` : `$${n.toLocaleString('es-MX')}`);
-  const money = (n: number) => `$${n.toLocaleString('es-MX')}`;
 
   const statusBadge: Record<string, string> = {
     PENDING: 'bg-warning/12 text-warning',
@@ -194,6 +199,16 @@ export default function ReportsPage() {
               </div>
             </section>
 
+            {!filters.tenant && filters.status === 'all' && filters.type === 'all' && (
+              <FormSection title="Resultado del periodo" footer="Lo cobrado de los pagos que vencieron en el periodo, menos los gastos de esas fechas.">
+                <ValueRow label="Cobrado sin depósitos">{money(earned)}</ValueRow>
+                <ValueRow label="Gastos">{money(spent)}</ValueRow>
+                <ValueRow label="Neto">
+                  <strong className={earned - spent < 0 ? 'text-danger' : 'text-heading'}>{money(earned - spent)}</strong>
+                </ValueRow>
+              </FormSection>
+            )}
+
             <section className="bg-surface p-4 rounded-xl">
               <div className="flex items-center justify-between mb-3">
                 <div>
@@ -265,7 +280,7 @@ export default function ReportsPage() {
                       <div className="min-w-0">
                         <p className="text-[0.8125rem] font-semibold text-heading truncate">{p.tenant?.fullName}</p>
                         <p className="text-[12px] text-muted truncate">
-                          {p.property?.name} · {formatDate(p.dueDate)}
+                          {p.property?.name} · {getPaymentLabel(p)} · {formatDate(p.dueDate)}
                         </p>
                       </div>
                       <div className="text-right shrink-0">

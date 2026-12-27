@@ -83,16 +83,21 @@ export function TextAreaField({
   value,
   onChange,
   hideLabel = false,
+  badge,
   ...textarea
 }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'onChange' | 'value' | 'className'> & {
   label: string;
   value: string;
   onChange: (value: string) => void;
   hideLabel?: boolean;
+  badge?: ReactNode;
 }) {
   return (
     <label className="block px-4 py-3.5 focus-within:bg-accent/10">
-      <span className={hideLabel ? 'sr-only' : 'mb-1 block text-[13px] text-muted'}>{label}</span>
+      <span className={hideLabel ? 'sr-only' : 'mb-1 block text-[13px] text-muted'}>
+        {label}
+        {badge}
+      </span>
       <textarea
         rows={2}
         {...textarea}

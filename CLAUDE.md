@@ -240,6 +240,13 @@ GET    /rent-payments/filter/overdue | /rent-payments/filter/upcoming
 GET    /rent-payments/export/csv
 POST   /rent-payments          PUT /rent-payments/:id         DELETE /rent-payments/:id
 POST   /rent-payments/:id/mark-paid
+POST   /rent-payments/:id/transactions     ← registra un abono
+DELETE /rent-payments/:id/transactions[/:transactionId]  ← revierte todos, o uno
+POST   /rent-payments/:id/late-fee         ← crea el cobro del recargo
+GET    /payment-proofs | /payment-proofs/:id/file
+POST   /payment-proofs/:id/approve | /payment-proofs/:id/reject
+GET    /expenses?propertyId=&from=         POST /expenses   PUT|DELETE /expenses/:id
+POST   /me/payments/:id/proofs             ← el inquilino envía su comprobante (multipart)
 GET    /rent-payments/:id/receipt
 
 GET    /dashboard/stats | /dashboard/income | /dashboard/payment-stats
@@ -383,11 +390,12 @@ Decisiones que no son obvias:
   conservador (tope 18%, nunca pierde texto): ajusta el margen que ya quedó dentro del
   marco, no sustituye tener un marco grande — con el marco muy ajustado a la credencial casi
   no encuentra nada que recortar, lo cual es "estar funcionando" y no "no estar corriendo".
-- **El MRZ del reverso es la fuente confiable, no el frente.** Tipografía OCR-B hecha para
-  máquinas, posiciones fijas por norma ICAO 9303, y dígitos verificadores que permiten
-  *saber* si la lectura salió bien. El frente tiene guilloches, holograma y un layout que
-  cambió entre las emisiones de 2013, 2019 y 2023. Por eso el nombre y la fecha se toman
-  del MRZ cuando está disponible, y el frente sólo aporta domicilio y clave de elector.
+- **Ninguna fuente manda sola: se cruzan** (`parseIneData`). La fecha y el CIC salen del MRZ si
+  cuadra su dígito verificador; la CURP valida el suyo (`lib/curp.ts`); el nombre se toma del
+  frente cuando coincide con el MRZ, porque el MRZ no tiene Ñ y se corta a 30 caracteres. Cada
+  campo sale `verified` o `review`, y las contradicciones y la vigencia vencida van en `warnings`.
+- **El dígito verificador de la CURP avisa, no bloquea.** Hay CURP reales que no cuadran.
+- **La `M` del sexo en el MRZ es ambigua** (masculino en ICAO, mujer en español) y se ignora.
 - **El siglo de nacimiento NO se lee del diferenciador de la CURP** (posición 16), aunque
   la norma lo codifique ahí. Es justo la posición donde el OCR confunde `0` con `O`, y
   equivocarla mueve la fecha un siglo en silencio (1985 → 2085). Se deduce por
@@ -407,6 +415,9 @@ Decisiones que no son obvias:
 - **El nombre va en orden apellidos-primero** en las dos fuentes (MRZ y frente), igual que
   impreso en la credencial. Que coincidan importa porque el admin compara el campo contra la
   credencial que tiene en la mano.
+
+Estas reglas tienen pruebas con datos inventados: `npm test` en `frontend/`. Nunca subir fotos de
+credenciales reales al repo, es público.
 
 ### Permisos sobre los datos del INE
 
@@ -618,6 +629,27 @@ se dispare al importar `app` en los tests ni en el smoke test.
 - Reusa el mismo par notificación-in-app + Web Push que `reportService.js`
   (`NotificationLog` + `sendPushToUsers`), bajo `NotificationType.PAYMENT_REMINDER`
   (existía en el enum desde la migración inicial, sin conectar hasta ahora).
+
+## Cobranza: abonos, mora, comprobantes y gastos
+
+- **`PaymentTransaction` es la verdad de lo cobrado.** `RentPayment.amountPaid`, `paidDate` y
+  `status` se derivan de sus abonos en un solo lugar, `syncPayment()`, y nadie más los escribe:
+  `PUT /rent-payments/:id` los rechaza con 422. `paidDate` sólo existe si el pago está liquidado.
+  Al liquidarse se encola ahí mismo el recibo de WhatsApp. Cada abono bloquea la fila
+  (`FOR UPDATE`) para que dos simultáneos no superen el saldo.
+- **El recargo por mora lo decide el administrador**, no un cron. El detalle del pago lo sugiere
+  según `penaltyRules.latePaymentPercentage` y, si se cobra, es un `RentPayment` `EXTRA` aparte
+  con `lateFeeForId`. Condonarlo es eliminarlo.
+- **`PaymentProof`**: el inquilino sube una imagen o PDF y sólo al aprobarlo existe el abono. Una
+  revisión pendiente por pago. Los archivos viven en `uploads/payment-proofs` y se sirven sólo a
+  administradores.
+- **`Expense`** es por propiedad; en `/reports` se resta de lo cobrado, sin contar depósitos.
+- **Un contrato `EXPIRED` sigue debiendo.** Los filtros de cobranza excluyen sólo `CANCELLED`. Un
+  cron a las 00:10 expira los contratos sin renovación automática cuyo `endDate` ya pasó, y no
+  libera la propiedad.
+- **Fechas**: se guardan a medianoche UTC y son días de calendario. Comparar siempre contra
+  `mexicoToday()` (backend) o `todayIso()`/`daysUntil()` (frontend), nunca contra `new Date()`.
+- El login se bloquea 15 minutos tras 5 fallos por cuenta e IP, o 50 por IP (en memoria).
 
 ## WhatsApp: cola en Postgres + worker de Baileys
 

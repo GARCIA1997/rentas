@@ -245,10 +245,10 @@ export function extractMrzData(ocrText: string): MrzResult | null {
       result.checksums.expiryDate = verifyCheckDigit(coerceNumeric(padded.slice(8, 14)), padded[14]);
     }
 
-    // OJO: el MRZ marca sexo en inglés (M=male, F=female) y el INE en español
-    // (H=hombre, M=mujer). La 'M' significa lo contrario en cada uno.
+    // "M" es ambigua: masculino en la norma ICAO, mujer en español. Se deja sin definir, para
+    // no acusar una contradicción falsa contra la CURP. "H" y "F" sólo tienen una lectura.
     const sexChar = padded[7];
-    if (sexChar === 'M') result.sex = 'H';
+    if (sexChar === 'H') result.sex = 'H';
     else if (sexChar === 'F') result.sex = 'M';
 
     const nationality = coerceAlpha(padded.slice(15, 18)).replace(/</g, '');

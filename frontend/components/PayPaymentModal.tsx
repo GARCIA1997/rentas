@@ -2,18 +2,12 @@
 
 import { FormEvent, useEffect, useState } from 'react';
 import { Modal } from './Modal';
-import { ChoiceRow, FormError, FormSection, MoneyField, ValueRow, useFormId } from './ios/Form';
+import { ChoiceRow, FormError, FormSection, MoneyField, TextField, ValueRow, useFormId } from './ios/Form';
 import { btnNeutral, btnPrimary } from './ios/buttons';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from './ToastProvider';
-import { rentPaymentsApi, shareReceiptOnWhatsApp, RentPayment } from '@/lib/api';
-
-const paymentMethodLabels: Record<RentPayment['paymentMethod'], string> = {
-  MANUAL: 'Manual',
-  TRANSFERENCIA: 'Transferencia',
-  EFECTIVO: 'Efectivo',
-  CHEQUE: 'Cheque',
-};
+import { getBalance, getPaymentLabel, paymentMethodLabels, rentPaymentsApi, shareReceiptOnWhatsApp, PaymentMethod, RentPayment } from '@/lib/api';
+import { todayIso } from '@/lib/formatDate';
 
 export function PayPaymentModal({
   payment,
@@ -30,7 +24,8 @@ export function PayPaymentModal({
   const { showToast } = useToast();
   const formId = useFormId();
   const [amount, setAmount] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<RentPayment['paymentMethod']>('TRANSFERENCIA');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('TRANSFERENCIA');
+  const [paidAt, setPaidAt] = useState('');
   const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
@@ -42,12 +37,13 @@ export function PayPaymentModal({
   const [isSharing, setIsSharing] = useState(false);
   const [receiptSent, setReceiptSent] = useState(false);
 
-  const remaining = payment ? Number(payment.amountDue) - Number(payment.amountPaid || 0) : 0;
+  const remaining = payment ? getBalance(payment) : 0;
 
   useEffect(() => {
     if (isOpen && payment) {
       setAmount(remaining > 0 ? remaining.toString() : '0');
       setPaymentMethod('TRANSFERENCIA');
+      setPaidAt(todayIso());
       setError('');
       setCompletedPayment(null);
       setReceiptSent(false);
@@ -72,16 +68,7 @@ export function PayPaymentModal({
     setError('');
     setIsSaving(true);
     try {
-      const newAmountPaid = Number(payment.amountPaid || 0) + parsed;
-      const updated = await rentPaymentsApi.update(
-        payment.id,
-        {
-          amountPaid: newAmountPaid,
-          paidDate: new Date().toISOString(),
-          paymentMethod,
-        },
-        token
-      );
+      const updated = await rentPaymentsApi.addTransaction(payment.id, { amount: parsed, method: paymentMethod, paidAt }, token);
 
       onPaid(updated);
 
@@ -90,7 +77,7 @@ export function PayPaymentModal({
       } else {
         onClose();
         showToast(
-          `Abono registrado. Saldo pendiente: $${(Number(updated.amountDue) - Number(updated.amountPaid)).toLocaleString('es-MX')}`,
+          `Abono registrado. Saldo pendiente: $${getBalance(updated).toLocaleString('es-MX')}`,
           'success'
         );
       }
@@ -130,7 +117,7 @@ export function PayPaymentModal({
 
   if (!payment) return null;
 
-  const methodIcons: Record<RentPayment['paymentMethod'], string> = {
+  const methodIcons: Record<PaymentMethod, string> = {
     TRANSFERENCIA: 'account_balance',
     EFECTIVO: 'payments',
     CHEQUE: 'receipt_long',
@@ -187,10 +174,11 @@ export function PayPaymentModal({
 
         <FormSection footer={isPartial ? `Es un abono: quedará un saldo de ${mx(remaining - Number(amount))}.` : undefined}>
           <MoneyField label="Monto recibido" min="0.01" max={remaining} value={amount} onChange={setAmount} required />
+          <TextField label="Fecha del pago" type="date" max={todayIso()} value={paidAt} onChange={setPaidAt} required />
         </FormSection>
 
         <FormSection title="Método de pago">
-          {(Object.keys(paymentMethodLabels) as RentPayment['paymentMethod'][]).map((m) => (
+          {(Object.keys(paymentMethodLabels) as PaymentMethod[]).map((m) => (
             <ChoiceRow
               key={m}
               label={paymentMethodLabels[m]}
@@ -203,8 +191,9 @@ export function PayPaymentModal({
 
         <FormSection title="Detalle">
           <ValueRow label="Propiedad">{payment.property?.name ?? '—'}</ValueRow>
+          <ValueRow label="Concepto">{getPaymentLabel(payment)}</ValueRow>
           <ValueRow label="Periodo">
-            {new Date(payment.dueDate).toLocaleDateString('es-MX', { month: 'short', year: 'numeric' })}
+            {new Date(payment.dueDate).toLocaleDateString('es-MX', { month: 'short', year: 'numeric', timeZone: 'UTC' })}
             {payment.paymentNumber ? ` · ${payment.paymentNumber} de ${payment.totalPaymentsInContract}` : ''}
           </ValueRow>
           <ValueRow label="Monto exigible">{mx(Number(payment.amountDue))}</ValueRow>

@@ -4,19 +4,31 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
+import { ExpenseFormModal } from '@/components/ExpenseFormModal';
 import { PropertyFormModal } from '@/components/PropertyFormModal';
 import { useAuth } from '@/hooks/useAuth';
-import { propertiesApi, PropertyDetail, Contract, rentPaymentsApi, RentPayment } from '@/lib/api';
-import { formatDate } from '@/lib/formatDate';
+import {
+  propertiesApi,
+  PropertyDetail,
+  Contract,
+  rentPaymentsApi,
+  RentPayment,
+  expensesApi,
+  expenseCategoryLabels,
+  Expense,
+  getPaymentLabel,
+} from '@/lib/api';
+import { daysUntil, formatDate } from '@/lib/formatDate';
+import { formatMoney as money } from '@/lib/formatMoney';
 import { useToast } from '@/components/ToastProvider';
 import { useConfirm } from '@/components/ConfirmProvider';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { useAppNavigation } from '@/hooks/useAppNavigation';
 import { ListSkeleton, SegmentedControl } from '@/components/ios/Controls';
+import { FormSection, ListRow } from '@/components/ios/Form';
 import { btnDestructive } from '@/components/ios/buttons';
 
-type Tab = 'resumen' | 'contratos' | 'pagos';
-const money = (n: number | string) => `$${Number(n).toLocaleString('es-MX')}`;
+type Tab = 'resumen' | 'contratos' | 'pagos' | 'gastos';
 const initials = (name: string) =>
   name
     .split(/\s+/)
@@ -38,7 +50,6 @@ const contractBadge: Record<Contract['status'], string> = {
   AUTO_RENEWAL_PENDING: 'bg-warning/12 text-warning',
   CANCELLED: 'bg-danger/10 text-danger',
 };
-const daysUntil = (iso: string) => Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
 
 export default function PropertyDetailPage() {
   const { token } = useAuth();
@@ -49,6 +60,8 @@ export default function PropertyDetailPage() {
   const confirm = useConfirm();
   const [property, setProperty] = useState<PropertyDetail | null>(null);
   const [payments, setPayments] = useState<RentPayment[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [expenseForm, setExpenseForm] = useState<{ expense: Expense | null } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [isEditOpen, setIsEditOpen] = useState(false);
@@ -58,8 +71,9 @@ export default function PropertyDetailPage() {
   const loadProperty = (options?: { silent?: boolean }) => {
     if (!token || !id) return;
     if (!options?.silent) setIsLoading(true);
-    Promise.all([propertiesApi.getDetail(id, token), rentPaymentsApi.list(token)])
-      .then(([prop, pays]) => {
+    Promise.all([propertiesApi.getDetail(id, token), rentPaymentsApi.list(token), expensesApi.list({ propertyId: id }, token)])
+      .then(([prop, pays, propertyExpenses]) => {
+        setExpenses(propertyExpenses);
         setProperty(prop);
         setPayments(pays.filter((p) => p.propertyId === id).sort((a, b) => +new Date(b.dueDate) - +new Date(a.dueDate)));
       })
@@ -186,8 +200,9 @@ export default function PropertyDetailPage() {
             <SegmentedControl
               segments={[
                 { value: 'resumen', label: 'Resumen' },
-                { value: 'contratos', label: 'Contratos', count: property.contracts.length },
-                { value: 'pagos', label: 'Pagos', count: payments.length },
+                { value: 'contratos', label: 'Contratos' },
+                { value: 'pagos', label: 'Pagos' },
+                { value: 'gastos', label: 'Gastos' },
               ]}
               value={tab}
               onChange={setTab}
@@ -386,7 +401,7 @@ export default function PropertyDetailPage() {
                     <div key={p.id} className="flex items-center justify-between p-space-md">
                       <div className="min-w-0">
                         <p className="text-body-md font-sans font-semibold text-heading truncate">{p.tenant?.fullName ?? '—'}</p>
-                        <p className="text-body-sm font-sans text-muted">Vence {formatDate(p.dueDate)}</p>
+                        <p className="text-body-sm font-sans text-muted">{getPaymentLabel(p)} · {formatDate(p.dueDate)}</p>
                       </div>
                       <div className="text-right shrink-0">
                         <p className="text-body-md font-sans font-semibold text-heading">{money(p.amountDue)}</p>
@@ -408,6 +423,27 @@ export default function PropertyDetailPage() {
               </section>
             )}
 
+            {tab === 'gastos' && (
+              <FormSection
+                footer={
+                  expenses.length > 0
+                    ? `Total registrado: ${money(expenses.reduce((sum, e) => sum + Number(e.amount), 0))}`
+                    : 'Reparaciones, predial, seguro… Se restan de lo cobrado en los reportes.'
+                }
+              >
+                <ListRow icon="add" iconClass="bg-accent-fill" label="Registrar gasto" onClick={() => setExpenseForm({ expense: null })} />
+                {expenses.map((e) => (
+                  <ListRow
+                    key={e.id}
+                    label={e.description || expenseCategoryLabels[e.category]}
+                    detail={`${expenseCategoryLabels[e.category]} · ${formatDate(e.date)}`}
+                    value={money(e.amount)}
+                    onClick={() => setExpenseForm({ expense: e })}
+                  />
+                ))}
+              </FormSection>
+            )}
+
             <button type="button" onClick={handleDelete} disabled={isDeleting} className={`${btnDestructive} w-full`}>
               Eliminar propiedad
             </button>
@@ -415,6 +451,13 @@ export default function PropertyDetailPage() {
         )}
       </main>
 
+      <ExpenseFormModal
+        isOpen={!!expenseForm}
+        propertyId={id}
+        expense={expenseForm?.expense ?? null}
+        onClose={() => setExpenseForm(null)}
+        onSaved={() => loadProperty({ silent: true })}
+      />
       <PropertyFormModal isOpen={isEditOpen} onClose={() => setIsEditOpen(false)} property={property} onSaved={() => loadProperty({ silent: true })} />
     </ProtectedRoute>
   );

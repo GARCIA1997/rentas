@@ -3,21 +3,36 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { PayPaymentModal } from '@/components/PayPaymentModal';
+import { PaymentDetailModal } from '@/components/PaymentDetailModal';
+import { ProofReviewModal } from '@/components/ProofReviewModal';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/components/ToastProvider';
 import { useConfirm } from '@/components/ConfirmProvider';
-import { rentPaymentsApi, buildWhatsAppReminderUrl, shareReceiptOnWhatsApp, paymentTypeLabels, RentPayment } from '@/lib/api';
-import { formatDate } from '@/lib/formatDate';
+import {
+  rentPaymentsApi,
+  paymentProofsApi,
+  buildWhatsAppReminderUrl,
+  shareReceiptOnWhatsApp,
+  getBalance,
+  getPaymentLabel,
+  PendingProof,
+  RentPayment,
+} from '@/lib/api';
+import { daysUntil, formatDate, todayIso } from '@/lib/formatDate';
+import { formatMoney as money } from '@/lib/formatMoney';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { EmptyState, ListSkeleton, SearchField, SegmentedControl } from '@/components/ios/Controls';
-import { FormError } from '@/components/ios/Form';
+import { FormError, FormSection, ListRow } from '@/components/ios/Form';
 import { btnCompact, btnCompactPrimary } from '@/components/ios/buttons';
 
 type Segment = 'overdue' | 'upcoming' | 'paid';
-const money = (n: number | string) => `$${Number(n).toLocaleString('es-MX')}`;
 const MONTHS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-const daysSince = (iso: string) => Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
-const isActiveContract = (p: RentPayment) => p.contract?.status !== 'CANCELLED' && p.contract?.status !== 'EXPIRED';
+// Un contrato terminado sigue contando: que acabe la vigencia no borra lo que se debe.
+const isCollectable = (p: RentPayment) => p.contract?.status !== 'CANCELLED';
+const overdueText = (dueDate: string) => {
+  const days = -daysUntil(dueDate);
+  return `Venció hace ${days} ${days === 1 ? 'día' : 'días'}`;
+};
 
 export default function PaymentsPage() {
   const { token } = useAuth();
@@ -29,6 +44,9 @@ export default function PaymentsPage() {
   const [error, setError] = useState('');
   const [segment, setSegment] = useState<Segment>('upcoming');
   const [query, setQuery] = useState('');
+  const [proofs, setProofs] = useState<PendingProof[]>([]);
+  const [reviewTarget, setReviewTarget] = useState<PendingProof | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [payTarget, setPayTarget] = useState<RentPayment | null>(null);
   const [sharingId, setSharingId] = useState<string | null>(null);
   const [revertingId, setRevertingId] = useState<string | null>(null);
@@ -39,14 +57,16 @@ export default function PaymentsPage() {
       if (!options?.silent) setIsLoading(true);
       setError('');
       try {
-        setPayments(await rentPaymentsApi.list(token));
+        const [paymentList, pendingProofs] = await Promise.all([rentPaymentsApi.list(token), paymentProofsApi.listPending(token)]);
+        setPayments(paymentList);
+        setProofs(pendingProofs);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Error al cargar pagos');
       } finally {
         if (!options?.silent) setIsLoading(false);
       }
     },
-    [token]
+    [token],
   );
 
   useEffect(() => {
@@ -81,13 +101,13 @@ export default function PaymentsPage() {
     if (!token) return;
     const ok = await confirm({
       title: 'Revertir pago',
-      message: `¿Revertir el pago de ${money(payment.amountDue)}? Volverá a marcarse como pendiente y podrá registrarse de nuevo.`,
+      message: `Se eliminarán los abonos de este pago (${money(payment.amountPaid)}) y volverá a quedar pendiente. Para corregir uno solo, abre el detalle.`,
       confirmLabel: 'Revertir',
     });
     if (!ok) return;
     setRevertingId(payment.id);
     try {
-      await rentPaymentsApi.update(payment.id, { amountPaid: 0, paidDate: null }, token);
+      await rentPaymentsApi.revert(payment.id, token);
       await loadPayments({ silent: true });
       showToast('Pago revertido.', 'success');
     } catch (err) {
@@ -98,35 +118,35 @@ export default function PaymentsPage() {
   };
 
   const overdue = useMemo(
-    () => payments.filter((p) => p.status === 'OVERDUE' && isActiveContract(p)).sort((a, b) => +new Date(a.dueDate) - +new Date(b.dueDate)),
-    [payments]
+    () => payments.filter((p) => p.status === 'OVERDUE' && isCollectable(p)).sort((a, b) => +new Date(a.dueDate) - +new Date(b.dueDate)),
+    [payments],
   );
   const upcoming = useMemo(
-    () => payments.filter((p) => p.status === 'PENDING' && isActiveContract(p)).sort((a, b) => +new Date(a.dueDate) - +new Date(b.dueDate)),
-    [payments]
+    () => payments.filter((p) => p.status === 'PENDING' && isCollectable(p)).sort((a, b) => +new Date(a.dueDate) - +new Date(b.dueDate)),
+    [payments],
   );
   const paid = useMemo(
     () => payments.filter((p) => p.status === 'PAID').sort((a, b) => +new Date(b.paidDate ?? b.dueDate) - +new Date(a.paidDate ?? a.dueDate)),
-    [payments]
+    [payments],
   );
 
   // Recaudación del mes en curso: lo cobrado vs. lo que vence este mes.
   const monthStats = useMemo(() => {
-    const now = new Date();
-    const inMonth = payments.filter((p) => {
-      const d = new Date(p.dueDate);
-      return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear() && isActiveContract(p);
-    });
+    const month = todayIso().slice(0, 7);
+    const inMonth = payments.filter((p) => p.dueDate.slice(0, 7) === month && isCollectable(p));
     const expected = inMonth.reduce((s, p) => s + Number(p.amountDue), 0);
     const collected = inMonth.reduce((s, p) => s + Number(p.amountPaid || 0), 0);
-    return { expected, collected, pct: expected > 0 ? Math.min(100, Math.round((collected / expected) * 100)) : 0, label: `${MONTHS[now.getMonth()]} ${now.getFullYear()}` };
+    return {
+      expected,
+      collected,
+      pct: expected > 0 ? Math.min(100, Math.round((collected / expected) * 100)) : 0,
+      label: `${MONTHS[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}`,
+    };
   }, [payments]);
 
   const source = segment === 'overdue' ? overdue : segment === 'upcoming' ? upcoming : paid;
   const q = query.trim().toLowerCase();
-  const list = q
-    ? source.filter((p) => `${p.tenant?.fullName ?? ''} ${p.property?.name ?? ''}`.toLowerCase().includes(q))
-    : source;
+  const list = q ? source.filter((p) => `${p.tenant?.fullName ?? ''} ${p.property?.name ?? ''}`.toLowerCase().includes(q)) : source;
 
   const segments: { value: Segment; label: string; count: number }[] = [
     { value: 'overdue', label: 'Vencidos', count: overdue.length },
@@ -136,12 +156,7 @@ export default function PaymentsPage() {
 
   return (
     <ProtectedRoute requiredRole="ADMIN">
-      <NavigationBar
-        large
-        showAccount
-        title="Pagos"
-        actions={<BarButton icon="bar_chart" label="Reportes financieros" href="/reports" />}
-      >
+      <NavigationBar large showAccount title="Pagos" actions={<BarButton icon="bar_chart" label="Reportes financieros" href="/reports" />}>
         <section aria-label={`Recaudación de ${monthStats.label}`} className="mb-3 rounded-xl bg-surface p-4">
           <div className="flex items-baseline justify-between text-[13px] text-muted">
             <span>Recaudado · {monthStats.label}</span>
@@ -164,13 +179,35 @@ export default function PaymentsPage() {
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 pt-2 space-y-4">
         <FormError>{error}</FormError>
 
+        {proofs.length > 0 && (
+          <FormSection title="Comprobantes por revisar">
+            {proofs.map((proof) => (
+              <ListRow
+                key={proof.id}
+                icon="receipt_long"
+                iconClass="bg-warning-fill"
+                label={proof.payment.tenant.fullName}
+                detail={`${proof.payment.property.name} · ${formatDate(proof.paidAt)}`}
+                value={money(proof.amount)}
+                onClick={() => setReviewTarget(proof)}
+              />
+            ))}
+          </FormSection>
+        )}
+
         {isLoading ? (
           <ListSkeleton />
         ) : list.length === 0 ? (
           <EmptyState
             icon={q ? 'search_off' : segment === 'overdue' ? 'task_alt' : 'payments'}
             title={
-              q ? 'Sin resultados' : segment === 'overdue' ? 'Sin pagos vencidos' : segment === 'upcoming' ? 'No hay pagos próximos' : 'Aún no hay pagos registrados'
+              q
+                ? 'Sin resultados'
+                : segment === 'overdue'
+                  ? 'Sin pagos vencidos'
+                  : segment === 'upcoming'
+                    ? 'No hay pagos próximos'
+                    : 'Aún no hay pagos registrados'
             }
           />
         ) : (
@@ -178,26 +215,31 @@ export default function PaymentsPage() {
             {list.map((p) => {
               const isOverdue = p.status === 'OVERDUE';
               const isPaid = p.status === 'PAID';
-              const remaining = Number(p.amountDue) - Number(p.amountPaid || 0);
+              const remaining = getBalance(p);
               const isPartial = !isPaid && Number(p.amountPaid) > 0;
-              const folio = p.paymentNumber ? `Pago ${p.paymentNumber} de ${p.totalPaymentsInContract}` : p.paymentType ? paymentTypeLabels[p.paymentType] : 'Pago';
+              const folio = p.paymentNumber ? `Pago ${p.paymentNumber} de ${p.totalPaymentsInContract}` : getPaymentLabel(p);
               return (
                 <li key={p.id} className="rounded-xl bg-surface p-4">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <h2 className="truncate text-[17px] leading-[22px] font-semibold text-heading">{p.tenant?.fullName ?? '—'}</h2>
-                    <span className="shrink-0 text-[17px] leading-[22px] font-semibold text-heading tabular-nums">{money(isPaid ? p.amountDue : remaining)}</span>
-                  </div>
-                  <p className="truncate text-[15px] leading-5 text-muted">
-                    {p.property?.name ?? '—'} · {folio}
-                  </p>
-                  <p className={`mt-1 text-[15px] leading-5 ${isPaid ? 'text-accent' : isOverdue ? 'text-danger' : 'text-subtle'}`}>
-                    {isPaid
-                      ? `Pagado el ${formatDate(p.paidDate ?? p.dueDate)}`
-                      : isOverdue
-                        ? `Venció hace ${daysSince(p.dueDate)} días`
-                        : `Vence el ${formatDate(p.dueDate)}`}
-                    {isPartial && ` · abonó ${money(p.amountPaid)}`}
-                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setDetailId(p.id)}
+                    aria-label={`Ver detalle del pago de ${p.tenant?.fullName ?? 'inquilino'}`}
+                    className="block w-full text-left"
+                  >
+                    <span className="flex items-baseline justify-between gap-3">
+                      <span className="truncate text-[17px] leading-[22px] font-semibold text-heading">{p.tenant?.fullName ?? '—'}</span>
+                      <span className="shrink-0 text-[17px] leading-[22px] font-semibold text-heading tabular-nums">
+                        {money(isPaid ? p.amountDue : remaining)}
+                      </span>
+                    </span>
+                    <span className="block truncate text-[15px] leading-5 text-muted">
+                      {p.property?.name ?? '—'} · {folio}
+                    </span>
+                    <span className={`mt-1 block text-[15px] leading-5 ${isPaid ? 'text-accent' : isOverdue ? 'text-danger' : 'text-subtle'}`}>
+                      {isPaid ? `Pagado el ${formatDate(p.paidDate ?? p.dueDate)}` : isOverdue ? overdueText(p.dueDate) : `Vence el ${formatDate(p.dueDate)}`}
+                      {isPartial && ` · abonó ${money(p.amountPaid)}`}
+                    </span>
+                  </button>
 
                   <div className="mt-3 flex gap-2">
                     {isPaid ? (
@@ -239,6 +281,8 @@ export default function PaymentsPage() {
       </main>
 
       <PayPaymentModal payment={payTarget} isOpen={!!payTarget} onClose={() => setPayTarget(null)} onPaid={() => loadPayments({ silent: true })} />
+      <PaymentDetailModal paymentId={detailId} onClose={() => setDetailId(null)} onChanged={() => loadPayments({ silent: true })} />
+      <ProofReviewModal proof={reviewTarget} onClose={() => setReviewTarget(null)} onResolved={() => loadPayments({ silent: true })} />
     </ProtectedRoute>
   );
 }

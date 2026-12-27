@@ -16,6 +16,7 @@ const emptyForm: TenantInput = {
   address: '',
   curp: '',
   birthDate: '',
+  ineExpiryDate: '',
 };
 
 export function TenantFormModal({
@@ -50,6 +51,7 @@ export function TenantFormModal({
             address: tenant.address ?? '',
             curp: tenant.curp ?? '',
             birthDate: tenant.birthDate ? tenant.birthDate.slice(0, 10) : '',
+            ineExpiryDate: tenant.ineExpiryDate ? tenant.ineExpiryDate.slice(0, 10) : '',
           }
         : emptyForm
     );
@@ -138,6 +140,12 @@ export function TenantFormModal({
             spellCheck={false}
           />
           <TextField label="Nacimiento" type="date" value={form.birthDate ?? ''} onChange={(birthDate) => setForm({ ...form, birthDate })} />
+          <TextField
+            label="Vigencia del INE"
+            type="date"
+            value={form.ineExpiryDate ?? ''}
+            onChange={(ineExpiryDate) => setForm({ ...form, ineExpiryDate })}
+          />
           <TextAreaField label="Domicilio" value={form.address ?? ''} onChange={(address) => setForm({ ...form, address })} />
         </FormSection>
 

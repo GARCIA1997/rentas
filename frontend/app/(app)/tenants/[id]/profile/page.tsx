@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { TenantFormModal } from '@/components/TenantFormModal';
 import { PayPaymentModal } from '@/components/PayPaymentModal';
+import { PaymentDetailModal } from '@/components/PaymentDetailModal';
 import { useAuth } from '@/hooks/useAuth';
 import {
   tenantsApi,
@@ -14,15 +15,18 @@ import {
   invitesApi,
   buildWhatsAppReminderUrl,
   shareReceiptOnWhatsApp,
-  getPendingPayments,
-  paymentTypeLabels,
+  getBalance,
+  getPaymentLabel,
+  getPaymentsDue,
+  getScheduledPayments,
   maintenanceReportStatusLabels,
   Tenant,
   Contract,
   RentPayment,
   MaintenanceReport,
 } from '@/lib/api';
-import { formatDate } from '@/lib/formatDate';
+import { daysUntil, formatDate } from '@/lib/formatDate';
+import { formatMoney as money } from '@/lib/formatMoney';
 import { useToast } from '@/components/ToastProvider';
 import { useConfirm } from '@/components/ConfirmProvider';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
@@ -38,9 +42,6 @@ const contractStatusLabels: Record<Contract['status'], string> = {
   AUTO_RENEWAL_PENDING: 'Renovación pendiente',
   CANCELLED: 'Cancelado',
 };
-
-// Fuera del componente: la regla de pureza de React marca Date.now() dentro del render.
-const daysTo = (iso: string) => Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
 
 export default function TenantProfilePage() {
   const { token } = useAuth();
@@ -62,6 +63,7 @@ export default function TenantProfilePage() {
   const [segment, setSegment] = useState<'pending' | 'paid' | 'scheduled'>('pending');
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [payTarget, setPayTarget] = useState<RentPayment | null>(null);
   const [sharingId, setSharingId] = useState<string | null>(null);
   const [revertingId, setRevertingId] = useState<string | null>(null);
@@ -169,11 +171,11 @@ export default function TenantProfilePage() {
 
   const handleRevertPayment = async (payment: RentPayment) => {
     if (!token) return;
-    const confirmed = await confirm('¿Revertir este pago? Volverá a marcarse como no pagado y podrás registrarlo de nuevo.');
+    const confirmed = await confirm('Se eliminarán todos los abonos de este pago y volverá a quedar pendiente. Para corregir uno solo, abre el detalle.');
     if (!confirmed) return;
     setRevertingId(payment.id);
     try {
-      await rentPaymentsApi.update(payment.id, { amountPaid: 0, paidDate: null }, token);
+      await rentPaymentsApi.revert(payment.id, token);
       await loadData({ silent: true });
       showToast('Pago revertido.', 'success');
     } catch (err) {
@@ -249,26 +251,17 @@ export default function TenantProfilePage() {
   const activeContract = contracts.find((c) => c.status === 'ACTIVE');
 
   const paidPayments = payments.filter((p) => p.status === 'PAID');
-  const punctualPayments = paidPayments.filter((p) => p.paidDate && new Date(p.paidDate) <= new Date(p.dueDate));
+  const punctualPayments = paidPayments.filter((p) => p.paidDate && p.paidDate.slice(0, 10) <= p.dueDate.slice(0, 10));
   const punctualityPercent = paidPayments.length > 0 ? Math.round((punctualPayments.length / paidPayments.length) * 100) : 0;
 
-  const pendingPayments = getPendingPayments(payments).filter((p) => {
-    const now = new Date();
-    const sevenDaysFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-    return new Date(p.dueDate) <= sevenDaysFromNow;
-  });
-  const scheduledPayments = getPendingPayments(payments).filter((p) => {
-    const now = new Date();
-    const sevenDaysFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-    return new Date(p.dueDate) > sevenDaysFromNow;
-  });
+  const pendingPayments = getPaymentsDue(payments);
+  const scheduledPayments = getScheduledPayments(payments);
   const paidHistory = [...paidPayments].sort((a, b) => new Date(b.paidDate ?? b.dueDate).getTime() - new Date(a.paidDate ?? a.dueDate).getTime());
 
   const listToShow = segment === 'pending' ? pendingPayments : segment === 'paid' ? paidHistory : scheduledPayments;
   const sortedContracts = [...contracts].sort((a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime());
   const openReportsCount = reports.filter((r) => r.status !== 'CLOSED').length;
 
-  const money = (n: number | string) => `$${Number(n).toLocaleString('es-MX')}`;
   const initials = tenant.fullName
     .split(/\s+/)
     .slice(0, 2)
@@ -355,6 +348,11 @@ export default function TenantProfilePage() {
                   { icon: 'fingerprint', label: 'Clave de elector', value: tenant.idDocument },
                   { icon: 'id_card', label: 'CURP', value: tenant.curp },
                   { icon: 'cake', label: 'Fecha de nacimiento', value: tenant.birthDate ? formatDate(tenant.birthDate) : null },
+                  {
+                    icon: 'event_available',
+                    label: 'Vigencia del INE',
+                    value: tenant.ineExpiryDate ? `${formatDate(tenant.ineExpiryDate)}${daysUntil(tenant.ineExpiryDate) < 0 ? ' · vencida' : ''}` : null,
+                  },
                   { icon: 'home_pin', label: 'Domicilio', value: tenant.address },
                 ].map((row) => (
                   <div key={row.label} className="flex items-center justify-between py-0.5 gap-3">
@@ -435,7 +433,7 @@ export default function TenantProfilePage() {
                       {nextPayment && (
                         <div className="text-[11px] text-heading/80 font-medium mt-0.5 flex items-center gap-0.5">
                           <span className="material-symbols-outlined text-[11px] text-heading">schedule</span>
-                          {daysTo(nextPayment.dueDate) >= 0 ? `En ${daysTo(nextPayment.dueDate)} días` : `Hace ${-daysTo(nextPayment.dueDate)} días`}
+                          {daysUntil(nextPayment.dueDate) >= 0 ? `En ${daysUntil(nextPayment.dueDate)} días` : `Hace ${-daysUntil(nextPayment.dueDate)} días`}
                         </div>
                       )}
                     </div>
@@ -493,10 +491,14 @@ export default function TenantProfilePage() {
                       inePhotos[side] && (
                         <a key={side} href={inePhotos[side]} target="_blank" rel="noopener noreferrer" className="block">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={inePhotos[side]} alt={side === 'front' ? 'Frente del INE' : 'Reverso del INE'} className="w-full rounded-lg border border-line" />
+                          <img
+                            src={inePhotos[side]}
+                            alt={side === 'front' ? 'Frente del INE' : 'Reverso del INE'}
+                            className="w-full rounded-lg border border-line"
+                          />
                           <p className="text-[11px] text-muted text-center mt-1">{side === 'front' ? 'Frente' : 'Reverso'}</p>
                         </a>
-                      )
+                      ),
                   )}
                 </div>
               </section>
@@ -533,12 +535,7 @@ export default function TenantProfilePage() {
                     </div>
                   ) : (
                     <div className="mt-3 flex gap-2">
-                      <button
-                        onClick={handleCreateInvite}
-                        disabled={isCreatingInvite}
-                        className={`${btnCompactPrimary} flex-1`}
-                        type="button"
-                      >
+                      <button onClick={handleCreateInvite} disabled={isCreatingInvite} className={`${btnCompactPrimary} flex-1`} type="button">
                         <span className="material-symbols-outlined text-sm">link</span> {isCreatingInvite ? 'Generando...' : 'Generar link de registro'}
                       </button>
                     </div>
@@ -589,14 +586,19 @@ export default function TenantProfilePage() {
               listToShow.map((payment) => {
                 const isOverdue = payment.status === 'OVERDUE';
                 const isPaid = payment.status === 'PAID';
-                const remaining = Number(payment.amountDue) - Number(payment.amountPaid || 0);
+                const remaining = getBalance(payment);
                 return (
                   <article key={payment.id} className={`card-ksared p-3.5 relative overflow-hidden ${isOverdue ? 'border-danger/30' : ''}`}>
-                    <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDetailId(payment.id)}
+                      aria-label="Ver detalle del pago"
+                      className="flex w-full items-start justify-between gap-2 text-left"
+                    >
                       <div>
-                        <p className="text-sm font-bold text-heading">{formatDate(isPaid ? payment.paidDate ?? payment.dueDate : payment.dueDate)}</p>
+                        <p className="text-sm font-bold text-heading">{formatDate(isPaid ? (payment.paidDate ?? payment.dueDate) : payment.dueDate)}</p>
                         <p className="text-[12px] text-muted">
-                          {payment.paymentType ? paymentTypeLabels[payment.paymentType] : 'Renta'}
+                          {getPaymentLabel(payment)}
                           {payment.paymentNumber && ` · ${payment.paymentNumber}/${payment.totalPaymentsInContract}`}
                           {!isPaid && Number(payment.amountPaid) > 0 && ` · abonado ${money(payment.amountPaid)}`}
                         </p>
@@ -611,10 +613,15 @@ export default function TenantProfilePage() {
                           {isPaid ? 'Pagado' : isOverdue ? 'Vencido' : 'Próximo'}
                         </span>
                       </div>
-                    </div>
+                    </button>
                     {isPaid ? (
                       <div className="mt-3 flex gap-2">
-                        <button type="button" onClick={() => handleShareReceipt(payment)} disabled={sharingId === payment.id} className={`${btnCompact} flex-1`}>
+                        <button
+                          type="button"
+                          onClick={() => handleShareReceipt(payment)}
+                          disabled={sharingId === payment.id}
+                          className={`${btnCompact} flex-1`}
+                        >
                           <span className="material-symbols-outlined text-[20px]">chat</span>
                           {sharingId === payment.id ? 'Enviando…' : 'Enviar recibo'}
                         </button>
@@ -701,6 +708,7 @@ export default function TenantProfilePage() {
 
       <TenantFormModal isOpen={isEditOpen} onClose={() => setIsEditOpen(false)} tenant={tenant} onSaved={() => loadData({ silent: true })} />
       <PayPaymentModal payment={payTarget} isOpen={!!payTarget} onClose={() => setPayTarget(null)} onPaid={() => loadData({ silent: true })} />
+      <PaymentDetailModal paymentId={detailId} onClose={() => setDetailId(null)} onChanged={() => loadData({ silent: true })} />
     </ProtectedRoute>
   );
 }

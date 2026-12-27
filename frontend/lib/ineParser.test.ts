@@ -109,6 +109,11 @@ test('dos fechas verificadas que se contradicen piden revisión', () => {
   assert.equal(result.warnings.length, 1);
 });
 
+test('la M del reverso no acusa contradicción: puede ser masculino o mujer', () => {
+  assert.deepEqual(parse(buildMrz({ sex: 'M' })).warnings, []);
+  assert.equal(parse(buildMrz({ sex: 'H' })).warnings.length, 1);
+});
+
 test('la clave de elector se corrige por posición y se cruza con la fecha', () => {
   assert.equal(extractClaveElector('CLAVE DE ELECTOR MZHRGD85O312O6M1OO'), 'MZHRGD85031206M100');
   assert.equal(parse(buildMrz()).statuses.idDocument, 'verified');

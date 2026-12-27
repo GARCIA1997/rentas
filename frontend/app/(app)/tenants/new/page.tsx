@@ -5,7 +5,8 @@ import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { IneCamera, type IneCaptureResult } from '@/components/IneCamera';
 import { useAuth } from '@/hooks/useAuth';
 import { tenantsApi, TenantInput } from '@/lib/api';
-import { parseIneData, type ParsedIneResult } from '@/lib/ineParser';
+import { emptyIneResult, parseIneData, type FieldName, type FieldStatus, type ParsedIneResult } from '@/lib/ineParser';
+import { isValidCurp } from '@/lib/curp';
 import { runIneOcr } from '@/lib/ineOcr';
 import type { Roi } from '@/lib/imagePreprocess';
 import {
@@ -51,6 +52,8 @@ const emptyForm: TenantInput = {
   address: '',
   curp: '',
   birthDate: '',
+  ineExpiryDate: '',
+  ineCic: '',
 };
 
 const CURP_REGEX = /^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$/;
@@ -124,10 +127,12 @@ export default function NewTenantWizardPage() {
         birthDate: data.birthDate ?? previous.birthDate,
         address: data.address ?? previous.address,
         idDocument: data.idDocument ?? previous.idDocument,
+        ineExpiryDate: data.ineExpiryDate ?? previous.ineExpiryDate,
+        ineCic: data.ineCic ?? previous.ineCic,
       }));
     } catch (ocrError) {
       console.error('OCR del INE falló:', ocrError);
-      setParsed({ confidence: 'low', sources: {}, mrzVerified: false });
+      setParsed(emptyIneResult);
     } finally {
       setOcrProgress(1);
       setStage('review');
@@ -413,10 +418,8 @@ function ConfidenceBanner({ parsed }: { parsed: ParsedIneResult | null }) {
     return (
       <div className="flex gap-2.5 rounded-xl bg-accent/10 px-4 py-3 text-[15px] leading-5 text-accent">
         <CheckCircleIcon className="mt-0.5 h-4 w-4 flex-shrink-0" />
-        <span>
-          Credencial leída correctamente
-          {parsed.mrzVerified && ' (MRZ verificado)'}. Sólo falta el teléfono.
-        </span>
+        Nombre, CURP y fecha de nacimiento verificados. Falta el teléfono, y revisa el domicilio.
+
       </div>
     );
   }
@@ -425,7 +428,7 @@ function ConfidenceBanner({ parsed }: { parsed: ParsedIneResult | null }) {
     return (
       <div className="flex gap-2.5 rounded-xl bg-warning/10 px-4 py-3 text-[15px] leading-5 text-warning">
         <AlertTriangleIcon className="mt-0.5 h-4 w-4 flex-shrink-0" />
-        Se leyeron algunos datos. Revisa cada campo contra la credencial antes de guardar.
+        Compara con la credencial los campos marcados «Revisar» antes de guardar.
       </div>
     );
   }
@@ -438,14 +441,16 @@ function ConfidenceBanner({ parsed }: { parsed: ParsedIneResult | null }) {
   );
 }
 
-/** Marca los campos que vienen de una fuente autovalidante (MRZ o CURP). */
-function SourceBadge({ source }: { source?: 'mrz' | 'curp' | 'ocr' }) {
-  if (source !== 'mrz' && source !== 'curp') return null;
-  return (
-    <span className="ml-2 rounded-md bg-accent/10 px-1.5 py-0.5 text-[11px] font-medium text-accent">
-      {source === 'mrz' ? 'MRZ' : 'CURP'}
-    </span>
-  );
+/** Dice si un dígito verificador o la otra cara respaldan el dato leído. */
+function StatusBadge({ status }: { status?: FieldStatus }) {
+  if (!status) return null;
+  const [style, label] = status === 'verified' ? ['bg-accent/10 text-accent', 'Verificado'] : ['bg-warning/10 text-warning', 'Revisar'];
+  return <span className={`ml-2 rounded-md px-1.5 py-0.5 text-[11px] font-medium ${style}`}>{label}</span>;
+}
+
+/** Valor en su propio renglón y completo: en una fila se corta, y es lo que hay que comparar con la credencial. */
+function IdentityField({ onChange, ...field }: Parameters<typeof TextAreaField>[0]) {
+  return <TextAreaField rows={1} {...field} onChange={(value) => onChange(value.replace(/\n/g, ''))} />;
 }
 
 function ReviewScreen({
@@ -471,11 +476,23 @@ function ReviewScreen({
   onRetake: () => void;
   onCancel: () => void;
 }) {
+  // Un campo corregido a mano ya no es lo que se leyó: su etiqueta dejaría de ser cierta.
+  const badge = (field: FieldName) =>
+    (form[field] ?? '') === (parsed?.[field] ?? '') && <StatusBadge status={parsed?.statuses[field]} />;
+  // Aviso y no error: existen CURP reales asignadas con un dígito que no cuadra.
+  const isCurpSuspicious = CURP_REGEX.test(form.curp ?? '') && !isValidCurp(form.curp ?? '');
+
   return (
     <>
       <NavigationBar title="Revisa los datos" onBack={onCancel} />
       <main className="w-full max-w-xl flex-1 mx-auto px-4 pt-2 pb-6 space-y-6">
         <ConfidenceBanner parsed={parsed} />
+        {parsed?.warnings.map((warning) => (
+          <p key={warning} role="alert" className="flex gap-2.5 rounded-xl bg-danger/10 px-4 py-3 text-[15px] leading-5 text-danger">
+            <AlertTriangleIcon className="mt-0.5 h-4 w-4 flex-shrink-0" />
+            {warning}
+          </p>
+        ))}
 
         {(front || back) && (
           <div className="flex items-center gap-3 rounded-xl bg-surface p-3">
@@ -494,9 +511,9 @@ function ReviewScreen({
         )}
 
         <FormSection footer={front ? 'El teléfono no viene en el INE: agrégalo a mano.' : undefined}>
-          <TextField
+          <IdentityField
             label="Nombre"
-            badge={<SourceBadge source={parsed?.sources.fullName} />}
+            badge={badge('fullName')}
             placeholder="Nombre completo"
             value={form.fullName}
             onChange={(fullName) => setForm({ ...form, fullName })}
@@ -516,10 +533,13 @@ function ReviewScreen({
           />
         </FormSection>
 
-        <FormSection title="Identificación">
-          <TextField
+        <FormSection
+          title="Identificación"
+          footer={isCurpSuspicious ? 'El último dígito de la CURP no cuadra con el resto. Compárala letra por letra con la credencial.' : undefined}
+        >
+          <IdentityField
             label="CURP"
-            badge={<SourceBadge source={parsed?.sources.curp} />}
+            badge={badge('curp')}
             placeholder="18 caracteres"
             value={form.curp ?? ''}
             onChange={(v) => setForm({ ...form, curp: v.toUpperCase() })}
@@ -530,18 +550,25 @@ function ReviewScreen({
           />
           <TextField
             label="Nacimiento"
-            badge={<SourceBadge source={parsed?.sources.birthDate} />}
+            badge={badge('birthDate')}
             type="date"
             value={form.birthDate ?? ''}
             onChange={(birthDate) => setForm({ ...form, birthDate })}
           />
-          <TextField
+          <IdentityField
             label="Clave de elector"
+            badge={badge('idDocument')}
             value={form.idDocument ?? ''}
             onChange={(v) => setForm({ ...form, idDocument: v.toUpperCase() })}
             autoCapitalize="characters"
             autoCorrect="off"
             spellCheck={false}
+          />
+          <TextField
+            label="Vigencia"
+            type="date"
+            value={form.ineExpiryDate ?? ''}
+            onChange={(ineExpiryDate) => setForm({ ...form, ineExpiryDate })}
           />
           <TextAreaField label="Domicilio" value={form.address ?? ''} onChange={(address) => setForm({ ...form, address })} />
         </FormSection>

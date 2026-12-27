@@ -466,7 +466,7 @@ export default function ContractDetailPage() {
   const canRenew = isRenewable(contract);
 
   const rentPayments = payments
-    .filter((p) => p.paymentType !== 'DEPOSIT')
+    .filter((p) => p.paymentType !== 'DEPOSIT' && !p.lateFeeForId)
     .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
   const paidCount = rentPayments.filter((p) => p.status === 'PAID').length;
   const totalDue = rentPayments.reduce((sum, p) => sum + Number(p.amountDue), 0);
