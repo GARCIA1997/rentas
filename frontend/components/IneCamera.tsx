@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CameraIcon, ArrowLeftIcon, BoltIcon } from './icons';
 import type { Roi } from '@/lib/imagePreprocess';
+import { ANALYSIS_HEIGHT, findFrameIssue, glareRatio, measureDetail, motionBetween, toGray, type FrameIssue, type GrayFrame } from '@/lib/frameQuality';
 import { computeFrameRect, frameRectToRoi, type Rect } from '@/lib/cardFrame';
 
 export interface IneCaptureResult {
@@ -17,6 +18,8 @@ export interface IneCaptureResult {
 interface IneCameraProps {
   side: 'front' | 'back';
   stepLabel: string;
+  /** Dispara sola cuando el encuadre sirve. Al repetir una foto conviene dejarla en manual. */
+  isAutomatic: boolean;
   onCapture: (result: IneCaptureResult) => void;
   onCancel: () => void;
   /** Salida de emergencia si la cámara del navegador no cooperó. */
@@ -31,13 +34,25 @@ interface ExtendedConstraintSet extends MediaTrackConstraintSet {
   focusMode?: string;
 }
 
+const ANALYSIS_INTERVAL_MS = 250;
+/** Cuadros buenos seguidos antes de disparar: evita la foto movida al acomodar la credencial. */
+const STEADY_FRAMES = 4;
+const OVERVIEW_WIDTH = 120;
+
+const ISSUE_HINTS: Record<FrameIssue, string> = {
+  dark: 'Falta luz. Acércate a una ventana o usa la linterna.',
+  glare: 'Hay un reflejo. Inclina un poco la credencial.',
+  moving: 'Mantén firme el teléfono.',
+  blurry: 'Aún no se ve nítida. Llena el marco y espera a que enfoque.',
+};
+
 type ExtendedConstraints = MediaTrackConstraints & { advanced?: ExtendedConstraintSet[] };
 
 interface ExtendedCapabilities extends MediaTrackCapabilities {
   torch?: boolean;
 }
 
-export function IneCamera({ side, stepLabel, onCapture, onCancel, onPickFile }: IneCameraProps) {
+export function IneCamera({ side, stepLabel, isAutomatic, onCapture, onCancel, onPickFile }: IneCameraProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -50,6 +65,7 @@ export function IneCamera({ side, stepLabel, onCapture, onCancel, onPickFile }: 
   const [frame, setFrame] = useState<Rect | null>(null);
   const [torchOn, setTorchOn] = useState(false);
   const [torchAvailable, setTorchAvailable] = useState(false);
+  const [issue, setIssue] = useState<FrameIssue | null | undefined>(undefined);
 
   // Bloqueo de orientación mientras la cámara está abierta. El manifest ya declara
   // `orientation: portrait`, pero eso sólo aplica a la PWA instalada; este lock cubre
@@ -77,17 +93,11 @@ export function IneCamera({ side, stepLabel, onCapture, onCancel, onPickFile }: 
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: 'environment' },
-            // Se pide resolución alta porque el texto de la CURP mide ~2 mm: con
-            // 720p la altura de esos caracteres queda por debajo de lo que el
-            // motor puede resolver, por buena que sea la foto.
-            width: { ideal: 1920 },
-            height: { ideal: 2560 },
-            // Y se pide vertical explícitamente: si el navegador entrega el frame
-            // acostado mientras la página está en retrato, `object-fit: cover`
-            // recorta los lados y el marco vertical se queda con ~40% menos de
-            // píxeles sobre la credencial. Los navegadores que respetan este
-            // constraint entregan el stream ya en la orientación correcta.
-            aspectRatio: { ideal: 9 / 16 },
+            // La CURP mide ~2 mm: cada píxel de más sobre la credencial cuenta. Alto y ancho
+            // van en vertical y en la misma proporción (9:16); si el navegador entrega el
+            // cuadro acostado, `object-fit: cover` recorta los lados y se pierde el 40%.
+            width: { ideal: 2160 },
+            height: { ideal: 3840 },
           },
           audio: false,
         });
@@ -188,6 +198,54 @@ export function IneCamera({ side, stepLabel, onCapture, onCancel, onPickFile }: 
     }
   }, [frame, isCapturing, onCapture]);
 
+  useEffect(() => {
+    if (!isStreaming || !frame) return;
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    let previous: GrayFrame | null = null;
+    let steadyFrames = 0;
+
+    const grab = (sx: number, sy: number, sw: number, sh: number, width: number, height: number) => {
+      canvas.width = width;
+      canvas.height = height;
+      context!.drawImage(videoRef.current!, sx, sy, sw, sh, 0, 0, width, height);
+      return toGray(context!.getImageData(0, 0, width, height).data, width, height);
+    };
+
+    const analyze = () => {
+      const video = videoRef.current;
+      const container = containerRef.current;
+      if (!context || !container || !video?.videoWidth || document.hidden) return;
+      const { videoWidth, videoHeight } = video;
+      const { width, height } = container.getBoundingClientRect();
+      const roi = frameRectToRoi(frame, width, height, videoWidth, videoHeight);
+      const [x, y, w, h] = [roi.x * videoWidth, roi.y * videoHeight, roi.w * videoWidth, roi.h * videoHeight];
+
+      const overview = grab(x, y, w, h, OVERVIEW_WIDTH, Math.round((OVERVIEW_WIDTH * h) / w));
+      const detail = measureDetail(grab(x, y, w, h, Math.round((ANALYSIS_HEIGHT * w) / h), ANALYSIS_HEIGHT));
+      const found = findFrameIssue(detail, glareRatio(overview), motionBetween(overview, previous));
+      previous = overview;
+      setIssue(found);
+
+      steadyFrames = found ? 0 : steadyFrames + 1;
+      if (isAutomatic && steadyFrames >= STEADY_FRAMES) {
+        steadyFrames = 0;
+        handleCapture();
+      }
+    };
+
+    const timer = setInterval(analyze, ANALYSIS_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [isStreaming, frame, isAutomatic, handleCapture]);
+
+  const hint = issue
+    ? ISSUE_HINTS[issue]
+    : issue === null
+      ? isAutomatic
+        ? 'Listo, no te muevas…'
+        : 'Se ve bien. Toma la foto.'
+      : 'Gira la credencial y llena el marco. Busca luz pareja y evita reflejos.';
+
   const title = side === 'front' ? 'Frente del INE' : 'Reverso del INE';
 
   return (
@@ -242,7 +300,7 @@ export function IneCamera({ side, stepLabel, onCapture, onCancel, onPickFile }: 
               }}
             />
             <div
-              className="absolute rounded-3xl border-2 border-white/30"
+              className={`absolute rounded-3xl border-2 transition-colors ${issue === null ? 'border-accent' : 'border-white/30'}`}
               style={{ left: frame.left, top: frame.top, width: frame.width, height: frame.height }}
             >
               <span className="absolute -left-px -top-px h-9 w-9 rounded-tl-3xl border-l-4 border-t-4 border-primary" />
@@ -281,8 +339,8 @@ export function IneCamera({ side, stepLabel, onCapture, onCancel, onPickFile }: 
       </div>
 
       <footer className="flex-shrink-0 px-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4">
-        <p className="mb-4 text-center text-xs leading-relaxed text-white/60">
-          Gira la credencial y llena el marco. Busca luz pareja y evita reflejos.
+        <p role="status" className="mb-4 min-h-10 text-center text-[15px] leading-5 text-white/80">
+          {hint}
         </p>
 
         <div className="flex items-center justify-between">

@@ -7,7 +7,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { tenantsApi, TenantInput } from '@/lib/api';
 import { emptyIneResult, parseIneData, type FieldName, type FieldStatus, type ParsedIneResult } from '@/lib/ineParser';
 import { checkCurpFormat, checkIdDocument, isValidCurp } from '@/lib/curp';
-import { runIneOcr } from '@/lib/ineOcr';
+import { IneReader } from '@/lib/ineOcr';
+import { compressPhoto } from '@/lib/compressPhoto';
 import type { Roi } from '@/lib/imagePreprocess';
 import {
   CheckCircleIcon,
@@ -72,6 +73,11 @@ const fileToCapture = (file: File): Capture => ({
   previewUrl: URL.createObjectURL(file),
 });
 
+// El servidor la guarda a 2000 px: enviarla más grande sólo gasta datos. Si el navegador no
+// puede reducirla, va el original.
+const archiveCopy = (blob: Blob, name: string) =>
+  compressPhoto(blob, 2000, name).catch(() => new File([blob], name, { type: 'image/jpeg' }));
+
 export default function NewTenantWizardPage() {
   const { token } = useAuth();
   const { goBack, finishTo } = useAppNavigation();
@@ -95,6 +101,22 @@ export default function NewTenantWizardPage() {
     return () => urls.forEach((url) => URL.revokeObjectURL(url));
   }, []);
 
+  const readerRef = useRef<IneReader | null>(null);
+  useEffect(
+    () => () => {
+      readerRef.current?.dispose();
+      readerRef.current = null;
+    },
+    [],
+  );
+  const getReader = () => (readerRef.current ??= new IneReader());
+
+  const openCamera = (side: 'front' | 'back') => {
+    // El motor pesa ~10 MB: se descarga mientras se encuadra, no después de la última foto.
+    getReader();
+    setStage(side === 'front' ? 'camera-front' : 'camera-back');
+  };
+
   const trackPreview = (capture: Capture) => {
     previewUrls.current.push(capture.previewUrl);
     return capture;
@@ -106,16 +128,10 @@ export default function NewTenantWizardPage() {
     setOcrMessage('Preparando...');
 
     try {
-      const result = await runIneOcr(
-        { blob: frontCapture.blob, roi: frontCapture.roi, rotateDeg: frontCapture.rotateDeg },
-        backCapture
-          ? { blob: backCapture.blob, roi: backCapture.roi, rotateDeg: backCapture.rotateDeg }
-          : null,
-        (message, progress) => {
-          setOcrMessage(message);
-          setOcrProgress(progress);
-        },
-      );
+      const result = await getReader().read(frontCapture, backCapture, (message, progress) => {
+        setOcrMessage(message);
+        setOcrProgress(progress);
+      });
 
       const data = parseIneData(result);
       setParsed(data);
@@ -133,6 +149,8 @@ export default function NewTenantWizardPage() {
       console.error('OCR del INE falló:', ocrError);
       setParsed(emptyIneResult);
     } finally {
+      readerRef.current?.dispose();
+      readerRef.current = null;
       setOcrProgress(1);
       setStage('review');
     }
@@ -161,8 +179,8 @@ export default function NewTenantWizardPage() {
     if (!token) return;
     setIsSaving(true);
     try {
-      const frontFile = front ? new File([front.blob], 'ine-front.jpg', { type: 'image/jpeg' }) : null;
-      const backFile = back ? new File([back.blob], 'ine-back.jpg', { type: 'image/jpeg' }) : null;
+      const frontFile = front ? await archiveCopy(front.blob, 'ine-front.jpg') : null;
+      const backFile = back ? await archiveCopy(back.blob, 'ine-back.jpg') : null;
       const created = await tenantsApi.createWithIne(form, { front: frontFile, back: backFile }, token);
       finishTo(`/tenants/${created.id}/profile`);
     } finally {
@@ -177,6 +195,7 @@ export default function NewTenantWizardPage() {
       <IneCamera
         side="front"
         stepLabel="Paso 1 de 2"
+        isAutomatic={!front}
         onCapture={(result) => {
           setFront(trackPreview(toCapture(result)));
           setStage('confirm-front');
@@ -195,6 +214,7 @@ export default function NewTenantWizardPage() {
       <IneCamera
         side="back"
         stepLabel="Paso 2 de 2"
+        isAutomatic={!back}
         onCapture={(result) => {
           setBack(trackPreview(toCapture(result)));
           setStage('confirm-back');
@@ -217,7 +237,7 @@ export default function NewTenantWizardPage() {
             title="Foto del frente"
             description="Del frente sacamos el nombre, la CURP, el domicilio y la clave de elector."
             onBack={() => goBack('/tenants')}
-            onContinue={() => setStage('camera-front')}
+            onContinue={() => openCamera('front')}
             continueLabel="Abrir cámara"
             footer={
               <button onClick={skipToManual} className="min-h-11 text-[17px] text-accent">
@@ -232,8 +252,12 @@ export default function NewTenantWizardPage() {
             step="Paso 1 de 2"
             title="¿Se lee bien el frente?"
             previewUrl={front.previewUrl}
-            onRetake={() => setStage('camera-front')}
-            onContinue={() => setStage('intro-back')}
+            onRetake={() => openCamera('front')}
+            onContinue={() => {
+              // Se lee mientras se toma el reverso.
+              getReader().prepareFront(front);
+              setStage('intro-back');
+            }}
             onBack={() => setStage('intro-front')}
           />
         )}
@@ -244,7 +268,7 @@ export default function NewTenantWizardPage() {
             title="Foto del reverso"
             description="El reverso trae la zona MRZ: esas líneas con «<<<» de abajo. Es la parte más confiable de toda la credencial, así que procura que salga completa y nítida."
             onBack={() => setStage('confirm-front')}
-            onContinue={() => setStage('camera-back')}
+            onContinue={() => openCamera('back')}
             continueLabel="Abrir cámara"
             footer={
               <button
@@ -262,7 +286,7 @@ export default function NewTenantWizardPage() {
             step="Paso 2 de 2"
             title="¿Se leen las líneas del MRZ?"
             previewUrl={back.previewUrl}
-            onRetake={() => setStage('camera-back')}
+            onRetake={() => openCamera('back')}
             onContinue={() => front && runOcr(front, back)}
             continueLabel="Leer credencial"
             onBack={() => setStage('intro-back')}
