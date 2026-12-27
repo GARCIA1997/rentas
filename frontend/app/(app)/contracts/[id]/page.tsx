@@ -21,6 +21,7 @@ import {
 } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
+import { ContractRecordsSection } from '@/components/ContractRecordsSection';
 import { useAppNavigation } from '@/hooks/useAppNavigation';
 
 const contractFolio = (c: Contract) => `CTR-${c.id.slice(-6).toUpperCase()}`;
@@ -597,6 +598,8 @@ export default function ContractDetailPage() {
               </div>
             </article>
           )}
+
+          {contract.signedAt && <ContractRecordsSection contractId={contract.id} />}
 
           <section aria-label="Acciones" className="flex flex-col gap-3">
             {!contract.signedAt && contract.status !== 'CANCELLED' && (

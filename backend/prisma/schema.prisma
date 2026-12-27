@@ -240,6 +240,8 @@ model Contract {
   previousContract Contract?       @relation("ContractRenewal", fields: [previousContractId], references: [id], onDelete: SetNull)
   renewedContracts Contract[]      @relation("ContractRenewal")
   rentPayments     RentPayment[]
+  signedCopy       SignedCopy?
+  handovers        Handover[]
 
   @@index([tenantId])
   @@index([propertyId])
@@ -357,6 +359,59 @@ model PaymentTransaction {
 
 // Comprobante de transferencia que sube el inquilino. No cuenta como pago hasta que el
 // administrador lo aprueba, momento en que genera un PaymentTransaction.
+// Contrato firmado en papel, ya digitalizado. Aparte de documentUrl, que es el PDF generado
+// sin firmas y se puede regenerar. RESTRICT: es evidencia, no se borra en cascada.
+model SignedCopy {
+  id         String   @id @default(cuid())
+  contractId String   @unique
+  fileName   String // Nombre dentro de uploads/signed-contracts
+  uploadedBy String?
+  createdAt  DateTime @default(now())
+
+  contract Contract @relation(fields: [contractId], references: [id], onDelete: Restrict)
+}
+
+enum HandoverType {
+  ENTREGA
+  DEVOLUCION
+}
+
+// Acta del estado del inmueble al entregarlo y al recibirlo de vuelta. Editable hasta
+// cerrarse (closedAt); cerrada ya no cambia.
+model Handover {
+  id               String       @id @default(cuid())
+  contractId       String
+  type             HandoverType
+  date             DateTime
+  keysCount        Int?
+  waterReading     String?
+  powerReading     String?
+  items            Json // [{name, condition: GOOD|FAIR|DAMAGED|MISSING|null, notes}]
+  notes            String?      @db.Text
+  depositDeduction Decimal?     @db.Decimal(12, 2) // Sólo en DEVOLUCION; documenta, no mueve pagos
+  deductionReason  String?      @db.Text
+  closedAt         DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  contract Contract        @relation(fields: [contractId], references: [id], onDelete: Restrict)
+  photos   HandoverPhoto[]
+
+  @@unique([contractId, type])
+}
+
+model HandoverPhoto {
+  id         String   @id @default(cuid())
+  handoverId String
+  area       String
+  fileName   String // Nombre dentro de uploads/handovers
+  createdAt  DateTime @default(now())
+
+  handover Handover @relation(fields: [handoverId], references: [id], onDelete: Cascade)
+
+  @@index([handoverId])
+}
+
 model PaymentProof {
   id              String             @id @default(cuid())
   paymentId       String

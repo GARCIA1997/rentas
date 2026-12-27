@@ -1,5 +1,7 @@
 import express from 'express';
 import * as meController from '../controllers/meController.js';
+import { getMyPdf as downloadHandoverPdf } from '../controllers/handoverController.js';
+import { getMyFile as downloadSignedCopy } from '../controllers/signedCopyController.js';
 import { submit as submitProof, uploadProof } from '../controllers/paymentProofController.js';
 import { authenticateJWT } from '../middleware/auth.js';
 
@@ -11,6 +13,8 @@ router.get('/tenant', meController.getTenant);
 router.get('/contracts', meController.getContracts);
 router.get('/payments', meController.getPayments);
 router.get('/contracts/:id/pdf', meController.downloadContractPdf);
+router.get('/contracts/:id/signed-copy', downloadSignedCopy);
+router.get('/handovers/:id/pdf', downloadHandoverPdf);
 router.get('/payments/:id/receipt', meController.downloadReceipt);
 router.post('/payments/:id/proofs', uploadProof, submitProof);
 router.get('/settings', meController.getSettings);

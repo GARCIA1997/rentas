@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
-import { meApi, MyTenant, Contract, RentPayment, MaintenanceReport, getBalance, getPaymentLabel, getPaymentsDue, getScheduledPayments } from '@/lib/api';
+import { handoverLabels, meApi, MyTenant, Contract, RentPayment, MaintenanceReport, getBalance, getPaymentLabel, getPaymentsDue, getScheduledPayments } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
 import { useToast } from '@/components/ToastProvider';
 import { formatMoney } from '@/lib/formatMoney';
@@ -11,7 +11,7 @@ import { Modal } from '@/components/Modal';
 import { SubmitProofModal } from '@/components/SubmitProofModal';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { EmptyState, ListSkeleton, SegmentedControl } from '@/components/ios/Controls';
-import { FormSection, TextAreaField } from '@/components/ios/Form';
+import { FormSection, ListRow, TextAreaField } from '@/components/ios/Form';
 import { btnCompact, btnNeutral } from '@/components/ios/buttons';
 import { ReportCard } from '@/components/ReportCard';
 
@@ -65,13 +65,13 @@ function TenantProfile() {
     }
   };
 
-  const handleDownloadContract = async (id: string) => {
+  const handleDownload = async (key: string, download: (token: string) => Promise<void>) => {
     if (!token) return;
-    setDownloadingId(id);
+    setDownloadingId(key);
     try {
-      await meApi.downloadContractPdf(id, token);
+      await download(token);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error al descargar el contrato', 'error');
+      showToast(err instanceof Error ? err.message : 'Error al descargar', 'error');
     } finally {
       setDownloadingId(null);
     }
@@ -118,6 +118,25 @@ function TenantProfile() {
   );
 
   const activeContract = contracts.find((c) => c.status === 'ACTIVE') ?? contracts[0];
+  // De todos los contratos: tras renovar, el acta de entrega se queda en el primero.
+  const documents = contracts.flatMap((contract) => [
+    ...(contract.signedCopy
+      ? [
+          {
+            key: contract.signedCopy.id,
+            label: 'Contrato con firmas',
+            detail: `Inicia el ${formatDate(contract.startDate)}`,
+            download: (t: string) => meApi.downloadSignedCopy(contract.id, t),
+          },
+        ]
+      : []),
+    ...(contract.handovers ?? []).map(({ id, type, date }) => ({
+      key: id,
+      label: handoverLabels[type],
+      detail: formatDate(date),
+      download: (t: string) => meApi.downloadHandover(id, t),
+    })),
+  ]);
   const openReports = reports.filter((r) => r.status !== 'CLOSED').length;
 
   const card = 'bg-surface rounded-xl p-4';
@@ -212,7 +231,7 @@ function TenantProfile() {
                   <InfoRow icon="history_edu" label="Firmado" value={activeContract.signedAt ? formatDate(activeContract.signedAt) : 'Pendiente'} />
                   {activeContract.documentUrl && (
                     <button
-                      onClick={() => handleDownloadContract(activeContract.id)}
+                      onClick={() => handleDownload(activeContract.id, (t) => meApi.downloadContractPdf(activeContract.id, t))}
                       disabled={downloadingId === activeContract.id}
                       className={`${btnNeutral} mt-3 w-full`}
                       type="button"
@@ -220,6 +239,20 @@ function TenantProfile() {
                       <span className="material-symbols-outlined text-[20px]">download</span>
                       {downloadingId === activeContract.id ? 'Descargando...' : 'Descargar contrato PDF'}
                     </button>
+                  )}
+                  {documents.length > 0 && (
+                    <div className="mt-3 overflow-hidden rounded-xl bg-fill/60 divide-y divide-line">
+                      {documents.map(({ key, label, detail, download }) => (
+                        <ListRow
+                          key={key}
+                          label={label}
+                          detail={detail}
+                          trailingIcon="download"
+                          disabled={downloadingId === key}
+                          onClick={() => handleDownload(key, download)}
+                        />
+                      ))}
+                    </div>
                   )}
                 </>
               ) : (
