@@ -373,6 +373,9 @@ export interface Contract {
   // Incumplimientos de normas de orden público detectados por el backend (p. ej. depósito
   // mayor al tope de la ley inquilinaria). Informativos: no impiden guardar el contrato.
   legalWarnings?: string[];
+  // Sólo en el portal del inquilino (/me/contracts).
+  signedCopy?: SignedCopy | null;
+  handovers?: { id: string; type: HandoverType; date: string }[];
 }
 
 export interface ContractInput {
@@ -464,6 +467,137 @@ export const contractsApi = {
     link.click();
     URL.revokeObjectURL(url);
   },
+};
+
+// ---- Expediente del contrato: copia firmada y actas ----
+
+export interface SignedCopy {
+  id: string;
+  createdAt: string;
+}
+
+export type HandoverType = 'ENTREGA' | 'DEVOLUCION';
+export type ItemCondition = 'GOOD' | 'FAIR' | 'DAMAGED' | 'MISSING';
+
+export const handoverLabels: Record<HandoverType, string> = { ENTREGA: 'Acta de entrega', DEVOLUCION: 'Acta de devolución' };
+export const itemConditionLabels: Record<ItemCondition, string> = {
+  GOOD: 'Bueno',
+  FAIR: 'Con desgaste',
+  DAMAGED: 'Dañado',
+  MISSING: 'Falta',
+};
+
+export interface HandoverSummary {
+  id: string;
+  contractId: string;
+  type: HandoverType;
+  date: string;
+  closedAt: string | null;
+  _count: { photos: number };
+}
+
+export interface ContractRecords {
+  signedCopy: SignedCopy | null;
+  /** En una renovación es la del primer contrato de la cadena. */
+  delivery: HandoverSummary | null;
+  return: HandoverSummary | null;
+}
+
+export interface HandoverItem {
+  name: string;
+  condition: ItemCondition | null;
+  notes: string;
+}
+
+export interface HandoverPhoto {
+  id: string;
+  area: string;
+  createdAt: string;
+}
+
+export interface HandoverInput {
+  date: string;
+  keysCount: number | null;
+  waterReading: string;
+  powerReading: string;
+  notes: string;
+  items: HandoverItem[];
+  depositDeduction: string | null;
+  deductionReason: string;
+}
+
+export interface Handover {
+  id: string;
+  contractId: string;
+  type: HandoverType;
+  date: string;
+  keysCount: number | null;
+  waterReading: string | null;
+  powerReading: string | null;
+  notes: string | null;
+  items: HandoverItem[];
+  depositDeduction: string | null;
+  deductionReason: string | null;
+  closedAt: string | null;
+  photos: HandoverPhoto[];
+  contract: {
+    id: string;
+    depositAmount: string;
+    tenant: { fullName: string };
+    property: { name: string; propertyType: 'HOUSE' | 'LOCAL' };
+  };
+  /** Acta de entrega contra la que se compara una devolución. */
+  delivery: { items: HandoverItem[]; date: string; photos: HandoverPhoto[] } | null;
+}
+
+const uploadForm = async (path: string, formData: FormData, token: string, errorMessage: string): Promise<unknown> => {
+  const response = await fetch(`${API_URL}${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: formData,
+  }).catch(() => {
+    throw new Error('No hay conexión con el servidor. Revisa tu internet e intenta de nuevo.');
+  });
+  if (!response.ok) throw new ApiError(await response.json().catch(() => ({})), errorMessage);
+  return response.json();
+};
+
+export const contractRecordsApi = {
+  get: (contractId: string, token: string) => apiCall(`/api/contracts/${contractId}/records`, { token }) as Promise<ContractRecords>,
+  /** Un PDF, o las fotos de las hojas en orden. */
+  uploadSignedCopy: (contractId: string, files: File[], token: string) => {
+    const formData = new FormData();
+    files.forEach((file) => formData.append('files', file));
+    return uploadForm(`/api/contracts/${contractId}/signed-copy`, formData, token, 'No se pudo guardar la copia') as Promise<SignedCopy>;
+  },
+  downloadSignedCopy: (contractId: string, token: string) =>
+    downloadBlob(`${API_URL}/api/contracts/${contractId}/signed-copy`, token, `contrato-firmado-${contractId}.pdf`, 'No se pudo descargar la copia'),
+  createHandover: (contractId: string, type: HandoverType, token: string) =>
+    apiCall(`/api/contracts/${contractId}/handovers`, { method: 'POST', body: JSON.stringify({ type }), token }) as Promise<HandoverSummary>,
+};
+
+export const handoversApi = {
+  get: (id: string, token: string) => apiCall(`/api/handovers/${id}`, { token }) as Promise<Handover>,
+  update: (id: string, data: HandoverInput, token: string) =>
+    apiCall(`/api/handovers/${id}`, { method: 'PUT', body: JSON.stringify(data), token }) as Promise<Handover>,
+  close: (id: string, token: string) => apiCall(`/api/handovers/${id}/close`, { method: 'POST', token }) as Promise<Handover>,
+  remove: (id: string, token: string) => apiCall(`/api/handovers/${id}`, { method: 'DELETE', token }),
+  addPhoto: (id: string, area: string, file: File, token: string) => {
+    const formData = new FormData();
+    formData.append('area', area);
+    formData.append('file', file);
+    return uploadForm(`/api/handovers/${id}/photos`, formData, token, 'No se pudo subir la foto') as Promise<HandoverPhoto>;
+  },
+  removePhoto: (photoId: string, token: string) => apiCall(`/api/handovers/photos/${photoId}`, { method: 'DELETE', token }),
+  getPhoto: async (photoId: string, isThumb: boolean, token: string) => {
+    const response = await fetch(`${API_URL}/api/handovers/photos/${photoId}/file${isThumb ? '?thumb' : ''}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) throw new Error('No se pudo abrir la foto');
+    return response.blob();
+  },
+  downloadPdf: (id: string, type: HandoverType, token: string) =>
+    downloadBlob(`${API_URL}/api/handovers/${id}/pdf`, token, `acta-${type.toLowerCase()}-${id}.pdf`, 'No se pudo descargar el acta'),
 };
 
 // ---- Rent Payments ----
@@ -866,6 +1000,10 @@ export const meApi = {
   getPayments: (token: string) => (apiCall('/api/me/payments', { token }) as Promise<RentPayment[]>).then(normalizePayments),
   downloadContractPdf: (id: string, token: string) =>
     downloadBlob(`${API_URL}/api/me/contracts/${id}/pdf`, token, `contrato-${id}.pdf`, 'No se pudo descargar el contrato'),
+  downloadSignedCopy: (contractId: string, token: string) =>
+    downloadBlob(`${API_URL}/api/me/contracts/${contractId}/signed-copy`, token, `contrato-firmado-${contractId}.pdf`, 'No se pudo descargar la copia'),
+  downloadHandover: (id: string, token: string) =>
+    downloadBlob(`${API_URL}/api/me/handovers/${id}/pdf`, token, `acta-${id}.pdf`, 'No se pudo descargar el acta'),
   downloadReceipt: (id: string, token: string) =>
     downloadBlob(`${API_URL}/api/me/payments/${id}/receipt`, token, `recibo-${id}.pdf`, 'No se pudo descargar el recibo'),
   submitProof: async (paymentId: string, data: { file: File; amount: string; paidAt: string }, token: string) => {

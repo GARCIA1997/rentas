@@ -249,6 +249,13 @@ POST   /contracts/:id/mark-signed
 POST   /contracts/:id/cancel
 POST   /contracts/:id/renew
 
+GET    /contracts/:id/records            ← copia firmada y actas (la renovación hereda la entrega)
+GET    /contracts/:id/signed-copy        POST /contracts/:id/signed-copy   ← un PDF o fotos de hojas
+POST   /contracts/:id/handovers          ← { type: ENTREGA | DEVOLUCION }
+GET    /handovers/:id | /handovers/:id/pdf      PUT|DELETE /handovers/:id
+POST   /handovers/:id/photos | /handovers/:id/close
+GET    /handovers/photos/:photoId/file[?thumb]  DELETE /handovers/photos/:photoId
+
 GET    /rent-payments | /rent-payments/:id
 GET    /rent-payments/filter/overdue | /rent-payments/filter/upcoming
 GET    /rent-payments/export/csv
@@ -268,6 +275,7 @@ GET    /dashboard/stats | /dashboard/income | /dashboard/payment-stats
 GET    /me/tenant | /me/contracts | /me/payments | /me/settings
 PUT    /me/settings
 GET    /me/contracts/:id/pdf | /me/payments/:id/receipt
+GET    /me/contracts/:id/signed-copy | /me/handovers/:id/pdf   ← el acta, sólo si está cerrada
 
 POST   /me/reports                 ← inquilino reporta una incidencia (crea la conversación)
 GET    /me/reports                 ← inquilino ve sus propios reportes
@@ -390,7 +398,8 @@ El preprocesamiento que sí determina si se lee algo vive en el frontend:
 |---|---|
 | `lib/cardFrame.ts` | Geometría del marco guía → ROI. Aparte del componente para poder verificarla numéricamente |
 | `lib/imagePreprocess.ts` | Pipeline en canvas: recorte ROI → giro → escalado → gris → contraste → umbral adaptativo |
-| `lib/ineOcr.ts` | Configuración del worker de Tesseract y las pasadas (frente, reverso, MRZ) |
+| `lib/ineOcr.ts` | `IneReader`: sesión del worker de Tesseract y las pasadas (frente, reverso, MRZ) |
+| `lib/frameQuality.ts` | Luz, reflejo, movimiento y nitidez del encuadre en vivo (puro) |
 | `lib/mrzParser.ts` | MRZ del reverso, formato **TD1** (3 líneas × 30) con dígitos verificadores ICAO |
 | `lib/ineParser.ts` | Regex del frente + fusión de fuentes por campo |
 | `components/IneCamera.tsx` | Cámara a pantalla completa, marco vertical, linterna |
@@ -402,6 +411,13 @@ Decisiones que no son obvias:
   milímetro que acostada. El texto de la CURP mide ~2 mm, así que esa diferencia decide si
   el motor puede resolverlo. La imagen se gira de vuelta antes del OCR, y si el puntaje sale
   muy bajo se reintenta con el giro opuesto (por si se giró la credencial al otro lado).
+- **El motor carga al abrir la cámara y el frente se lee mientras se toma el reverso.** Hay un solo
+  worker, así que las lecturas van en fila: en paralelo se cambiarían los parámetros entre sí.
+- **Los giros se prueban hasta que uno se lee**: dos en fotos de la cámara (el marco es vertical) y
+  los cuatro en fotos de galería.
+- **La cámara dispara sola** tras cuatro cuadros buenos seguidos; al repetir una foto queda en
+  manual. La nitidez se mide a 1280 px de alto, para que el umbral no dependa de la cámara. Los
+  umbrales de `frameQuality.ts` se calibraron con imágenes sintéticas, no con credenciales reales.
 - **El recorte a la ROI es la mejora más grande.** Sin él Tesseract intenta segmentar toda
   la escena (mesa, mano, sombra) y acaba leyendo el fondo. Junto con `PSM.SINGLE_BLOCK` y
   `user_defined_dpi=300` es la diferencia entre "no lee nada" y leer los campos.
@@ -689,6 +705,21 @@ se dispare al importar `app` en los tests ni en el smoke test.
 - `ineRetentionService.js` borra las fotos del INE `INE_RETENTION_MONTHS` después del último contrato,
   si el inquilino no debe nada. Producción usa 12 (decisión de Alejandro) y el aviso de privacidad
   anuncia ese plazo: cambiar uno obliga a cambiar el otro. Vacío no borra.
+
+## Expediente del contrato: copia firmada y actas
+
+- **`SignedCopy` no es `documentUrl`.** `documentUrl` es el PDF generado, sin firmas; `SignedCopy`
+  es el papel firmado y digitalizado. Las fotos de hojas se unen en un PDF con Puppeteer.
+- **`Handover`** es el acta de `ENTREGA` o `DEVOLUCION`, una de cada tipo por contrato. Es editable
+  hasta cerrarse; el candado está en `lockOpen()`. El inquilino sólo descarga actas cerradas.
+- **Una renovación no vuelve a entregar el inmueble**: `findDelivery()` sube por
+  `previousContractId` hasta la entrega original, y la devolución va en el contrato vigente.
+- El descuento al depósito es sólo texto del acta: no crea ni modifica pagos. Cerrar la devolución
+  tampoco libera la propiedad.
+- **`ON DELETE RESTRICT` a propósito**: un contrato con copia firmada o acta no se borra (409).
+- Las fotos se reducen en el teléfono (`lib/compressPhoto.ts`) y se suben de una en una. Cada una
+  guarda además `thumb-<archivo>`, que es lo que pinta la cuadrícula.
+- Subir archivos: `middleware/upload.js` recibe y `services/uploadStorage.js` normaliza y guarda.
 
 ## WhatsApp: cola en Postgres + worker de Baileys
 

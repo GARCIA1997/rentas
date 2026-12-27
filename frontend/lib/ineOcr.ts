@@ -17,12 +17,14 @@ import { cropBand, decodeImage, preprocessForOcr, type Roi } from './imagePrepro
 import { findCurp, type CurpReading } from './curp';
 import { extractMrzData, type MrzResult } from './mrzParser';
 
+type Rotation = 0 | 90 | -90 | 180;
+
 export interface IneCapture {
   blob: Blob;
   /** Recorte del marco guía, en coordenadas normalizadas del frame de video. */
   roi?: Roi;
   /** Giro necesario para dejar el texto horizontal (el marco guía es vertical). */
-  rotateDeg?: 0 | 90 | -90 | 180;
+  rotateDeg?: Rotation;
 }
 
 export interface IneOcrResult {
@@ -39,7 +41,8 @@ export type OcrProgressHandler = (message: string, progress: number) => void;
 /** El MRZ vive en la franja inferior del reverso; se recorta con holgura. */
 const MRZ_BAND = { from: 0.55, to: 1 };
 const MRZ_WHITELIST = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<';
-/** Debajo de este puntaje se asume que la credencial quedó girada al revés. */
+const COMMON_PARAMS = { user_defined_dpi: '300', preserve_interword_spaces: '1', tessedit_char_whitelist: '' };
+/** Debajo de este puntaje se asume que la credencial está girada y se prueba otro giro. */
 const ROTATION_RETRY_SCORE = 25;
 
 /** Mensajes en español para los estados internos de tesseract.js. */
@@ -105,146 +108,186 @@ async function tryPass(
   }
 }
 
-export async function runIneOcr(
+interface FrontReading {
+  texts: string[];
+  best: PassResult | null;
+  rotation: Rotation;
+}
+
+interface BackReading {
+  text: string;
+  mrzText: string;
+  mrz: MrzResult | null;
+  confidence: number;
+}
+
+const byScore = (a: PassResult, b: PassResult) => b.score - a.score || b.confidence - a.confidence;
+
+/**
+ * Giros por probar, en orden. En la cámara el marco es vertical, así que el texto sólo puede
+ * estar hacia un lado o hacia el otro. Una foto de galería puede venir en cualquiera de los
+ * cuatro; se empieza por la derecha y se para en el primero que se lea.
+ */
+function rotationsToTry(capture: IneCapture, known?: Rotation): Rotation[] {
+  const isFromCamera = capture.rotateDeg === 90 || capture.rotateDeg === -90;
+  const candidates: Rotation[] = isFromCamera ? [capture.rotateDeg!, capture.rotateDeg === 90 ? -90 : 90] : [0, 90, -90, 180];
+  // Si el frente se leyó girado hacia un lado, casi con certeza el reverso se tomó igual.
+  return known !== undefined && candidates.includes(known) ? [known, ...candidates.filter((r) => r !== known)] : candidates;
+}
+
+async function readFrontSide(
+  worker: Worker,
+  PSM: typeof import('tesseract.js').PSM,
   front: IneCapture,
-  back: IneCapture | null,
-  onProgress: OcrProgressHandler = () => {},
-): Promise<IneOcrResult> {
-  const { createWorker, PSM, OEM } = await import('tesseract.js');
+  onProgress: OcrProgressHandler,
+  isDiscarded: () => boolean,
+): Promise<FrontReading> {
+  const image = await decodeImage(front.blob);
+  const passes: PassResult[] = [];
+  let best: PassResult | null = null;
+  const rotations = rotationsToTry(front);
+  let rotation = rotations[0];
 
-  // La carga del modelo domina el tiempo en la primera corrida (~10 MB), así que
-  // se reserva la primera mitad de la barra para eso y no salta de 0 a 90.
-  let baseProgress = 0;
-  const worker = await createWorker(['spa'], OEM.LSTM_ONLY, {
-    logger: ({ status, progress }) => {
-      const label = STATUS_LABELS[status] ?? 'Procesando...';
-      onProgress(label, Math.min(0.95, baseProgress + progress * 0.15));
-    },
-  });
-
-  try {
-    onProgress('Preparando imágenes...', 0.05);
-
-    const frontImage = await decodeImage(front.blob);
-    // Dos versiones del frente: binarizada (gana casi siempre) y sólo en gris
-    // (rescata credenciales muy tenues, donde el umbral se come el texto).
-    const frontBinary = await preprocessForOcr(frontImage, {
-      roi: front.roi,
-      rotateDeg: front.rotateDeg ?? 0,
-      binarize: true,
-    });
-    const frontGray = await preprocessForOcr(frontImage, {
-      roi: front.roi,
-      rotateDeg: front.rotateDeg ?? 0,
-      binarize: false,
-    });
-
-    const commonParams = {
-      user_defined_dpi: '300',
-      preserve_interword_spaces: '1',
-      tessedit_char_whitelist: '',
-    };
-
-    baseProgress = 0.2;
-    onProgress('Leyendo frente del INE...', 0.2);
-
-    const frontPasses = [
-      await tryPass('frente/binaria', worker, frontBinary, {
-        ...commonParams,
-        tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
-      }),
-      await tryPass('frente/gris-disperso', worker, frontGray, {
-        ...commonParams,
-        tessedit_pageseg_mode: PSM.SPARSE_TEXT,
-      }),
-    ].filter((pass): pass is PassResult => pass !== null);
-
-    let bestFront = frontPasses.sort(
-      (a, b) => b.score - a.score || b.confidence - a.confidence,
-    )[0];
-
-    // Red de seguridad de orientación: si el usuario giró la credencial hacia el
-    // otro lado, el texto queda de cabeza y el OCR devuelve basura. Un puntaje muy
-    // bajo es justo esa señal, así que se reintenta con el giro opuesto. Sale más
-    // barato que obligar al usuario a repetir la foto.
-    let resolvedRotation = front.rotateDeg ?? 0;
-    if ((bestFront?.score ?? 0) < ROTATION_RETRY_SCORE && (resolvedRotation === -90 || resolvedRotation === 90)) {
-      onProgress('Ajustando orientación...', 0.45);
-      const flipped = resolvedRotation === -90 ? 90 : -90;
-      const flippedCanvas = await preprocessForOcr(frontImage, {
-        roi: front.roi,
-        rotateDeg: flipped,
-        binarize: true,
-      });
-      const flippedPass = await tryPass('frente/giro-opuesto', worker, flippedCanvas, {
-        ...commonParams,
-        tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
-      });
-      if (flippedPass && flippedPass.score > (bestFront?.score ?? 0)) {
-        bestFront = flippedPass;
-        resolvedRotation = flipped;
-      }
+  for (const candidate of rotations) {
+    if (isDiscarded()) break;
+    if (candidate !== rotations[0]) onProgress('Ajustando orientación...', 0.45);
+    const canvas = await preprocessForOcr(image, { roi: front.roi, rotateDeg: candidate, binarize: true });
+    const pass = await tryPass('frente/binaria', worker, canvas, { ...COMMON_PARAMS, tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+    if (!pass) continue;
+    passes.push(pass);
+    if (!best || pass.score > best.score) {
+      best = pass;
+      rotation = candidate;
     }
+    if (pass.score >= ROTATION_RETRY_SCORE) break;
+  }
 
-    let backText = '';
-    let mrzText = '';
-    let backConfidence = 0;
+  // Segunda lectura sólo en gris, ya con el giro correcto: rescata credenciales muy tenues,
+  // donde el umbral se come el texto.
+  if (!isDiscarded()) {
+    const gray = await preprocessForOcr(image, { roi: front.roi, rotateDeg: rotation, binarize: false });
+    const grayPass = await tryPass('frente/gris-disperso', worker, gray, { ...COMMON_PARAMS, tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+    if (grayPass) passes.push(grayPass);
+  }
 
+  return { texts: passes.map((pass) => pass.text), best: [...passes].sort(byScore)[0] ?? null, rotation };
+}
+
+async function readBackSide(
+  worker: Worker,
+  PSM: typeof import('tesseract.js').PSM,
+  back: IneCapture,
+  frontRotation: Rotation,
+  onProgress: OcrProgressHandler,
+): Promise<BackReading> {
+  const image = await decodeImage(back.blob);
+  const readings: BackReading[] = [];
+
+  for (const rotation of rotationsToTry(back, frontRotation)) {
+    onProgress(readings.length ? 'Ajustando orientación...' : 'Leyendo zona MRZ...', 0.6);
+    // El MRZ es texto chico: se le da más resolución que al frente.
+    const canvas = await preprocessForOcr(image, { roi: back.roi, rotateDeg: rotation, binarize: true, targetLongEdge: 2600 });
+
+    // Pasada dedicada al MRZ: sólo la franja inferior y sólo su alfabeto. La whitelist es lo
+    // que más ayuda: le quita a Tesseract la opción de "leer" acentos, comas o minúsculas.
+    const mrzPass = await tryPass('reverso/mrz', worker, cropBand(canvas, MRZ_BAND.from, MRZ_BAND.to), {
+      user_defined_dpi: '300',
+      preserve_interword_spaces: '0',
+      tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+      tessedit_char_whitelist: MRZ_WHITELIST,
+    });
+    const mrzText = mrzPass?.text ?? '';
+    const mrz = extractMrzData(mrzText);
+
+    // La pasada completa sólo hace falta si la franja no dio el MRZ: en una credencial
+    // encuadrada con margen, las líneas pueden quedar más arriba.
+    const fullPass = mrz
+      ? null
+      : await tryPass('reverso/completo', worker, canvas, { ...COMMON_PARAMS, tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+    const text = fullPass?.text ?? '';
+    const reading = { text, mrzText, mrz: mrz ?? extractMrzData(text), confidence: (fullPass ?? mrzPass)?.confidence ?? 0 };
+    if (reading.mrz) return reading;
+    readings.push(reading);
+  }
+  return readings.sort((a, b) => b.confidence - a.confidence)[0];
+}
+
+/**
+ * Lector de una credencial. Es una sesión y no una sola llamada para que el motor cargue
+ * mientras se encuadra y el frente se lea mientras se toma el reverso.
+ */
+export class IneReader {
+  private readonly engine: Promise<{ worker: Worker; PSM: typeof import('tesseract.js').PSM }>;
+  private front: { capture: IneCapture; reading: Promise<FrontReading> } | null = null;
+  private onProgress: OcrProgressHandler = () => {};
+  private baseProgress = 0;
+
+  constructor() {
+    this.engine = import('tesseract.js').then(async ({ createWorker, PSM, OEM }) => ({
+      PSM,
+      worker: await createWorker(['spa'], OEM.LSTM_ONLY, {
+        logger: ({ status, progress }) =>
+          this.onProgress(STATUS_LABELS[status] ?? 'Procesando...', Math.min(0.95, this.baseProgress + progress * 0.15)),
+      }),
+    }));
+    // Si falla, el error sale en `read`; aquí sólo se evita el aviso de promesa sin atender.
+    this.engine.catch(() => {});
+  }
+
+  /** Empieza a leer el frente en segundo plano. Repetir la foto descarta la lectura anterior. */
+  prepareFront(capture: IneCapture): Promise<FrontReading> {
+    if (this.front?.capture.blob === capture.blob) return this.front.reading;
+    // El motor es uno solo: dos lecturas a la vez se cambiarían los parámetros entre sí.
+    const previous = this.front?.reading.catch(() => null);
+    const reading = Promise.all([this.engine, previous]).then(([{ worker, PSM }]) =>
+      readFrontSide(
+        worker,
+        PSM,
+        capture,
+        (message, progress) => this.onProgress(message, progress),
+        () => this.front?.capture !== capture,
+      ),
+    );
+    reading.catch(() => {});
+    this.front = { capture, reading };
+    return reading;
+  }
+
+  async read(front: IneCapture, back: IneCapture | null, onProgress: OcrProgressHandler = () => {}): Promise<IneOcrResult> {
+    this.onProgress = onProgress;
+    this.baseProgress = 0.2;
+    onProgress('Leyendo frente del INE...', 0.2);
+    const frontReading = await this.prepareFront(front);
+
+    let backReading: BackReading | null = null;
     if (back) {
-      baseProgress = 0.55;
+      this.baseProgress = 0.55;
       onProgress('Leyendo reverso del INE...', 0.55);
-
-      const backImage = await decodeImage(back.blob);
-      const backBinary = await preprocessForOcr(backImage, {
-        roi: back.roi,
-        // Se hereda el giro que resultó correcto en el frente: si el usuario giró la
-        // credencial hacia un lado, casi con certeza giró el reverso igual.
-        rotateDeg: resolvedRotation as 0 | 90 | -90 | 180,
-        binarize: true,
-        // El MRZ es texto chico: se le da más resolución que al frente.
-        targetLongEdge: 2600,
-      });
-
-      const backPass = await tryPass('reverso/completo', worker, backBinary, {
-        ...commonParams,
-        tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
-      });
-      backText = backPass?.text ?? '';
-      backConfidence = backPass?.confidence ?? 0;
-
-      baseProgress = 0.78;
-      onProgress('Leyendo zona MRZ...', 0.78);
-
-      // Pasada dedicada al MRZ: sólo la franja inferior y sólo su alfabeto.
-      // La whitelist es lo que más ayuda aquí — le quita a Tesseract la opción
-      // de "leer" acentos, comas o minúsculas que en un MRZ no existen.
-      const mrzBand = cropBand(backBinary, MRZ_BAND.from, MRZ_BAND.to);
-      const mrzPass = await tryPass('reverso/mrz', worker, mrzBand, {
-        user_defined_dpi: '300',
-        preserve_interword_spaces: '0',
-        tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
-        tessedit_char_whitelist: MRZ_WHITELIST,
-      });
-      mrzText = mrzPass?.text ?? '';
+      const { worker, PSM } = await this.engine;
+      backReading = await readBackSide(worker, PSM, back, frontReading.rotation, onProgress);
     }
 
     onProgress('Interpretando datos...', 0.95);
-
-    const frontText = bestFront?.text ?? '';
-    // El MRZ se busca en su pasada dedicada y, si ahí no salió, en el reverso completo.
-    const mrz = extractMrzData(mrzText) ?? extractMrzData(backText);
+    const backText = backReading?.text ?? '';
+    const mrzText = backReading?.mrzText ?? '';
     // Se busca en todas las pasadas, no sólo en la mejor: con el dígito verificador se sabe
     // cuál lectura es la buena.
-    const curp = findCurp([...frontPasses.map((pass) => pass.text), frontText, backText, mrzText].join('\n'));
+    const curp = findCurp([...frontReading.texts, backText, mrzText].join('\n'));
+    const confidences = [frontReading.best?.confidence ?? 0, backReading?.confidence ?? 0].filter((value) => value > 0);
+    return {
+      frontText: frontReading.best?.text ?? '',
+      backText,
+      mrzText,
+      mrz: backReading?.mrz ?? null,
+      curp,
+      meanConfidence: confidences.length ? confidences.reduce((sum, value) => sum + value, 0) / confidences.length : 0,
+    };
+  }
 
-    const confidences = [bestFront?.confidence ?? 0, backConfidence].filter((value) => value > 0);
-    const meanConfidence = confidences.length
-      ? confidences.reduce((sum, value) => sum + value, 0) / confidences.length
-      : 0;
-
-    return { frontText, backText, mrzText, mrz, curp, meanConfidence };
-  } finally {
-    // Sin terminate() el worker deja vivo un WebWorker + el WASM cargado.
-    await worker.terminate().catch(() => {});
+  /** Sin esto quedan vivos un Web Worker y el WASM cargado. */
+  dispose() {
+    this.front = null;
+    this.onProgress = () => {};
+    this.engine.then(({ worker }) => worker.terminate()).catch(() => {});
   }
 }

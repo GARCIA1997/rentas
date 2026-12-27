@@ -1,20 +1,8 @@
 import { body, validationResult } from 'express-validator';
-import multer from 'multer';
+import { sendPrivateFile, uploadFiles } from '../middleware/upload.js';
 import * as paymentProofService from '../services/paymentProofService.js';
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 8 * 1024 * 1024, files: 1 },
-}).single('file');
-
-// Multer reporta sus límites como error genérico; sin traducirlo el inquilino vería un 500.
-export const uploadProof = (req, res, next) =>
-  upload(req, res, (error) => {
-    if (error instanceof multer.MulterError) {
-      return res.status(400).json({ error: 'El archivo no se pudo recibir. El máximo es de 8 MB.' });
-    }
-    next(error);
-  });
+export const uploadProof = uploadFiles('file');
 
 const submitValidators = [
   body('amount').isFloat({ min: 0.01 }).withMessage('El monto debe ser mayor a cero'),
@@ -28,12 +16,13 @@ export const submit = async (req, res, next) => {
     if (!errors.isEmpty()) {
       return res.status(422).json({ errors: errors.array() });
     }
-    if (!req.file) {
+    const [file] = req.files ?? [];
+    if (!file) {
       return res.status(400).json({ error: 'Adjunta el comprobante' });
     }
     const { amount, paidAt } = req.body;
     res.status(201).json(
-      await paymentProofService.submitProof(req.user.id, req.params.id, { file: req.file, amount, paidAt })
+      await paymentProofService.submitProof(req.user.id, req.params.id, { file, amount, paidAt })
     );
   } catch (error) {
     next(error);
@@ -51,10 +40,7 @@ export const listPending = async (req, res, next) => {
 export const getFile = async (req, res, next) => {
   try {
     const { filePath, mimeType } = await paymentProofService.getProofFile(req.params.id);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.type(mimeType);
-    res.sendFile(filePath);
+    sendPrivateFile(res, filePath, mimeType);
   } catch (error) {
     next(error);
   }

@@ -1,0 +1,85 @@
+import { prisma } from '../db/prisma.js';
+import { recordAudit } from './auditService.js';
+import { getMyTenant } from './meService.js';
+import { generatePdfBuffer } from './pdfService.js';
+import { isPdf, normalizePhoto, removeUpload, saveUpload, uploadPath } from './uploadStorage.js';
+
+const FOLDER = 'signed-contracts';
+
+// Las hojas fotografiadas se guardan como un solo PDF: es lo que se comparte e imprime.
+const pagesToPdf = async (buffers) => {
+  const pages = [];
+  for (const buffer of buffers) {
+    const image = await normalizePhoto(buffer, { maxEdge: 2000, quality: 78, message: 'Cada hoja debe ser una foto válida' });
+    pages.push(`<div class="page"><img src="data:image/jpeg;base64,${image.toString('base64')}"></div>`);
+  }
+  return generatePdfBuffer(`<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><style>
+    body { margin: 0; }
+    .page { height: 236mm; display: flex; align-items: center; justify-content: center; break-inside: avoid; }
+    .page + .page { break-before: page; }
+    img { max-width: 100%; max-height: 100%; }
+  </style></head><body>${pages.join('')}</body></html>`);
+};
+
+export const saveSignedCopy = async (contractId, files, adminId) => {
+  const contract = await prisma.contract.findUnique({
+    where: { id: contractId },
+    select: { signedAt: true, tenant: { select: { fullName: true } }, property: { select: { name: true } } },
+  });
+  if (!contract) throw { status: 404, message: 'Ese contrato ya no existe' };
+  if (!contract.signedAt) {
+    throw { status: 400, message: 'Marca el contrato como firmado antes de guardar la copia con firmas' };
+  }
+
+  const buffers = files.map((file) => file.buffer);
+  const hasPdf = buffers.some(isPdf);
+  if (hasPdf && buffers.length > 1) {
+    throw { status: 400, message: 'Envía un solo PDF, o sólo fotos de las hojas' };
+  }
+  const fileName = await saveUpload(FOLDER, hasPdf ? buffers[0] : await pagesToPdf(buffers), 'pdf');
+
+  let previous;
+  let saved;
+  try {
+    [previous, saved] = await prisma.$transaction(async (tx) => {
+      // El candado evita que dos reemplazos simultáneos dejen un archivo huérfano.
+      await tx.$queryRaw`SELECT "id" FROM "Contract" WHERE "id" = ${contractId} FOR UPDATE`;
+      const current = await tx.signedCopy.findUnique({ where: { contractId } });
+      const data = { fileName, uploadedBy: adminId, createdAt: new Date() };
+      const copy = await tx.signedCopy.upsert({
+        where: { contractId },
+        update: data,
+        create: { contractId, ...data },
+        select: { id: true, createdAt: true },
+      });
+      // Reemplazarla borra la evidencia anterior.
+      if (current) {
+        await recordAudit(tx, {
+          action: 'SIGNED_COPY_REPLACED',
+          entityType: 'Contract',
+          entityId: contractId,
+          summary: `Reemplazó la copia firmada del contrato de ${contract.tenant.fullName} en ${contract.property.name}`,
+        });
+      }
+      return [current, copy];
+    });
+  } catch (error) {
+    await removeUpload(FOLDER, fileName);
+    throw error;
+  }
+  if (previous) await removeUpload(FOLDER, previous.fileName);
+  return saved;
+};
+
+export const getSignedCopyPath = async (contractId) => {
+  const copy = await prisma.signedCopy.findUnique({ where: { contractId } });
+  if (!copy) throw { status: 404, message: 'Aún no hay copia firmada de este contrato' };
+  return uploadPath(FOLDER, copy.fileName);
+};
+
+export const getMySignedCopyPath = async (userId, contractId) => {
+  const tenant = await getMyTenant(userId);
+  const contract = await prisma.contract.findFirst({ where: { id: contractId, tenantId: tenant.id }, select: { id: true } });
+  if (!contract) throw { status: 404, message: 'Ese contrato ya no existe' };
+  return getSignedCopyPath(contractId);
+};
