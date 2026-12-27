@@ -97,6 +97,8 @@ rentas/
 │   │   └── usePushNotifications.ts  # registra el service worker, suscribe/desuscribe Web Push
 │   └── public/sw.js                 # service worker: push + notificationclick (deep-link)
 │
+├── backup/                           # respaldo cifrado fuera del VPS (ver Respaldos)
+│
 ├── docker-compose.yml                # dev: bind mounts + hot reload en los tres servicios
 ├── docker-compose.prod.yml           # prod: build real, sin bind mounts, puertos en 127.0.0.1
 ├── .github/workflows/
@@ -678,14 +680,16 @@ lógica duplicada.
 
 ## CI/CD
 
-**`ci.yml`** (en cada push/PR a `main`): tres jobs.
+**`ci.yml`** (en cada push/PR a `main`): cuatro jobs.
 1. `backend` — lint, unit tests contra `node --test "src/**/*.test.js"` (falla si corren menos
    de 20 pruebas — guarda contra que el glob se rompa y el job pase en falso verde, ya pasó una
    vez), `prisma migrate deploy` contra Postgres real del job, `prisma migrate diff` para
    detectar schema sin migración (usa una base **desechable aparte** para el shadow — nunca la
    de desarrollo, ver nota abajo), seed, smoke test end-to-end, auditoría de plantillas.
 2. `frontend` — lint, `tsc --noEmit`, build de Next.
-3. `docker` — construye ambas imágenes (sin publicar) para validar que los Dockerfile siguen
+3. `backup` — respaldo, simulacro y restauración reales con `docker-compose.prod.yml`
+   (`backup/test.sh`).
+4. `docker` — construye ambas imágenes (sin publicar) para validar que los Dockerfile siguen
    funcionando.
 
 **`deploy.yml`** (dispara cuando `ci.yml` termina en éxito sobre `main`, o manual vía
@@ -750,6 +754,63 @@ docker compose -f docker-compose.prod.yml --env-file .env up -d
 **Login del admin en producción**: el teléfono sembrado (`SEED_ADMIN_PHONE` en el `.env` del VPS)
 quedó como *placeholder* al desplegar por primera vez — cambiarlo antes de operar con datos
 reales de inquilinos.
+
+## Respaldos
+
+El servicio `backup` de `docker-compose.prod.yml` respalda la base y `uploads/` (fotos del INE y
+contratos) el **día primero de cada mes** después de las 3 am, hora de México. La frecuencia
+mensual la eligió Alejandro sabiendo que se pueden perder hasta 31 días de pagos; se cambia con
+`BACKUP_FREQUENCY` (`weekly`, `daily`), sin tocar código. Va apagado hasta poner
+`COMPOSE_PROFILES=backup` en el `.env` del VPS.
+
+- **Cifrado con llave pública (`age`).** El VPS sólo conoce la pública (`BACKUP_AGE_RECIPIENT`):
+  quien entre al servidor o al destino no puede leer respaldos anteriores. La privada la guarda
+  el dueño fuera del VPS, en dos lugares. **Si se pierde, los respaldos no se pueden abrir.**
+- **El destino es la única fuente de verdad**, no hay estado local. Cada hora se pregunta si ya
+  existe un respaldo completo de este mes; si el VPS estaba apagado el día primero o falló la
+  subida, se reintenta. Por lo mismo, al encenderlo hace el primero sin esperar al día primero.
+- `SHA256SUMS` se sube al final: una carpeta sin ese archivo es una subida incompleta y se ignora.
+- Se conservan 12 (`BACKUP_KEEP`). Los datos de un inquilino borrado siguen en las copias hasta
+  que éstas caducan.
+- **No incluye** el `.env` del VPS (guardarlo aparte, en un gestor de contraseñas).
+- Si falla, lo dice `docker logs ksared_backup`. Para que alguien se entere, poner en
+  `BACKUP_PING_URL` un monitor tipo healthchecks.io: avisa también si el VPS entero murió.
+
+### Encenderlo
+
+```bash
+# En la computadora del dueño: imprime la llave pública (age1...) y guarda la privada
+brew install age && age-keygen -o ~/ksared-respaldos.key
+
+# En el VPS, dentro de ~/ksared
+C="docker compose -f docker-compose.prod.yml --env-file .env"
+$C build backup restore
+$C run --rm backup rclone config    # crea el remoto; queda en el volumen ksared_backup_config
+# .env: BACKUP_AGE_RECIPIENT, BACKUP_DESTINATION=<remoto>:<bucket/carpeta>, COMPOSE_PROFILES=backup
+$C up -d backup && docker logs -f ksared_backup
+```
+
+En Cloudflare R2, con un token limitado a un bucket, el remoto necesita `no_check_bucket = true`.
+
+### Restaurar
+
+La llave privada viaja por stdin, así que nunca se guarda en el servidor. Sin `--apply` es un
+simulacro: restaura en una base temporal, cuenta registros y la borra. Conviene correrlo tras
+encender el servicio y un par de veces al año.
+
+```bash
+R="cd ksared && docker compose -f docker-compose.prod.yml --env-file .env"
+ssh deploy@<vps> "$R run --rm -T restore latest" < ~/ksared-respaldos.key
+
+# De verdad: con la app detenida (se niega si hay conexiones abiertas)
+ssh deploy@<vps> "$R stop backend"
+ssh deploy@<vps> "$R run --rm -T restore --apply latest" < ~/ksared-respaldos.key
+ssh deploy@<vps> "$R run --rm backend npx prisma migrate deploy"
+ssh deploy@<vps> "$R up -d"
+```
+
+La base reemplazada queda como `<base>_antes_<fecha>`; borrarla con `dropdb` cuando ya no haga
+falta. En `uploads/` se sobrescriben los archivos del respaldo y no se borra ninguno.
 
 ## Cosas que ya se rompieron una vez (para no repetir)
 
