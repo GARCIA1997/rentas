@@ -8,8 +8,17 @@ import { useToast } from './ToastProvider';
 import { useAuth } from '@/hooks/useAuth';
 import { ContractRecords, contractRecordsApi, handoverLabels, HandoverSummary, HandoverType } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
+import { formatMoney } from '@/lib/formatMoney';
 
-/** Copia firmada y actas de un contrato ya firmado. */
+const settlementDetail = (settlement: ContractRecords['settlement']) => {
+  if (!settlement) return 'Adeudos, descuentos y devolución';
+  if (Number(settlement.refundAmount) === 0) return 'Cerrada, sin saldo por devolver';
+  return settlement.refundedAt
+    ? `Devuelto el ${formatDate(settlement.refundedAt)}`
+    : `Falta devolver ${formatMoney(settlement.refundAmount)}`;
+};
+
+/** Copia firmada, actas y liquidación de un contrato ya firmado. */
 export function ContractRecordsSection({ contractId }: { contractId: string }) {
   const { token } = useAuth();
   const { showToast } = useToast();
@@ -77,6 +86,15 @@ export function ContractRecordsSection({ contractId }: { contractId: string }) {
         {records.signedCopy && <ListRow icon="sync" iconClass="bg-neutral" label="Reemplazar copia" onClick={() => setIsUploadOpen(true)} />}
         {handoverRow('ENTREGA', records.delivery)}
         {handoverRow('DEVOLUCION', records.return)}
+        {records.return?.closedAt && (
+          <ListRow
+            icon="account_balance_wallet"
+            label="Liquidación del depósito"
+            detail={settlementDetail(records.settlement)}
+            value={records.settlement ? undefined : 'Liquidar'}
+            href={`/contracts/${contractId}/settlement`}
+          />
+        )}
       </FormSection>
       <SignedCopyModal
         contractId={contractId}

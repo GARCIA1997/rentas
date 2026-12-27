@@ -7,7 +7,7 @@ import { HandoverArea } from '@/components/HandoverPhotos';
 import { ActionBar } from '@/components/ios/ActionBar';
 import { btnDestructive, btnNeutral, btnPrimary } from '@/components/ios/buttons';
 import { ListSkeleton } from '@/components/ios/Controls';
-import { Form, FormError, FormSection, MoneyField, SelectField, TextAreaField, TextField, useFormId, ValueRow } from '@/components/ios/Form';
+import { Form, FormError, FormSection, ListRow, MoneyField, SelectField, TextAreaField, TextField, useFormId, ValueRow } from '@/components/ios/Form';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { useToast } from '@/components/ToastProvider';
@@ -283,6 +283,7 @@ export default function HandoverPage() {
                 <ValueRow label="Depósito pactado">{formatMoney(handover.contract.depositAmount)}</ValueRow>
                 <ValueRow label="Descuento propuesto">{formatMoney(handover.depositDeduction ?? 0)}</ValueRow>
                 {handover.deductionReason && <ValueRow label="Motivo">{handover.deductionReason}</ValueRow>}
+                <ListRow icon="account_balance_wallet" label="Liquidación del depósito" href={`/contracts/${contractId}/settlement`} />
               </FormSection>
             )}
             {photosSection}
@@ -372,7 +373,7 @@ export default function HandoverPage() {
               </FormSection>
 
               {isReturn && (
-                <FormSection title="Depósito" footer="Queda por escrito en el acta. No registra ningún pago ni devolución de dinero.">
+                <FormSection title="Depósito" footer="Queda por escrito en el acta. El dinero se ajusta después, al liquidar el depósito.">
                   <ValueRow label="Depósito pactado">{formatMoney(handover.contract.depositAmount)}</ValueRow>
                   <MoneyField
                     label="Descuento propuesto"

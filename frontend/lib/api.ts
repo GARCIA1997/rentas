@@ -408,6 +408,7 @@ export interface Contract {
   // Sólo en el portal del inquilino (/me/contracts).
   signedCopy?: SignedCopy | null;
   handovers?: { id: string; type: HandoverType; date: string }[];
+  settlement?: { id: string; createdAt: string } | null;
 }
 
 export interface ContractInput {
@@ -542,6 +543,7 @@ export interface ContractRecords {
   /** En una renovación es la del primer contrato de la cadena. */
   delivery: HandoverSummary | null;
   return: HandoverSummary | null;
+  settlement: { refundAmount: string; refundedAt: string | null } | null;
 }
 
 export interface HandoverItem {
@@ -641,6 +643,67 @@ export const handoversApi = {
     downloadBlob(`${API_URL}/api/handovers/${id}/pdf`, token, `acta-${type.toLowerCase()}-${id}.pdf`, 'No se pudo descargar el acta'),
 };
 
+// ---- Liquidación del depósito ----
+
+export interface SettlementDeduction {
+  concept: string;
+  amount: number;
+}
+
+/** Cuentas del contrato antes de liquidar, de toda la cadena de renovaciones. */
+export interface DepositStatement {
+  returnDate: string;
+  depositAgreed: string;
+  /** null si la app no tiene registro del depósito: hay que preguntar cuánto se recibió. */
+  depositHeld: number | null;
+  /** Parte del depósito que no está registrada como recibida. */
+  depositBalance: number;
+  debts: { paymentId: string; concept: string; amount: number }[];
+  suggestedDeductions: SettlementDeduction[];
+  prepaidRent: number;
+  voidedRents: number;
+  blockers: string[];
+}
+
+export interface DepositSettlement {
+  id: string;
+  depositHeld: string;
+  appliedAmount: string;
+  refundAmount: string;
+  remainingDebt: number;
+  lines: { concept: string; amount: number; applied: number }[];
+  refundedAt: string | null;
+  refundMethod: PaymentMethod | null;
+  refundNotes: string | null;
+  refundDueDate: string | null;
+  createdAt: string;
+}
+
+/** Trae `settlement` si ya se liquidó, o `statement` si falta. */
+export interface DepositAccount {
+  contract: { id: string; status: Contract['status']; tenant: string; property: string };
+  settlement: DepositSettlement | null;
+  statement: DepositStatement | null;
+}
+
+const settlementPath = (contractId: string) => `/api/contracts/${contractId}/deposit-settlement`;
+
+export const depositSettlementApi = {
+  get: (contractId: string, token: string) => apiCall(settlementPath(contractId), { token }) as Promise<DepositAccount>,
+  create: (
+    contractId: string,
+    data: { depositHeld?: number; deductions: SettlementDeduction[]; expectedRefund: number; waivesDepositBalance: boolean },
+    token: string
+  ) => apiCall(settlementPath(contractId), { method: 'POST', body: JSON.stringify(data), token }) as Promise<DepositAccount>,
+  undo: (contractId: string, token: string) => apiCall(settlementPath(contractId), { method: 'DELETE', token }),
+  addRefund: (contractId: string, data: { refundedAt: string; method: PaymentMethod; notes: string }, token: string) =>
+    apiCall(`${settlementPath(contractId)}/refund`, { method: 'POST', body: JSON.stringify(data), token }) as Promise<DepositAccount>,
+  removeRefund: (contractId: string, token: string) =>
+    apiCall(`${settlementPath(contractId)}/refund`, { method: 'DELETE', token }) as Promise<DepositAccount>,
+  downloadPdf: (contractId: string, token: string) =>
+    downloadBlob(`${API_URL}${settlementPath(contractId)}/pdf`, token, `liquidacion-deposito-${contractId}.pdf`, 'No se pudo descargar la liquidación'),
+};
+
 // ---- Rent Payments ----
 
 export type PaymentMethod = 'MANUAL' | 'TRANSFERENCIA' | 'EFECTIVO' | 'CHEQUE';
@@ -652,11 +715,19 @@ export const paymentMethodLabels: Record<PaymentMethod, string> = {
   CHEQUE: 'Cheque',
 };
 
+/** Además de los que se eligen al cobrar, los abonos que cubrió el depósito al liquidarlo. */
+export type TransactionMethod = PaymentMethod | 'DEPOSITO';
+
+export const transactionMethodLabels: Record<TransactionMethod, string> = {
+  ...paymentMethodLabels,
+  DEPOSITO: 'Cubierto con el depósito',
+};
+
 /** Un abono. amountPaid, paidDate y status del pago se derivan de estos en el backend. */
 export interface PaymentTransaction {
   id: string;
   amount: string;
-  method: PaymentMethod;
+  method: TransactionMethod;
   paidAt: string;
   notes?: string | null;
 }
@@ -707,6 +778,8 @@ export interface RentPayment {
   contract?: { id: string; penaltyRules?: PenaltyRules | null; status?: Contract['status'] };
   /** Presente si este cobro es el recargo por mora de otra renta. */
   lateFeeForId?: string | null;
+  /** En un EXTRA, el descuento que creó la liquidación del depósito. */
+  settlementId?: string | null;
   lateFee?: { id: string; amountDue: string; status?: RentPayment['status'] } | null;
   proofs?: PaymentProof[];
   // Sólo en el detalle (GET /rent-payments/:id) y en el portal del inquilino.
@@ -730,8 +803,11 @@ export const paymentTypeLabels: Record<NonNullable<RentPayment['paymentType']>, 
   EXTRA: 'Extra',
 };
 
-export const getPaymentLabel = (payment: RentPayment) =>
-  payment.lateFeeForId ? 'Recargo por mora' : paymentTypeLabels[payment.paymentType ?? 'RENT'];
+export const getPaymentLabel = (payment: RentPayment) => {
+  if (payment.lateFeeForId) return 'Recargo por mora';
+  if (payment.settlementId && payment.paymentType === 'EXTRA') return 'Cargo al terminar el contrato';
+  return paymentTypeLabels[payment.paymentType ?? 'RENT'];
+};
 
 export const getBalance = (payment: Pick<RentPayment, 'amountDue' | 'amountPaid'>) =>
   Number(payment.amountDue) - Number(payment.amountPaid || 0);
@@ -1045,6 +1121,8 @@ export const meApi = {
     downloadBlob(`${API_URL}/api/me/contracts/${contractId}/signed-copy`, token, `contrato-firmado-${contractId}.pdf`, 'No se pudo descargar la copia'),
   downloadHandover: (id: string, token: string) =>
     downloadBlob(`${API_URL}/api/me/handovers/${id}/pdf`, token, `acta-${id}.pdf`, 'No se pudo descargar el acta'),
+  downloadSettlement: (contractId: string, token: string) =>
+    downloadBlob(`${API_URL}/api/me/contracts/${contractId}/deposit-settlement/pdf`, token, `liquidacion-deposito-${contractId}.pdf`, 'No se pudo descargar la liquidación'),
   downloadReceipt: (id: string, token: string) =>
     downloadBlob(`${API_URL}/api/me/payments/${id}/receipt`, token, `recibo-${id}.pdf`, 'No se pudo descargar el recibo'),
   submitProof: async (paymentId: string, data: { file: File; amount: string; paidAt: string }, token: string) => {

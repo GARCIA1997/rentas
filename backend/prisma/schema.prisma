@@ -58,6 +58,7 @@ enum PaymentMethod {
   TRANSFERENCIA
   EFECTIVO
   CHEQUE
+  DEPOSITO // Cubierto con el depósito en garantía; sólo lo registra la liquidación
 }
 
 enum PaymentType {
@@ -244,14 +245,15 @@ model Contract {
 
   // Relations
   // Restrict a propósito: el historial de cobros nunca se borra en cascada.
-  tenant           Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  property         Property        @relation(fields: [propertyId], references: [id], onDelete: Restrict)
-  representative   Representative? @relation(fields: [representativeId], references: [id], onDelete: SetNull)
-  previousContract Contract?       @relation("ContractRenewal", fields: [previousContractId], references: [id], onDelete: SetNull)
-  renewedContracts Contract[]      @relation("ContractRenewal")
+  tenant           Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  property         Property           @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  representative   Representative?    @relation(fields: [representativeId], references: [id], onDelete: SetNull)
+  previousContract Contract?          @relation("ContractRenewal", fields: [previousContractId], references: [id], onDelete: SetNull)
+  renewedContracts Contract[]         @relation("ContractRenewal")
   rentPayments     RentPayment[]
   signedCopy       SignedCopy?
   handovers        Handover[]
+  settlement       DepositSettlement?
 
   @@index([tenantId])
   @@index([propertyId])
@@ -327,6 +329,8 @@ model RentPayment {
   // Un recargo por mora es un RentPayment EXTRA ligado a la renta que se atrasó. Único:
   // una renta genera a lo mucho un recargo.
   lateFeeForId            String?       @unique
+  // En un DEPOSIT, la liquidación que ya dispuso de él; en un EXTRA, la que lo creó como descuento.
+  settlementId            String?
   createdAt               DateTime      @default(now())
   updatedAt               DateTime      @updatedAt
 
@@ -337,12 +341,14 @@ model RentPayment {
   property     Property             @relation(fields: [propertyId], references: [id], onDelete: Restrict)
   lateFeeFor   RentPayment?         @relation("LateFee", fields: [lateFeeForId], references: [id], onDelete: Cascade)
   lateFee      RentPayment?         @relation("LateFee")
+  settlement   DepositSettlement?   @relation(fields: [settlementId], references: [id], onDelete: SetNull)
   transactions PaymentTransaction[]
   proofs       PaymentProof[]
 
   @@unique([contractId, paymentType, paymentNumber])
   @@index([contractId])
   @@index([tenantId])
+  @@index([settlementId])
   @@index([dueDate])
   @@index([status])
 }
@@ -350,20 +356,23 @@ model RentPayment {
 // Cada abono recibido. RentPayment.amountPaid/paidDate/status son un resumen que se
 // recalcula desde aquí (ver syncPayment en rentPaymentService.js); nunca se editan a mano.
 model PaymentTransaction {
-  id        String        @id @default(cuid())
-  paymentId String
-  amount    Decimal       @db.Decimal(12, 2)
-  method    PaymentMethod
-  paidAt    DateTime // Día calendario del pago, a medianoche UTC
-  notes     String?
-  createdBy String? // User.id de quien lo registró; null en lo migrado
-  proofId   String?       @unique
-  createdAt DateTime      @default(now())
+  id           String        @id @default(cuid())
+  paymentId    String
+  amount       Decimal       @db.Decimal(12, 2)
+  method       PaymentMethod
+  paidAt       DateTime // Día calendario del pago, a medianoche UTC
+  notes        String?
+  createdBy    String? // User.id de quien lo registró; null en lo migrado
+  proofId      String?       @unique
+  settlementId String? // Sólo en los abonos con método DEPOSITO
+  createdAt    DateTime      @default(now())
 
-  payment RentPayment   @relation(fields: [paymentId], references: [id], onDelete: Restrict)
-  proof   PaymentProof? @relation(fields: [proofId], references: [id], onDelete: SetNull)
+  payment    RentPayment        @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  proof      PaymentProof?      @relation(fields: [proofId], references: [id], onDelete: SetNull)
+  settlement DepositSettlement? @relation(fields: [settlementId], references: [id], onDelete: Restrict)
 
   @@index([paymentId])
+  @@index([settlementId])
   @@index([paidAt])
 }
 
@@ -398,7 +407,7 @@ model Handover {
   powerReading     String?
   items            Json // [{name, condition: GOOD|FAIR|DAMAGED|MISSING|null, notes}]
   notes            String?      @db.Text
-  depositDeduction Decimal?     @db.Decimal(12, 2) // Sólo en DEVOLUCION; documenta, no mueve pagos
+  depositDeduction Decimal?     @db.Decimal(12, 2) // Sólo en DEVOLUCION; se propone al liquidar el depósito
   deductionReason  String?      @db.Text
   closedAt         DateTime?
   createdAt        DateTime     @default(now())
@@ -420,6 +429,27 @@ model HandoverPhoto {
   handover Handover @relation(fields: [handoverId], references: [id], onDelete: Cascade)
 
   @@index([handoverId])
+}
+
+// Cierre de cuentas al terminar un contrato: qué parte del depósito cubrió adeudos y daños, y
+// cuánto se devuelve. Los descuentos son RentPayment EXTRA y lo cubierto son abonos DEPOSITO;
+// aquí queda la foto de ese día, que es lo que imprime el PDF.
+model DepositSettlement {
+  id            String         @id @default(cuid())
+  contractId    String         @unique
+  depositHeld   Decimal        @db.Decimal(12, 2) // Lo que se recibió de depósito
+  appliedAmount Decimal        @db.Decimal(12, 2)
+  refundAmount  Decimal        @db.Decimal(12, 2)
+  lines         Json // [{concept, amount, applied}]
+  refundedAt    DateTime? // Día en que se entregó el dinero; null = falta devolverlo
+  refundMethod  PaymentMethod?
+  refundNotes   String?
+  createdBy     String?
+  createdAt     DateTime       @default(now())
+
+  contract     Contract             @relation(fields: [contractId], references: [id], onDelete: Restrict)
+  payments     RentPayment[]
+  transactions PaymentTransaction[]
 }
 
 model PaymentProof {

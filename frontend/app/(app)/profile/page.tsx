@@ -147,6 +147,16 @@ function TenantProfile() {
       detail: formatDate(date),
       download: (t: string) => meApi.downloadHandover(id, t),
     })),
+    ...(contract.settlement
+      ? [
+          {
+            key: contract.settlement.id,
+            label: 'Liquidación del depósito',
+            detail: formatDate(contract.settlement.createdAt),
+            download: (t: string) => meApi.downloadSettlement(contract.id, t),
+          },
+        ]
+      : []),
   ]);
   const openReports = reports.filter((r) => r.status !== 'CLOSED').length;
 

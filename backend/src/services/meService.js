@@ -35,6 +35,7 @@ export const getMyContracts = async (userId) => {
       property: { select: { id: true, name: true, address: true, city: true } },
       representative: { select: { id: true, fullName: true, position: true } },
       signedCopy: { select: { id: true, createdAt: true } },
+      settlement: { select: { id: true, createdAt: true } },
       handovers: { where: { closedAt: { not: null } }, select: { id: true, type: true, date: true }, orderBy: { date: 'asc' } },
     },
     orderBy: { createdAt: 'desc' },

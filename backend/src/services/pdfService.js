@@ -309,6 +309,7 @@ export const buildReceiptHtml = (payment) => {
     TRANSFERENCIA: 'Transferencia',
     EFECTIVO: 'Efectivo',
     CHEQUE: 'Cheque',
+    DEPOSITO: 'Depósito en garantía',
   };
 
   // El recibo decía "Renta" sin importar el tipo real del pago — el frontend ya

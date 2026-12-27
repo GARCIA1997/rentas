@@ -256,6 +256,9 @@ POST   /contracts/:id/renew
 GET    /contracts/:id/records            ← copia firmada y actas (la renovación hereda la entrega)
 GET    /contracts/:id/signed-copy        POST /contracts/:id/signed-copy   ← un PDF o fotos de hojas
 POST   /contracts/:id/handovers          ← { type: ENTREGA | DEVOLUCION }
+GET|POST|DELETE /contracts/:id/deposit-settlement     ← cuentas, liquidar y deshacer
+POST|DELETE     /contracts/:id/deposit-settlement/refund   ← dinero ya devuelto
+GET    /contracts/:id/deposit-settlement/pdf   (inquilino: /me/contracts/:id/deposit-settlement/pdf)
 GET    /handovers/:id | /handovers/:id/pdf      PUT|DELETE /handovers/:id
 POST   /handovers/:id/photos | /handovers/:id/close
 GET    /handovers/photos/:photoId/file[?thumb]  DELETE /handovers/photos/:photoId
@@ -739,12 +742,33 @@ se dispare al importar `app` en los tests ni en el smoke test.
   hasta cerrarse; el candado está en `lockOpen()`. El inquilino sólo descarga actas cerradas.
 - **Una renovación no vuelve a entregar el inmueble**: `findDelivery()` sube por
   `previousContractId` hasta la entrega original, y la devolución va en el contrato vigente.
-- El descuento al depósito es sólo texto del acta: no crea ni modifica pagos. Cerrar la devolución
-  tampoco libera la propiedad.
+- El descuento escrito en el acta no mueve dinero ni cerrarla libera la propiedad: eso lo hace la
+  liquidación del depósito.
 - **`ON DELETE RESTRICT` a propósito**: un contrato con copia firmada o acta no se borra (409).
 - Las fotos se reducen en el teléfono (`lib/compressPhoto.ts`) y se suben de una en una. Cada una
   guarda además `thumb-<archivo>`, que es lo que pinta la cuadrícula.
 - Subir archivos: `middleware/upload.js` recibe y `services/uploadStorage.js` normaliza y guarda.
+
+## Liquidación del depósito
+
+Se hace desde el expediente, con el acta de devolución cerrada (`depositSettlementService.js`).
+
+- **Todo pasa por los pagos.** Cada descuento es un `RentPayment` `EXTRA`, y lo que cubre el depósito
+  son abonos con método `DEPOSITO`. Lo que no alcanza queda por cobrar, y la utilidad de `/reports`
+  cuadra sola. El dashboard excluye `DEPOSITO`: ese dinero ya se contó al recibir el depósito.
+- **`DepositSettlement` es la foto de ese día**, la que imprime el PDF. Sus pagos no se editan ni se
+  revierten por separado (409): se deshace la liquidación completa.
+- Junta depósito y adeudos de toda la cadena de renovaciones (`contractChain`). La renta que vence
+  después de la salida no se cobra: se elimina.
+- **La app no supone dinero.** Sin registro del depósito pregunta cuánto se recibió; si está a medias,
+  exige registrarlo o confirmar que no se recibió. `expectedRefund` rechaza liquidar con otro importe
+  si un pago cambió mientras se revisaba.
+- Termina el contrato como `EXPIRED`, no `CANCELLED`, porque los cancelados salen de la cobranza, y
+  adelanta `endDate` a la salida. Libera la propiedad si no hay otro contrato activo.
+- Liquidar y devolver el dinero son dos pasos (`refundedAt`). Deshacer sólo corrige importes: el
+  contrato sigue terminado.
+- Cancelar un contrato borra sus rentas vencidas sin pagar; si el inquilino ya salió, se liquida en
+  vez de cancelar.
 
 ## WhatsApp: cola en Postgres + worker de Baileys
 
