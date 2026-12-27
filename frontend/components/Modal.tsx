@@ -135,6 +135,8 @@ function Sheet({ onClose, title, subtitle, action, children }: ModalProps) {
         aria-labelledby={titleId}
         tabIndex={-1}
         onInput={markDirty}
+        // Elegir una opción o mover un interruptor también es un cambio, y no emite `input`.
+        onClick={(e) => (e.target as HTMLElement).closest('[role=radio], [role=switch]') && markDirty()}
         className="relative z-10 flex w-full max-h-[calc(100dvh-env(safe-area-inset-top)-1rem)] flex-col rounded-t-[2rem] bg-canvas outline-none animate-sheet-up sm:max-h-[85vh] sm:max-w-lg sm:rounded-[2rem] sm:animate-fade-in"
         style={{ transform: offset ? `translateY(${offset}px)` : undefined, transition: isDragging ? 'none' : 'transform 0.25s ease-out' }}
       >

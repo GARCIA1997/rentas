@@ -1,6 +1,7 @@
 // Import de sólo-tipo: se borra al compilar, así que no introduce un ciclo real con
 // authContext (que sí importa este módulo en tiempo de ejecución).
 import type { User } from './authContext';
+import { ApiError } from './apiError';
 import { daysUntil } from './formatDate';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
@@ -30,6 +31,8 @@ export async function apiCall(
     ...fetchOptions,
     headers,
     credentials: 'include',
+  }).catch(() => {
+    throw new Error('No hay conexión con el servidor. Revisa tu internet e intenta de nuevo.');
   });
 
   if (!response.ok) {
@@ -39,7 +42,7 @@ export async function apiCall(
       localStorage.removeItem('user');
       window.dispatchEvent(new Event('auth:expired'));
     }
-    throw new Error(error.error || error.errors?.[0]?.msg || `API error: ${response.statusText}`);
+    throw new ApiError(error, 'No se pudo completar la operación. Intenta de nuevo.');
   }
 
   if (response.status === 204) {
@@ -235,7 +238,7 @@ export const tenantsApi = {
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
-      throw new Error(error.error || error.errors?.[0]?.msg || 'Error al crear inquilino');
+      throw new ApiError(error, 'Error al crear inquilino');
     }
     return response.json() as Promise<Tenant>;
   },
@@ -827,7 +830,7 @@ export const meApi = {
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
-      throw new Error(error.error || error.errors?.[0]?.msg || 'No se pudo enviar el comprobante');
+      throw new ApiError(error, 'No se pudo enviar el comprobante');
     }
     return response.json() as Promise<PaymentProof>;
   },

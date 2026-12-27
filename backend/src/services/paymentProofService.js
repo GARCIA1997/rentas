@@ -52,7 +52,7 @@ export const submitProof = async (userId, paymentId, { file, amount, paidAt }) =
     include: { property: { select: { name: true } }, contract: { select: { status: true } } },
   });
   if (!payment || payment.tenantId !== tenant.id) {
-    throw { status: 404, message: 'Payment not found' };
+    throw { status: 404, message: 'Pago no encontrado' };
   }
   if (payment.status === 'PAID' || payment.contract.status === 'CANCELLED') {
     throw { status: 400, message: 'Este pago ya no admite comprobantes' };
@@ -108,7 +108,7 @@ export const listPendingProofs = async () =>
 export const getProofFile = async (id) => {
   const proof = await prisma.paymentProof.findUnique({ where: { id } });
   if (!proof) {
-    throw { status: 404, message: 'Proof not found' };
+    throw { status: 404, message: 'Comprobante no encontrado' };
   }
   return { filePath: path.join(PROOFS_DIR, proof.fileName), mimeType: proof.mimeType };
 };

@@ -17,7 +17,7 @@ export const getProperty = async (id) => {
   const property = await prisma.property.findUnique({ where: { id } });
 
   if (!property) {
-    throw { status: 404, message: 'Property not found' };
+    throw { status: 404, message: 'Propiedad no encontrada' };
   }
 
   return property;
@@ -37,7 +37,7 @@ export const getPropertyDetail = async (id) => {
   });
 
   if (!property) {
-    throw { status: 404, message: 'Property not found' };
+    throw { status: 404, message: 'Propiedad no encontrada' };
   }
 
   const activeContract = property.contracts.find((c) => c.status === 'ACTIVE') ?? null;

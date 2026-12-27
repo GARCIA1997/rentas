@@ -6,7 +6,7 @@ import { IneCamera, type IneCaptureResult } from '@/components/IneCamera';
 import { useAuth } from '@/hooks/useAuth';
 import { tenantsApi, TenantInput } from '@/lib/api';
 import { emptyIneResult, parseIneData, type FieldName, type FieldStatus, type ParsedIneResult } from '@/lib/ineParser';
-import { isValidCurp } from '@/lib/curp';
+import { checkCurpFormat, checkIdDocument, isValidCurp } from '@/lib/curp';
 import { runIneOcr } from '@/lib/ineOcr';
 import type { Roi } from '@/lib/imagePreprocess';
 import {
@@ -16,10 +16,11 @@ import {
   AlertTriangleIcon,
   InfoIcon,
 } from '@/components/icons';
+import { useConfirm } from '@/components/ConfirmProvider';
 import { useAppNavigation } from '@/hooks/useAppNavigation';
 import { NavigationBar } from '@/components/ios/NavigationBar';
 import { ActionBar } from '@/components/ios/ActionBar';
-import { FormError, FormSection, PhoneField, TextAreaField, TextField } from '@/components/ios/Form';
+import { Form, FormSection, PhoneField, TextAreaField, TextField } from '@/components/ios/Form';
 import { btnNeutral, btnPrimary } from '@/components/ios/buttons';
 
 // El flujo es un wizard de pantallas dedicadas, no un formulario con pasos: cada
@@ -56,8 +57,6 @@ const emptyForm: TenantInput = {
   ineCic: '',
 };
 
-const CURP_REGEX = /^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$/;
-
 const toCapture = (result: IneCaptureResult): Capture => ({
   blob: result.blob,
   roi: result.roi,
@@ -76,6 +75,7 @@ const fileToCapture = (file: File): Capture => ({
 export default function NewTenantWizardPage() {
   const { token } = useAuth();
   const { goBack, finishTo } = useAppNavigation();
+  const confirm = useConfirm();
 
   const [stage, setStage] = useState<Stage>('intro-front');
   const [front, setFront] = useState<Capture | null>(null);
@@ -86,7 +86,6 @@ export default function NewTenantWizardPage() {
   const [parsed, setParsed] = useState<ParsedIneResult | null>(null);
 
   const [form, setForm] = useState<TenantInput>(emptyForm);
-  const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   // Las URLs de preview se liberan al desmontar; si no, cada retoma deja una viva.
@@ -139,35 +138,33 @@ export default function NewTenantWizardPage() {
     }
   }, []);
 
+  const cancelReview = async () => {
+    const hasData = front || Object.entries(form).some(([field, value]) => value && field !== 'status');
+    const isDiscarded =
+      !hasData ||
+      (await confirm({
+        title: '¿Descartar este inquilino?',
+        message: 'Se perderán los datos y las fotos que capturaste.',
+        confirmLabel: 'Descartar',
+        cancelLabel: 'Seguir editando',
+        destructive: true,
+      }));
+    if (isDiscarded) goBack('/tenants');
+  };
+
   const skipToManual = () => {
     setParsed(null);
     setStage('review');
   };
 
-  const validate = (): string | null => {
-    if (!form.fullName || form.fullName.trim().length < 3) return 'El nombre completo es obligatorio.';
-    if (!form.phone || !/^\d{10}$/.test(form.phone)) return 'El teléfono debe tener 10 dígitos.';
-    if (form.curp && !CURP_REGEX.test(form.curp)) return 'La CURP capturada no es válida — corrígela o bórrala.';
-    return null;
-  };
-
   const handleSubmit = async () => {
     if (!token) return;
-    const validationError = validate();
-    if (validationError) {
-      setError(validationError);
-      return;
-    }
-
-    setError('');
     setIsSaving(true);
     try {
       const frontFile = front ? new File([front.blob], 'ine-front.jpg', { type: 'image/jpeg' }) : null;
       const backFile = back ? new File([back.blob], 'ine-back.jpg', { type: 'image/jpeg' }) : null;
       const created = await tenantsApi.createWithIne(form, { front: frontFile, back: backFile }, token);
       finishTo(`/tenants/${created.id}/profile`);
-    } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : 'Error al crear inquilino');
     } finally {
       setIsSaving(false);
     }
@@ -295,11 +292,10 @@ export default function NewTenantWizardPage() {
             parsed={parsed}
             front={front}
             back={back}
-            error={error}
             isSaving={isSaving}
             onSubmit={handleSubmit}
             onRetake={() => setStage('intro-front')}
-            onCancel={() => goBack('/tenants')}
+            onCancel={cancelReview}
           />
         )}
       </div>
@@ -459,7 +455,6 @@ function ReviewScreen({
   parsed,
   front,
   back,
-  error,
   isSaving,
   onSubmit,
   onRetake,
@@ -470,9 +465,8 @@ function ReviewScreen({
   parsed: ParsedIneResult | null;
   front: Capture | null;
   back: Capture | null;
-  error: string;
   isSaving: boolean;
-  onSubmit: () => void;
+  onSubmit: () => Promise<void>;
   onRetake: () => void;
   onCancel: () => void;
 }) {
@@ -480,11 +474,12 @@ function ReviewScreen({
   const badge = (field: FieldName) =>
     (form[field] ?? '') === (parsed?.[field] ?? '') && <StatusBadge status={parsed?.statuses[field]} />;
   // Aviso y no error: existen CURP reales asignadas con un dígito que no cuadra.
-  const isCurpSuspicious = CURP_REGEX.test(form.curp ?? '') && !isValidCurp(form.curp ?? '');
+  const isCurpSuspicious = !checkCurpFormat(form.curp ?? '') && !isValidCurp(form.curp ?? '');
 
   return (
     <>
       <NavigationBar title="Revisa los datos" onBack={onCancel} />
+      <Form onSubmit={onSubmit} className="flex flex-1 flex-col">
       <main className="w-full max-w-xl flex-1 mx-auto px-4 pt-2 pb-6 space-y-6">
         <ConfidenceBanner parsed={parsed} />
         {parsed?.warnings.map((warning) => (
@@ -515,17 +510,19 @@ function ReviewScreen({
             label="Nombre"
             badge={badge('fullName')}
             placeholder="Nombre completo"
+            name="fullName"
             value={form.fullName}
             onChange={(fullName) => setForm({ ...form, fullName })}
             autoCapitalize="words"
             autoComplete="off"
-            enterKeyHint="next"
+            required
           />
-          <PhoneField label="Teléfono" value={form.phone ?? ''} onChange={(phone) => setForm({ ...form, phone })} />
+          <PhoneField label="Teléfono" name="phone" value={form.phone ?? ''} onChange={(phone) => setForm({ ...form, phone })} required />
           <TextField
             label="Email"
             type="email"
             placeholder="Opcional"
+            name="email"
             value={form.email ?? ''}
             onChange={(email) => setForm({ ...form, email })}
             autoCapitalize="none"
@@ -541,8 +538,10 @@ function ReviewScreen({
             label="CURP"
             badge={badge('curp')}
             placeholder="18 caracteres"
+            name="curp"
             value={form.curp ?? ''}
             onChange={(v) => setForm({ ...form, curp: v.toUpperCase() })}
+            validate={checkCurpFormat}
             maxLength={18}
             autoCapitalize="characters"
             autoCorrect="off"
@@ -552,14 +551,17 @@ function ReviewScreen({
             label="Nacimiento"
             badge={badge('birthDate')}
             type="date"
+            name="birthDate"
             value={form.birthDate ?? ''}
             onChange={(birthDate) => setForm({ ...form, birthDate })}
           />
           <IdentityField
             label="Clave de elector"
             badge={badge('idDocument')}
+            name="idDocument"
             value={form.idDocument ?? ''}
-            onChange={(v) => setForm({ ...form, idDocument: v.toUpperCase() })}
+            onChange={(v) => setForm({ ...form, idDocument: v.toUpperCase().replace(/\s/g, '') })}
+            validate={checkIdDocument}
             autoCapitalize="characters"
             autoCorrect="off"
             spellCheck={false}
@@ -567,24 +569,25 @@ function ReviewScreen({
           <TextField
             label="Vigencia"
             type="date"
+            name="ineExpiryDate"
             value={form.ineExpiryDate ?? ''}
             onChange={(ineExpiryDate) => setForm({ ...form, ineExpiryDate })}
           />
-          <TextAreaField label="Domicilio" value={form.address ?? ''} onChange={(address) => setForm({ ...form, address })} />
+          <TextAreaField label="Domicilio" name="address" value={form.address ?? ''} onChange={(address) => setForm({ ...form, address })} />
         </FormSection>
 
         <FormSection title="Notas internas" footer="El inquilino no las ve.">
-          <TextAreaField label="Notas internas" hideLabel value={form.notes ?? ''} onChange={(notes) => setForm({ ...form, notes })} />
+          <TextAreaField label="Notas internas" hideLabel name="notes" value={form.notes ?? ''} onChange={(notes) => setForm({ ...form, notes })} />
         </FormSection>
       </main>
       <ActionBar>
         <div className="flex flex-1 flex-col gap-3">
-          <FormError>{error}</FormError>
-          <button type="button" onClick={onSubmit} disabled={isSaving} className={btnPrimary}>
+          <button type="submit" disabled={isSaving} className={btnPrimary}>
             {isSaving ? 'Guardando…' : 'Guardar inquilino'}
           </button>
         </div>
       </ActionBar>
+      </Form>
     </>
   );
 }

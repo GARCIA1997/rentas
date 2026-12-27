@@ -21,39 +21,39 @@ const CURP_REGEX = /^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$/;
 
 const validators = [
   body('fullName')
-    .notEmpty()
     .trim()
-    .withMessage('Full name is required')
+    .notEmpty()
+    .withMessage('Falta el nombre completo')
     .isLength({ min: 3 })
-    .withMessage('Full name must be at least 3 characters'),
+    .withMessage('El nombre debe tener al menos 3 letras'),
   body('email')
     .optional({ values: 'falsy' })
     .trim()
     .toLowerCase()
     .isEmail()
-    .withMessage('Valid email required'),
+    .withMessage('Escribe un correo válido'),
   body('phone')
     .optional({ values: 'falsy' })
     .matches(/^\d{10}$/)
-    .withMessage('Phone must be 10 digits'),
+    .withMessage('El teléfono debe tener 10 dígitos'),
   body('idDocument')
     .optional({ values: 'falsy' })
     .trim()
     .customSanitizer((value) => value.toUpperCase())
     .matches(/^[A-Z0-9]{6,18}$/)
-    .withMessage('ID document must be 6-18 alphanumeric characters'),
-  body('status').optional().isIn(['ACTIVE', 'EVICTED', 'MOVED_OUT']).withMessage('Invalid status'),
-  body('notes').optional({ values: 'null' }).trim().isLength({ max: 2000 }).withMessage('Notes must be under 2000 characters'),
-  body('address').optional({ values: 'falsy' }).trim().isLength({ max: 500 }).withMessage('Address must be under 500 characters'),
+    .withMessage('Usa de 6 a 18 letras y números, sin espacios'),
+  body('status').optional().isIn(['ACTIVE', 'EVICTED', 'MOVED_OUT']).withMessage('Estado inválido'),
+  body('notes').optional({ values: 'null' }).trim().isLength({ max: 2000 }).withMessage('Las notas admiten hasta 2000 caracteres'),
+  body('address').optional({ values: 'falsy' }).trim().isLength({ max: 500 }).withMessage('El domicilio admite hasta 500 caracteres'),
   body('curp')
     .optional({ values: 'falsy' })
     .trim()
     .customSanitizer((value) => value.toUpperCase())
     .matches(CURP_REGEX)
-    .withMessage('CURP must be a valid 18-character CURP'),
-  body('birthDate').optional({ values: 'falsy' }).isISO8601().withMessage('Valid birth date required'),
-  body('ineExpiryDate').optional({ values: 'falsy' }).isISO8601().withMessage('Valid INE expiry date required'),
-  body('ineCic').optional({ values: 'falsy' }).matches(/^\d{9}$/).withMessage('CIC must be 9 digits'),
+    .withMessage('La CURP no tiene un formato válido'),
+  body('birthDate').optional({ values: 'falsy' }).isISO8601().withMessage('Fecha de nacimiento inválida'),
+  body('ineExpiryDate').optional({ values: 'falsy' }).isISO8601().withMessage('Vigencia del INE inválida'),
+  body('ineCic').optional({ values: 'falsy' }).matches(/^\d{9}$/).withMessage('El CIC debe tener 9 dígitos'),
 ];
 
 const runValidators = async (req) => {
@@ -140,7 +140,7 @@ const sendIneImage = async (req, res, next, side) => {
   try {
     const filePath = await tenantService.getIneImagePath(req.params.id, side);
     if (!filePath) {
-      return res.status(404).json({ error: 'Image not found' });
+      return res.status(404).json({ error: 'No hay foto guardada' });
     }
     res.sendFile(filePath);
   } catch (error) {

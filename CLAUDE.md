@@ -716,12 +716,18 @@ en claro. Era justo la razón por la que el tema oscuro no hacía nada antes.
 |---|---|
 | `NavigationBar` | Barra de toda pantalla. `large` en las raíces de pestaña (el título colapsa al hacer scroll); `backHref` u `onBack` en las demás. `showAccount` pinta campana + avatar |
 | `BarButton` | Acciones de la barra; una sola con `isProminent` |
-| `Form.tsx` | `FormSection` + `TextField`, `MoneyField`, `PhoneField`, `SelectField`, `SwitchField`, `TextAreaField`, `ChoiceRow`, `ListRow`, `ValueRow`, `FormError` |
+| `Form.tsx` | `Form` + `FormSection` + `TextField`, `PasswordField`, `MoneyField`, `PhoneField`, `SelectField`, `SwitchField`, `TextAreaField`, `ChoiceRow`, `ListRow`, `ValueRow`, `FormError` |
 | `Controls.tsx` | `SegmentedControl`, `FilterChips`, `SearchField`, `Switch`, `ListSkeleton`, `EmptyState` |
 | `ActionBar` | Acción principal fija al pie en pantallas de tarea (sin tab bar) |
 | `buttons.ts` | Clases de botón |
 | `../Modal` | Hoja: se arrastra para cerrar, la acción va arriba a la derecha (`action`) para quedar visible con el teclado abierto, y pide confirmar si ya se escribió algo |
 
+- **Todo formulario usa `Form`**, no `<form>`: marca el error bajo cada campo, enfoca el primero y, en
+  el teléfono, la tecla de avanzar pasa al siguiente campo. `onSubmit` sólo guarda; si lanza, `Form`
+  muestra el error. Las reglas son los atributos nativos más `validate`. El `name` del campo debe ser
+  el que valida el backend: así un 422 (`errors[].path`) o un `{ field }` cae en su campo (`ApiError`).
+- **Los mensajes de error del backend se le muestran al usuario**: van en español.
+- `MoneyField` es de texto, no `number`, para mostrar y pegar montos con comas.
 - **Los campos miden 17px a propósito**: con menos de 16px iOS hace zoom al enfocar. No volver a
   `maximumScale: 1`, que lo tapaba quitándole el zoom al usuario.
 - **`backdrop-filter` en un contenedor atrapa a sus hijos `fixed`.** Por eso el vidrio de

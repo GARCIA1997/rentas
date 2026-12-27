@@ -33,7 +33,7 @@ const lockPayment = async (tx, id) => {
   await tx.$queryRaw`SELECT "id" FROM "RentPayment" WHERE "id" = ${id} FOR UPDATE`;
   const payment = await tx.rentPayment.findUnique({ where: { id }, include: includeDetail });
   if (!payment) {
-    throw { status: 404, message: 'Payment not found' };
+    throw { status: 404, message: 'Pago no encontrado' };
   }
   return payment;
 };
@@ -122,7 +122,7 @@ export const listPayments = async () => {
 export const getPayment = async (id) => {
   const payment = await prisma.rentPayment.findUnique({ where: { id }, include: includeDetail });
   if (!payment) {
-    throw { status: 404, message: 'Payment not found' };
+    throw { status: 404, message: 'Pago no encontrado' };
   }
   return { ...payment, suggestedLateFee: suggestLateFee(payment) };
 };
@@ -130,7 +130,7 @@ export const getPayment = async (id) => {
 export const createPayment = async (data) => {
   const contract = await prisma.contract.findUnique({ where: { id: data.contractId } });
   if (!contract) {
-    throw { status: 400, message: 'Contract not found' };
+    throw { status: 400, message: 'Contrato no encontrado' };
   }
 
   return prisma.rentPayment.create({
@@ -193,7 +193,7 @@ export const removeTransactions = async (id, transactionId) =>
       where: { paymentId: id, ...(transactionId && { id: transactionId }) },
     });
     if (transactionId && count === 0) {
-      throw { status: 404, message: 'Transaction not found' };
+      throw { status: 404, message: 'Abono no encontrado' };
     }
     return syncPayment(tx, id);
   });
@@ -234,7 +234,7 @@ export const generateReceiptPdf = async (id) => {
   const payment = await getPayment(id);
 
   if (payment.status !== 'PAID') {
-    throw { status: 400, message: 'Receipt can only be generated for paid payments' };
+    throw { status: 400, message: 'El recibo sólo existe para pagos liquidados' };
   }
 
   const html = buildReceiptHtml(payment);

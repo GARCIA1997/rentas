@@ -1,8 +1,8 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Modal } from './Modal';
-import { ChoiceRow, FormError, FormSection, MoneyField, TextField, ValueRow, useFormId } from './ios/Form';
+import { ChoiceRow, Form, FormSection, MoneyField, TextField, ValueRow, useFormId } from './ios/Form';
 import { btnNeutral, btnPrimary } from './ios/buttons';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from './ToastProvider';
@@ -26,7 +26,6 @@ export function PayPaymentModal({
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('TRANSFERENCIA');
   const [paidAt, setPaidAt] = useState('');
-  const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   // Once a payment reaches PAID, we switch the modal into a confirmation
@@ -44,31 +43,18 @@ export function PayPaymentModal({
       setAmount(remaining > 0 ? remaining.toString() : '0');
       setPaymentMethod('TRANSFERENCIA');
       setPaidAt(todayIso());
-      setError('');
       setCompletedPayment(null);
       setReceiptSent(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, payment?.id]);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async () => {
     if (!token || !payment) return;
 
-    const parsed = Number(amount);
-    if (!parsed || parsed <= 0) {
-      setError('Ingresa un monto válido');
-      return;
-    }
-    if (parsed > remaining + 0.01) {
-      setError(`El monto no puede superar el saldo pendiente ($${remaining.toLocaleString('es-MX')})`);
-      return;
-    }
-
-    setError('');
     setIsSaving(true);
     try {
-      const updated = await rentPaymentsApi.addTransaction(payment.id, { amount: parsed, method: paymentMethod, paidAt }, token);
+      const updated = await rentPaymentsApi.addTransaction(payment.id, { amount: Number(amount), method: paymentMethod, paidAt }, token);
 
       onPaid(updated);
 
@@ -81,8 +67,6 @@ export function PayPaymentModal({
           'success'
         );
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al registrar el pago');
     } finally {
       setIsSaving(false);
     }
@@ -169,12 +153,10 @@ export function PayPaymentModal({
       subtitle={payment.tenant?.fullName}
       action={{ label: isSaving ? 'Guardando…' : isPartial ? 'Abonar' : 'Registrar', formId, disabled: isSaving }}
     >
-      <form id={formId} onSubmit={handleSubmit} className="space-y-6">
-        <FormError>{error}</FormError>
-
+      <Form id={formId} onSubmit={handleSubmit}>
         <FormSection footer={isPartial ? `Es un abono: quedará un saldo de ${mx(remaining - Number(amount))}.` : undefined}>
-          <MoneyField label="Monto recibido" min="0.01" max={remaining} value={amount} onChange={setAmount} required />
-          <TextField label="Fecha del pago" type="date" max={todayIso()} value={paidAt} onChange={setPaidAt} required />
+          <MoneyField label="Monto recibido" name="amount" min="0.01" max={remaining} value={amount} onChange={setAmount} required />
+          <TextField label="Fecha del pago" name="paidAt" type="date" max={todayIso()} value={paidAt} onChange={setPaidAt} required />
         </FormSection>
 
         <FormSection title="Método de pago">
@@ -200,7 +182,7 @@ export function PayPaymentModal({
           {Number(payment.amountPaid) > 0 && <ValueRow label="Abonado">{mx(Number(payment.amountPaid))}</ValueRow>}
           <ValueRow label="Saldo">{mx(remaining)}</ValueRow>
         </FormSection>
-      </form>
+      </Form>
     </Modal>
   );
 }

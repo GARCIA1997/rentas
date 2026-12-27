@@ -19,32 +19,32 @@ const transactionValidators = [
 
 // Full validation for creation — every payment needs a contract, due date and amount.
 const createValidators = [
-  body('contractId').notEmpty().withMessage('Contract is required'),
-  body('dueDate').isISO8601().withMessage('Valid due date required'),
+  body('contractId').notEmpty().withMessage('Falta el contrato'),
+  body('dueDate').isISO8601().withMessage('Fecha de vencimiento inválida'),
   body('amountDue')
     .isFloat({ min: 0.01 })
-    .withMessage('Amount due must be greater than 0'),
+    .withMessage('El monto debe ser mayor a cero'),
   rejectPaidFields,
   body('paymentMethod')
     .optional()
     .isIn(PAYMENT_METHODS)
-    .withMessage('Invalid payment method'),
+    .withMessage('Método de pago inválido'),
   body('notes').optional().trim(),
 ];
 
 // Updates are partial, so nothing here is required.
 const updateValidators = [
-  body('contractId').optional().notEmpty().withMessage('Contract is required'),
-  body('dueDate').optional().isISO8601().withMessage('Valid due date required'),
+  body('contractId').optional().notEmpty().withMessage('Falta el contrato'),
+  body('dueDate').optional().isISO8601().withMessage('Fecha de vencimiento inválida'),
   body('amountDue')
     .optional()
     .isFloat({ min: 0.01 })
-    .withMessage('Amount due must be greater than 0'),
+    .withMessage('El monto debe ser mayor a cero'),
   rejectPaidFields,
   body('paymentMethod')
     .optional()
     .isIn(PAYMENT_METHODS)
-    .withMessage('Invalid payment method'),
+    .withMessage('Método de pago inválido'),
   body('notes').optional().trim(),
 ];
 

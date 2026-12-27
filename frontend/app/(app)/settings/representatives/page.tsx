@@ -1,13 +1,14 @@
 'use client';
 
-import { useEffect, useState, FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { Modal } from '@/components/Modal';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { EmptyState, ListSkeleton } from '@/components/ios/Controls';
-import { FormError, FormSection, PhoneField, SwitchField, TextField, useFormId } from '@/components/ios/Form';
+import { Form, FormError, FormSection, PhoneField, SwitchField, TextField, useFormId } from '@/components/ios/Form';
 import { btnDestructive } from '@/components/ios/buttons';
 import { useAuth } from '@/hooks/useAuth';
+import { checkIdDocument } from '@/lib/curp';
 import { representativesApi, Representative, RepresentativeInput } from '@/lib/api';
 import { useToast } from '@/components/ToastProvider';
 import { useConfirm } from '@/components/ConfirmProvider';
@@ -56,7 +57,6 @@ export default function RepresentativesPage() {
   const openCreateModal = () => {
     setEditingId(null);
     setForm(emptyForm);
-    setError('');
     setIsModalOpen(true);
   };
 
@@ -71,14 +71,11 @@ export default function RepresentativesPage() {
       signatureImageUrl: representative.signatureImageUrl ?? '',
       isActive: representative.isActive,
     });
-    setError('');
     setIsModalOpen(true);
   };
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async () => {
     if (!token) return;
-    setError('');
     setIsSaving(true);
 
     try {
@@ -89,8 +86,6 @@ export default function RepresentativesPage() {
       }
       setIsModalOpen(false);
       await loadData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al guardar');
     } finally {
       setIsSaving(false);
     }
@@ -124,7 +119,7 @@ export default function RepresentativesPage() {
       />
 
       <main className="w-full max-w-2xl mx-auto px-4 pt-2 space-y-6">
-        {!isModalOpen && <FormError>{error}</FormError>}
+        <FormError>{error}</FormError>
 
         {isLoading ? (
           <ListSkeleton rows={2} />
@@ -167,35 +162,37 @@ export default function RepresentativesPage() {
         title={editingId ? 'Editar representante' : 'Nuevo representante'}
         action={{ label: isSaving ? 'Guardando…' : 'Guardar', formId, disabled: isSaving }}
       >
-        <form id={formId} onSubmit={handleSubmit} className="space-y-6">
-          <FormError>{error}</FormError>
+        <Form id={formId} onSubmit={handleSubmit}>
           <FormSection>
             <TextField
               label="Nombre"
               placeholder="Nombre completo"
+              name="fullName"
               value={form.fullName}
               onChange={(fullName) => setForm({ ...form, fullName })}
               autoCapitalize="words"
               autoComplete="off"
-              enterKeyHint="next"
-              required
+                required
             />
             <TextField label="Cargo" placeholder="Administrador" value={form.position ?? ''} onChange={(position) => setForm({ ...form, position })} />
             <TextField
               label="INE o CURP"
+              name="idDocument"
               value={form.idDocument ?? ''}
-              onChange={(idDocument) => setForm({ ...form, idDocument })}
+              onChange={(v) => setForm({ ...form, idDocument: v.toUpperCase().replace(/\s/g, '') })}
+              validate={checkIdDocument}
               autoCapitalize="characters"
               autoCorrect="off"
               spellCheck={false}
             />
           </FormSection>
           <FormSection title="Contacto">
-            <PhoneField label="Teléfono" value={form.phone ?? ''} onChange={(phone) => setForm({ ...form, phone })} />
+            <PhoneField label="Teléfono" name="phone" value={form.phone ?? ''} onChange={(phone) => setForm({ ...form, phone })} />
             <TextField
               label="Email"
               type="email"
               placeholder="Opcional"
+              name="email"
               value={form.email ?? ''}
               onChange={(email) => setForm({ ...form, email })}
               autoCapitalize="none"
@@ -215,7 +212,7 @@ export default function RepresentativesPage() {
               Eliminar representante
             </button>
           )}
-        </form>
+        </Form>
       </Modal>
     </ProtectedRoute>
   );

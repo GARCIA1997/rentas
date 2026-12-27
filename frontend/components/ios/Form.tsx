@@ -1,7 +1,23 @@
 'use client';
 
-import { InputHTMLAttributes, ReactNode, TextareaHTMLAttributes, useId } from 'react';
+import {
+  createContext,
+  FormEvent,
+  InputHTMLAttributes,
+  KeyboardEvent,
+  ReactNode,
+  RefObject,
+  TextareaHTMLAttributes,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import Link from 'next/link';
+import { ApiError } from '@/lib/apiError';
+import { formatDate } from '@/lib/formatDate';
+import { cleanAmount, formatMoney, groupAmount } from '@/lib/formatMoney';
 import { Switch } from './Controls';
 
 // Formularios en lista agrupada, como Ajustes de iOS: etiqueta a la izquierda y valor a la
@@ -10,6 +26,143 @@ import { Switch } from './Controls';
 
 const row = 'flex min-h-13 items-center gap-3 px-4';
 const control = 'min-w-0 bg-transparent text-[17px] leading-[22px] text-heading placeholder:text-muted/70 outline-none';
+
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+const FormContext = createContext<{ errors: Record<string, string>; clearError: (name: string) => void }>({
+  errors: {},
+  clearError: () => {},
+});
+
+const controlsOf = (form: HTMLFormElement) =>
+  [...form.elements].filter((el): el is Control => el.matches('input, select, textarea') && !(el as Control).disabled);
+
+const opensKeyboard = (el: Control) =>
+  el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !['date', 'file', 'checkbox', 'radio'].includes(el.type));
+
+const describeLimit = (el: HTMLInputElement, limit: string) => (el.type === 'date' ? formatDate(limit) : limit);
+
+function describeProblem(el: Control): string | null {
+  const { validity } = el;
+  if (el.required && !el.value.trim()) return el instanceof HTMLSelectElement ? 'Elige una opción.' : 'Falta este dato.';
+  if (validity.valid) return null;
+  if (validity.customError) return el.validationMessage;
+  if (el instanceof HTMLInputElement) {
+    if (validity.typeMismatch) return 'Escribe un correo válido.';
+    if (validity.tooShort) return `Usa al menos ${el.minLength} caracteres.`;
+    if (validity.rangeUnderflow) return `No puede ser menor a ${describeLimit(el, el.min)}.`;
+    if (validity.rangeOverflow) return `No puede ser ${el.type === 'date' ? 'posterior' : 'mayor'} a ${describeLimit(el, el.max)}.`;
+  }
+  return 'Revisa este dato.';
+}
+
+/**
+ * Formulario con el error bajo cada campo. Las reglas son los atributos nativos (`required`,
+ * `min`, `type`…) más el `validate` del campo; al fallar enfoca el primero equivocado. Si
+ * `onSubmit` lanza, el error del servidor va al campo con ese `name` o, si no hay, arriba.
+ */
+export function Form({
+  id,
+  onSubmit,
+  className = 'space-y-6',
+  children,
+}: {
+  id?: string;
+  onSubmit: () => Promise<unknown> | void;
+  className?: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLFormElement>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState('');
+
+  // Tecla del teclado: "siguiente" mientras haya otro campo de texto; en el último, "ir".
+  useEffect(() => {
+    if (!ref.current) return;
+    const controls = controlsOf(ref.current);
+    controls.forEach((el, i) => {
+      if (!(el instanceof HTMLInputElement) || !opensKeyboard(el)) return;
+      const rest = controls.slice(i + 1);
+      el.enterKeyHint = rest.some(opensKeyboard) ? 'next' : rest.length ? 'done' : 'go';
+    });
+  });
+
+  const showErrors = (found: Record<string, string>, form: HTMLFormElement) => {
+    setErrors(found);
+    const first = controlsOf(form).find((el) => found[el.name]);
+    first?.focus({ preventScroll: true });
+    first?.scrollIntoView({ block: 'center' });
+    return Boolean(first);
+  };
+
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    setFormError('');
+    const found: Record<string, string> = {};
+    for (const el of controlsOf(form)) {
+      const problem = describeProblem(el);
+      if (problem) found[el.name] = problem;
+    }
+    if (showErrors(found, form)) return;
+    try {
+      await onSubmit();
+    } catch (err) {
+      if (err instanceof ApiError && showErrors(err.fields, form)) return;
+      setFormError(err instanceof Error ? err.message : 'No se pudo guardar. Intenta de nuevo.');
+    }
+  };
+
+  // En el teléfono, la tecla de avanzar pasa al siguiente campo en vez de enviar a medias.
+  const handleKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
+    const target = e.target as Control;
+    if (e.key !== 'Enter' || !(target instanceof HTMLInputElement) || !window.matchMedia('(pointer: coarse)').matches) return;
+    const controls = controlsOf(e.currentTarget);
+    const rest = controls.slice(controls.indexOf(target) + 1);
+    if (!rest.length) return;
+    e.preventDefault();
+    const next = rest.find(opensKeyboard);
+    if (next) next.focus();
+    else target.blur();
+  };
+
+  const clearError = (name: string) => setErrors((current) => ({ ...current, [name]: '' }));
+
+  return (
+    <FormContext value={{ errors, clearError }}>
+      <form ref={ref} id={id} noValidate onSubmit={handleSubmit} onKeyDown={handleKeyDown} className={className}>
+        {formError && <FormError isScrolledTo>{formError}</FormError>}
+        {children}
+      </form>
+    </FormContext>
+  );
+}
+
+/** Conecta un campo con el `Form` que lo contiene: su error, su regla propia y sus atributos. */
+function useField<T extends Control>(name: string | undefined, problem = '') {
+  const id = useId();
+  const key = name ?? id;
+  const ref = useRef<T>(null);
+  const { errors, clearError } = useContext(FormContext);
+  const error = errors[key];
+
+  useEffect(() => ref.current?.setCustomValidity(problem), [problem]);
+
+  return {
+    error: error && (
+      <p id={`${id}-error`} role="alert" className="px-4 pb-3 text-[13px] leading-[18px] text-danger">
+        {error}
+      </p>
+    ),
+    clear: () => error && clearError(key),
+    control: {
+      ref: ref as RefObject<T>,
+      name: key,
+      'aria-invalid': error ? true : undefined,
+      'aria-describedby': error ? `${id}-error` : undefined,
+    },
+  };
+}
 
 export function FormSection({ title, footer, children }: { title?: string; footer?: ReactNode; children: ReactNode }) {
   return (
@@ -23,6 +176,9 @@ export function FormSection({ title, footer, children }: { title?: string; foote
 
 type NativeInput = Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value' | 'className' | 'prefix'>;
 
+/** Regla propia de un campo ya lleno: devuelve el mensaje, o nada si está bien. */
+type Validate = (value: string) => string | undefined;
+
 export function TextField({
   label,
   value,
@@ -30,6 +186,9 @@ export function TextField({
   prefix,
   suffix,
   badge,
+  accessory,
+  validate,
+  name,
   ...input
 }: NativeInput & {
   label: string;
@@ -38,34 +197,107 @@ export function TextField({
   prefix?: string;
   suffix?: string;
   badge?: ReactNode;
+  /** Botón al final de la fila, fuera de la etiqueta. */
+  accessory?: ReactNode;
+  validate?: Validate;
 }) {
+  const field = useField<HTMLInputElement>(name, value === '' ? '' : validate?.(String(value)));
   return (
-    <label className={`${row} focus-within:bg-accent/10`}>
-      <span className="shrink-0 max-w-[55%] text-[17px] leading-[22px] text-heading">
-        {label}
-        {badge}
-      </span>
-      <span className="flex min-w-0 flex-1 items-center justify-end gap-1 text-[17px] text-muted">
-        {prefix}
-        <input
-          {...input}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className={`${control} h-13 text-right ${prefix ? 'field-sizing-content min-w-4' : input.type === 'date' ? 'min-w-32' : 'flex-1'}`}
-        />
-        {suffix}
-      </span>
-    </label>
+    <div className="focus-within:bg-accent/10">
+      <div className="flex items-center">
+        <label className={`${row} min-w-0 flex-1`}>
+          <span className={`shrink-0 max-w-[55%] text-[17px] leading-[22px] ${field.error ? 'text-danger' : 'text-heading'}`}>
+            {label}
+            {badge}
+          </span>
+          <span className="flex min-w-0 flex-1 items-center justify-end gap-1 text-[17px] text-muted">
+            {prefix}
+            <input
+              {...input}
+              {...field.control}
+              value={value}
+              onChange={(e) => {
+                field.clear();
+                onChange(e.target.value);
+              }}
+              className={`${control} h-13 text-right ${prefix ? 'field-sizing-content min-w-4' : input.type === 'date' ? 'min-w-32' : 'flex-1'}`}
+            />
+            {suffix}
+          </span>
+        </label>
+        {accessory}
+      </div>
+      {field.error}
+    </div>
   );
 }
 
-/** Monto en pesos: teclado decimal y "$" fijo. */
-export function MoneyField(props: Omit<Parameters<typeof TextField>[0], 'type' | 'prefix' | 'suffix' | 'inputMode'>) {
-  return <TextField min="0" step="0.01" placeholder="0" {...props} type="number" inputMode="decimal" prefix="$" />;
+export function PasswordField(props: Omit<Parameters<typeof TextField>[0], 'type' | 'accessory'>) {
+  const [isVisible, setIsVisible] = useState(false);
+  return (
+    <TextField
+      autoCapitalize="none"
+      autoCorrect="off"
+      spellCheck={false}
+      {...props}
+      type={isVisible ? 'text' : 'password'}
+      accessory={
+        <button
+          type="button"
+          onClick={() => setIsVisible((v) => !v)}
+          aria-label={isVisible ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+          className="flex h-13 w-12 shrink-0 items-center justify-center text-muted active:bg-fill"
+        >
+          <span className="material-symbols-outlined text-[22px]">{isVisible ? 'visibility_off' : 'visibility'}</span>
+        </button>
+      }
+    />
+  );
+}
+
+/**
+ * Monto en pesos con separador de miles. Es de texto y no `number` porque ése no admite
+ * comas al pegar ni al mostrar, y cambia de valor con la rueda del ratón.
+ */
+export function MoneyField({
+  value,
+  onChange,
+  min = 0,
+  max,
+  ...props
+}: Omit<Parameters<typeof TextField>[0], 'type' | 'prefix' | 'suffix' | 'inputMode' | 'validate' | 'step' | 'onBlur'>) {
+  // Lo tecleado tal cual ("12."), que se perdería si quien usa el campo guarda un número.
+  const [draft, setDraft] = useState<string | null>(null);
+  const isDraftCurrent = draft !== null && Number(draft) === Number(value);
+  // Al enfocar no se reescribe: se perdería la selección y lo tecleado se sumaría al monto.
+  const shown = isDraftCurrent ? draft : groupAmount(value);
+
+  return (
+    <TextField
+      placeholder="0"
+      autoComplete="off"
+      {...props}
+      type="text"
+      inputMode="decimal"
+      prefix="$"
+      value={shown}
+      onBlur={() => setDraft(null)}
+      onChange={(next) => {
+        const amount = cleanAmount(next, shown);
+        setDraft(amount);
+        onChange(amount);
+      }}
+      validate={() => {
+        const amount = Number(value);
+        if (amount < Number(min)) return Number(min) <= 0.01 ? 'Debe ser mayor a cero.' : `El mínimo es ${formatMoney(min)}.`;
+        if (max !== undefined && amount > Number(max)) return `El máximo es ${formatMoney(max)}.`;
+      }}
+    />
+  );
 }
 
 /** Sin `maxLength`: recortaría un número pegado con guiones antes de limpiarlo. */
-export function PhoneField(props: Omit<Parameters<typeof TextField>[0], 'type' | 'inputMode' | 'maxLength'>) {
+export function PhoneField(props: Omit<Parameters<typeof TextField>[0], 'type' | 'inputMode' | 'maxLength' | 'validate'>) {
   return (
     <TextField
       placeholder="10 dígitos"
@@ -73,7 +305,12 @@ export function PhoneField(props: Omit<Parameters<typeof TextField>[0], 'type' |
       {...props}
       type="tel"
       inputMode="numeric"
-      onChange={(v) => props.onChange(v.replace(/\D/g, '').slice(0, 10))}
+      validate={(v) => (v.length === 10 ? undefined : `Faltan dígitos: van ${v.length} de 10.`)}
+      onChange={(v) => {
+        const digits = v.replace(/\D/g, '');
+        // Los contactos suelen copiarse con la lada del país: +52 312…
+        props.onChange((digits.length > 10 ? digits.replace(/^521?(?=\d{10})/, '') : digits).slice(0, 10));
+      }}
     />
   );
 }
@@ -84,6 +321,8 @@ export function TextAreaField({
   onChange,
   hideLabel = false,
   badge,
+  validate,
+  name,
   ...textarea
 }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'onChange' | 'value' | 'className'> & {
   label: string;
@@ -91,21 +330,30 @@ export function TextAreaField({
   onChange: (value: string) => void;
   hideLabel?: boolean;
   badge?: ReactNode;
+  validate?: Validate;
 }) {
+  const field = useField<HTMLTextAreaElement>(name, value && validate?.(value));
   return (
-    <label className="block px-4 py-3.5 focus-within:bg-accent/10">
-      <span className={hideLabel ? 'sr-only' : 'mb-1 block text-[13px] text-muted'}>
-        {label}
-        {badge}
-      </span>
-      <textarea
-        rows={2}
-        {...textarea}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className={`${control} block w-full resize-none field-sizing-content`}
-      />
-    </label>
+    <div className="focus-within:bg-accent/10">
+      <label className="block px-4 py-3.5">
+        <span className={hideLabel ? 'sr-only' : `mb-1 block text-[13px] ${field.error ? 'text-danger' : 'text-muted'}`}>
+          {label}
+          {badge}
+        </span>
+        <textarea
+          rows={2}
+          {...textarea}
+          {...field.control}
+          value={value}
+          onChange={(e) => {
+            field.clear();
+            onChange(e.target.value);
+          }}
+          className={`${control} block w-full resize-none field-sizing-content`}
+        />
+      </label>
+      {field.error}
+    </div>
   );
 }
 
@@ -117,6 +365,7 @@ export function SelectField({
   options,
   placeholder,
   required,
+  name,
 }: {
   label: string;
   value: string;
@@ -124,25 +373,34 @@ export function SelectField({
   options: { value: string; label: string }[];
   placeholder?: string;
   required?: boolean;
+  name?: string;
 }) {
+  const field = useField<HTMLSelectElement>(name);
   return (
-    <label className={`${row} relative focus-within:bg-accent/10`}>
-      <span className="shrink-0 max-w-[50%] text-[17px] leading-[22px] text-heading">{label}</span>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        required={required}
-        className="h-13 min-w-0 flex-1 appearance-none bg-transparent pr-6 text-right text-[17px] text-muted outline-none truncate [text-align-last:right]"
-      >
-        {placeholder !== undefined && <option value="">{placeholder}</option>}
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      <span className="material-symbols-outlined pointer-events-none absolute right-3 text-[18px] text-muted">unfold_more</span>
-    </label>
+    <div className="focus-within:bg-accent/10">
+      <label className={`${row} relative`}>
+        <span className={`shrink-0 max-w-[50%] text-[17px] leading-[22px] ${field.error ? 'text-danger' : 'text-heading'}`}>{label}</span>
+        <select
+          {...field.control}
+          value={value}
+          onChange={(e) => {
+            field.clear();
+            onChange(e.target.value);
+          }}
+          required={required}
+          className="h-13 min-w-0 flex-1 appearance-none bg-transparent pr-6 text-right text-[17px] text-muted outline-none truncate [text-align-last:right]"
+        >
+          {placeholder !== undefined && <option value="">{placeholder}</option>}
+          {options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <span className="material-symbols-outlined pointer-events-none absolute right-3 text-[18px] text-muted">unfold_more</span>
+      </label>
+      {field.error}
+    </div>
   );
 }
 
@@ -255,10 +513,17 @@ export function ValueRow({ label, children }: { label: string; children: ReactNo
   );
 }
 
-export function FormError({ children }: { children?: ReactNode }) {
+const scrollToError = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' });
+
+export function FormError({ children, isScrolledTo = false }: { children?: ReactNode; isScrolledTo?: boolean }) {
   if (!children) return null;
   return (
-    <p role="alert" className="flex items-start gap-2 rounded-xl bg-danger/10 px-4 py-3 text-[15px] leading-5 text-danger">
+    <p
+      role="alert"
+      // El error va arriba y el botón puede estar al pie: sin esto no se vería al fallar.
+      ref={isScrolledTo ? scrollToError : undefined}
+      className="flex items-start gap-2 rounded-xl bg-danger/10 px-4 py-3 text-[15px] leading-5 text-danger"
+    >
       <span className="material-symbols-outlined text-[20px]">error</span>
       {children}
     </p>

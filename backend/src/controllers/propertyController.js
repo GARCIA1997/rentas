@@ -5,16 +5,16 @@ import * as propertyService from '../services/propertyService.js';
 export const VALID_CITIES = ['Coahuayana de Hidalgo', 'Villa de Álvarez, Colima'];
 
 const validators = [
-  body('name').notEmpty().trim().withMessage('Name is required'),
-  body('address').notEmpty().trim().withMessage('Address is required'),
-  body('city').isIn(VALID_CITIES).withMessage('Invalid city'),
-  body('postalCode').notEmpty().trim().withMessage('Postal code is required'),
-  body('propertyType').isIn(['HOUSE', 'LOCAL']).withMessage('Invalid property type'),
-  body('rentalPrice').isFloat({ min: 0.01 }).withMessage('Rental price must be greater than 0'),
-  body('status').optional().isIn(['OCUPADA', 'LIBRE', 'MANTENIMIENTO']).withMessage('Invalid status'),
+  body('name').trim().notEmpty().withMessage('Falta el nombre'),
+  body('address').trim().notEmpty().withMessage('Falta la dirección'),
+  body('city').isIn(VALID_CITIES).withMessage('Ciudad inválida'),
+  body('postalCode').trim().notEmpty().withMessage('Falta el código postal'),
+  body('propertyType').isIn(['HOUSE', 'LOCAL']).withMessage('Tipo de propiedad inválido'),
+  body('rentalPrice').isFloat({ min: 0.01 }).withMessage('El precio debe ser mayor a cero'),
+  body('status').optional().isIn(['OCUPADA', 'LIBRE', 'MANTENIMIENTO']).withMessage('Estado inválido'),
   body('waterIncluded').optional().isBoolean().withMessage('waterIncluded must be a boolean'),
-  body('bedrooms').optional({ values: 'null' }).isInt({ min: 0, max: 20 }).withMessage('Bedrooms must be between 0 and 20'),
-  body('bathrooms').optional({ values: 'null' }).isInt({ min: 0, max: 20 }).withMessage('Bathrooms must be between 0 and 20'),
+  body('bedrooms').optional({ values: 'null' }).isInt({ min: 0, max: 20 }).withMessage('Los cuartos van de 0 a 20'),
+  body('bathrooms').optional({ values: 'null' }).isInt({ min: 0, max: 20 }).withMessage('Los baños van de 0 a 20'),
   body('maintenanceNotes').optional().trim(),
 ];
 

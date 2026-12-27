@@ -20,7 +20,7 @@ export const getMyTenant = async (userId) => {
   });
 
   if (!tenant) {
-    throw { status: 404, message: 'No tenant profile linked to this account yet' };
+    throw { status: 404, message: 'Tu cuenta aún no está ligada a un inquilino' };
   }
 
   const { contracts, ...tenantFields } = tenant;
@@ -64,10 +64,10 @@ export const getMyContractPdfPath = async (userId, contractId) => {
   const contract = await prisma.contract.findUnique({ where: { id: contractId } });
 
   if (!contract || contract.tenantId !== tenant.id) {
-    throw { status: 404, message: 'Contract not found' };
+    throw { status: 404, message: 'Contrato no encontrado' };
   }
   if (!contract.documentUrl) {
-    throw { status: 404, message: 'PDF not generated yet' };
+    throw { status: 404, message: 'El PDF aún no se ha generado' };
   }
 
   return path.join(CONTRACTS_DIR, `${contract.id}.pdf`);
@@ -86,10 +86,10 @@ export const getMyReceiptPdf = async (userId, paymentId) => {
   });
 
   if (!payment || payment.tenantId !== tenant.id) {
-    throw { status: 404, message: 'Payment not found' };
+    throw { status: 404, message: 'Pago no encontrado' };
   }
   if (payment.status !== 'PAID') {
-    throw { status: 400, message: 'Receipt only available for paid payments' };
+    throw { status: 400, message: 'El recibo sólo existe para pagos liquidados' };
   }
 
   const html = buildReceiptHtml(payment);
@@ -110,7 +110,7 @@ export const getMySettings = async (userId) => {
   });
 
   if (!user) {
-    throw { status: 404, message: 'User not found' };
+    throw { status: 404, message: 'Usuario no encontrado' };
   }
 
   return user;

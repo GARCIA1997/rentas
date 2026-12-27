@@ -3,11 +3,11 @@ export const errorHandler = (err, req, res, _next) => {
 
   // Prisma errors
   if (err.code === 'P2002') {
-    return res.status(400).json({ error: 'Record already exists' });
+    return res.status(400).json({ error: 'Ese registro ya existe' });
   }
 
   if (err.code === 'P2025') {
-    return res.status(404).json({ error: 'Record not found' });
+    return res.status(404).json({ error: 'Ese registro ya no existe' });
   }
 
   // Validation errors
@@ -18,5 +18,7 @@ export const errorHandler = (err, req, res, _next) => {
   // Default error
   res.status(err.status || 500).json({
     error: err.message || 'Internal server error',
+    // Campo del formulario al que corresponde el error, cuando se sabe.
+    ...(err.field && { field: err.field }),
   });
 };

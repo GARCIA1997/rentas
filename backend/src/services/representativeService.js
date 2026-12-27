@@ -10,7 +10,7 @@ export const getRepresentative = async (id) => {
   const representative = await prisma.representative.findUnique({ where: { id } });
 
   if (!representative) {
-    throw { status: 404, message: 'Representative not found' };
+    throw { status: 404, message: 'Representante no encontrado' };
   }
 
   return representative;

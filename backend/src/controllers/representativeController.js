@@ -3,21 +3,21 @@ import * as representativeService from '../services/representativeService.js';
 
 const validators = [
   body('fullName')
-    .notEmpty()
     .trim()
-    .withMessage('Full name is required')
+    .notEmpty()
+    .withMessage('Falta el nombre completo')
     .isLength({ min: 3 })
-    .withMessage('Full name must be at least 3 characters'),
+    .withMessage('El nombre debe tener al menos 3 letras'),
   body('email')
     .optional({ values: 'falsy' })
     .trim()
     .toLowerCase()
     .isEmail()
-    .withMessage('Valid email required'),
+    .withMessage('Escribe un correo válido'),
   body('phone')
     .optional({ values: 'falsy' })
     .matches(/^\d{10}$/)
-    .withMessage('Phone must be 10 digits'),
+    .withMessage('El teléfono debe tener 10 dígitos'),
   body('position')
     .optional()
     .trim(),
@@ -26,7 +26,7 @@ const validators = [
     .trim()
     .customSanitizer((value) => value.toUpperCase())
     .matches(/^[A-Z0-9]{6,18}$/)
-    .withMessage('ID document must be 6-18 alphanumeric characters'),
+    .withMessage('Usa de 6 a 18 letras y números, sin espacios'),
   body('isActive').optional().isBoolean().withMessage('isActive must be a boolean'),
 ];
 

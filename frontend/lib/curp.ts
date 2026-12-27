@@ -91,3 +91,14 @@ export function findCurp(text: string): CurpReading | null {
   const raw = flat.match(CURP_PATTERN);
   return raw ? { value: normalizeCurp(raw[0]), verified: false } : null;
 }
+
+/** Reglas de captura para los formularios; el servidor aplica las mismas. */
+export const checkCurpFormat = (curp: string) =>
+  curp.length !== CURP_LENGTH
+    ? `Faltan caracteres: van ${curp.length} de ${CURP_LENGTH}.`
+    : /^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$/.test(curp)
+      ? undefined
+      : 'El formato no corresponde a una CURP. Compárala con la credencial.';
+
+export const checkIdDocument = (value: string) =>
+  /^[A-Z0-9]{6,18}$/.test(value) ? undefined : 'Usa de 6 a 18 letras y números, sin espacios.';

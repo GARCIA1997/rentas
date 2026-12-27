@@ -7,7 +7,7 @@ const toDay = (value) => new Date(`${String(value).slice(0, 10)}T00:00:00.000Z`)
 const assertPropertyExists = async (propertyId) => {
   const property = await prisma.property.findUnique({ where: { id: propertyId }, select: { id: true } });
   if (!property) {
-    throw { status: 400, message: 'Property not found' };
+    throw { status: 400, message: 'Propiedad no encontrada' };
   }
 };
 

@@ -1,11 +1,11 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { Modal } from '@/components/Modal';
 import { NavigationBar } from '@/components/ios/NavigationBar';
 import { ListSkeleton } from '@/components/ios/Controls';
-import { FormError, FormSection, ListRow, PhoneField, SwitchField, ValueRow, useFormId } from '@/components/ios/Form';
+import { Form, FormError, FormSection, ListRow, PhoneField, SwitchField, ValueRow, useFormId } from '@/components/ios/Form';
 import { btnCompact, btnDestructive, btnNeutral, btnPrimary } from '@/components/ios/buttons';
 import { useAuth } from '@/hooks/useAuth';
 import { whatsappApi, WhatsAppMessage, WhatsAppStatus } from '@/lib/api';
@@ -99,8 +99,7 @@ export default function WhatsAppSettingsPage() {
     }
   };
 
-  const handleLinkWithCode = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleLinkWithCode = async () => {
     if (await run(() => whatsappApi.link(codePhone, token!))) setIsCodeOpen(false);
   };
 
@@ -235,13 +234,13 @@ export default function WhatsAppSettingsPage() {
         isOpen={isCodeOpen}
         onClose={() => setIsCodeOpen(false)}
         title="Vincular con código"
-        action={{ label: isSaving ? 'Pidiendo…' : 'Continuar', formId, disabled: isSaving || codePhone.length !== 10 }}
+        action={{ label: isSaving ? 'Pidiendo…' : 'Continuar', formId, disabled: isSaving }}
       >
-        <form id={formId} onSubmit={handleLinkWithCode}>
+        <Form id={formId} onSubmit={handleLinkWithCode}>
           <FormSection footer="El número que enviará los avisos. Te daremos un código para escribirlo en ese WhatsApp.">
             <PhoneField label="Teléfono" value={codePhone} onChange={setCodePhone} required />
           </FormSection>
-        </form>
+        </Form>
       </Modal>
     </ProtectedRoute>
   );

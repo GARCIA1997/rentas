@@ -25,13 +25,13 @@ export const createInvite = async ({ role, tenantId, createdByUserId }) => {
     }
     const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
     if (!tenant) {
-      throw { status: 404, message: 'Tenant not found' };
+      throw { status: 404, message: 'Inquilino no encontrado' };
     }
     if (tenant.userId) {
-      throw { status: 400, message: 'This tenant already has a linked account' };
+      throw { status: 400, message: 'Este inquilino ya tiene una cuenta' };
     }
     if (!tenant.phone) {
-      throw { status: 400, message: 'Tenant needs a phone number before it can be invited (used to log in)' };
+      throw { status: 400, message: 'Registra primero el teléfono del inquilino: con él inicia sesión' };
     }
   }
 
@@ -58,13 +58,13 @@ export const getInviteDetails = async (token) => {
   });
 
   if (!invite) {
-    throw { status: 404, message: 'Invitation not found' };
+    throw { status: 404, message: 'Pide al administrador que te comparta un nuevo enlace de registro.' };
   }
   if (invite.usedAt) {
-    throw { status: 410, message: 'This invitation has already been used' };
+    throw { status: 410, message: 'Ya fue utilizado: cada invitación sirve para crear una sola cuenta.' };
   }
   if (invite.expiresAt < new Date()) {
-    throw { status: 410, message: 'This invitation has expired' };
+    throw { status: 410, message: 'Ya venció. Pide al administrador que genere uno nuevo.' };
   }
 
   return {
@@ -75,14 +75,14 @@ export const getInviteDetails = async (token) => {
 
 const acceptAdminInvite = async (tx, invite, { phone, password, firstName, lastName, email }) => {
   if (!phone || !password || !firstName || !lastName) {
-    throw { status: 400, message: 'phone, password, firstName and lastName are required' };
+    throw { status: 400, message: 'Faltan datos: nombre, apellido, teléfono y contraseña' };
   }
   if (!/^\d{10}$/.test(phone)) {
-    throw { status: 400, message: 'Phone must be 10 digits' };
+    throw { status: 400, message: 'El teléfono debe tener 10 dígitos' };
   }
   const existing = await tx.user.findUnique({ where: { phone } });
   if (existing) {
-    throw { status: 400, message: 'Phone already registered' };
+    throw { status: 400, message: 'Ese teléfono ya tiene una cuenta', field: 'phone' };
   }
 
   const passwordHash = await bcryptjs.hash(password, 10);
@@ -93,20 +93,20 @@ const acceptAdminInvite = async (tx, invite, { phone, password, firstName, lastN
 
 const acceptTenantInvite = async (tx, invite, { password }) => {
   if (!password || password.length < 6) {
-    throw { status: 400, message: 'Password must be at least 6 characters' };
+    throw { status: 400, message: 'La contraseña debe tener al menos 6 caracteres' };
   }
 
   const tenant = await tx.tenant.findUnique({ where: { id: invite.tenantId } });
   if (!tenant) {
-    throw { status: 404, message: 'Tenant not found' };
+    throw { status: 404, message: 'Inquilino no encontrado' };
   }
   if (tenant.userId) {
-    throw { status: 400, message: 'This tenant already has a linked account' };
+    throw { status: 400, message: 'Este inquilino ya tiene una cuenta' };
   }
 
   const existing = await tx.user.findUnique({ where: { phone: tenant.phone } });
   if (existing) {
-    throw { status: 400, message: 'Phone already registered' };
+    throw { status: 400, message: 'Ese teléfono ya tiene una cuenta', field: 'phone' };
   }
 
   const { firstName, lastName } = splitFullName(tenant.fullName);
@@ -133,9 +133,9 @@ const acceptTenantInvite = async (tx, invite, { password }) => {
 export const acceptInvite = async (token, payload) => {
   const invite = await prisma.registrationInvite.findUnique({ where: { token } });
 
-  if (!invite) throw { status: 404, message: 'Invitation not found' };
-  if (invite.usedAt) throw { status: 410, message: 'This invitation has already been used' };
-  if (invite.expiresAt < new Date()) throw { status: 410, message: 'This invitation has expired' };
+  if (!invite) throw { status: 404, message: 'Pide al administrador que te comparta un nuevo enlace de registro.' };
+  if (invite.usedAt) throw { status: 410, message: 'Ya fue utilizado: cada invitación sirve para crear una sola cuenta.' };
+  if (invite.expiresAt < new Date()) throw { status: 410, message: 'Ya venció. Pide al administrador que genere uno nuevo.' };
 
   const user = await prisma.$transaction(async (tx) => {
     const newUser =

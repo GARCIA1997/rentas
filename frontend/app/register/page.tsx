@@ -5,7 +5,7 @@ import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
-import { FormError, FormSection, PhoneField, TextField, ValueRow } from '@/components/ios/Form';
+import { Form, FormSection, PasswordField, PhoneField, TextField, ValueRow } from '@/components/ios/Form';
 import { btnPrimary } from '@/components/ios/buttons';
 import { getInvite, InviteDetails } from '@/lib/api';
 
@@ -29,8 +29,6 @@ function RegisterContent() {
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -49,14 +47,8 @@ function RegisterContent() {
       });
   }, [token]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async () => {
     if (!token || !invite) return;
-    if (password !== confirm) {
-      setError('Las contraseñas no coinciden.');
-      return;
-    }
-    setError('');
     setIsSubmitting(true);
 
     try {
@@ -66,8 +58,6 @@ function RegisterContent() {
         await acceptInvite(token, { password });
       }
       router.push('/dashboard');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al crear la cuenta');
     } finally {
       setIsSubmitting(false);
     }
@@ -75,7 +65,6 @@ function RegisterContent() {
 
   const strength = [password.length >= 8, /[a-zA-Z]/.test(password) && /\d/.test(password), /[^a-zA-Z0-9]/.test(password), password.length >= 12].filter(Boolean).length;
   const strengthLabel = ['Muy débil', 'Débil', 'Aceptable', 'Segura', 'Muy segura'][strength];
-  const mismatch = confirm.length > 0 && confirm !== password;
 
   if (status === 'loading') {
     return <p className="text-center text-body-sm text-muted py-6">Verificando invitación...</p>;
@@ -89,11 +78,7 @@ function RegisterContent() {
         </div>
         <h1 className="font-sans text-headline-sm font-bold text-heading">Este enlace no es válido</h1>
         <p className="font-sans text-body-sm text-muted">
-          {invalidReason === 'This invitation has already been used'
-            ? 'Ya fue utilizado — cada invitación sirve para crear una sola cuenta.'
-            : invalidReason === 'This invitation has expired'
-              ? 'Ya venció. Pide al administrador que genere uno nuevo.'
-              : 'Pide al administrador que te comparta un nuevo enlace de registro.'}
+          {invalidReason || 'Pide al administrador que te comparta un nuevo enlace de registro.'}
         </p>
         <Link
           href="/login"
@@ -105,9 +90,7 @@ function RegisterContent() {
     );
   }
 
-  const passwordHint = mismatch ? (
-    <span className="text-danger">Las contraseñas no coinciden.</span>
-  ) : password ? (
+  const passwordHint = password ? (
     <span className={strength >= 3 ? 'text-accent' : 'text-warning'}>{strengthLabel}</span>
   ) : (
     'Mínimo 6 caracteres. Mejor si combina letras, números y un símbolo.'
@@ -124,21 +107,21 @@ function RegisterContent() {
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <Form onSubmit={handleSubmit}>
         {invite?.role === 'ADMIN' ? (
           <FormSection footer="Con tu teléfono iniciarás sesión.">
-            <TextField label="Nombre" autoComplete="given-name" value={firstName} onChange={setFirstName} autoCapitalize="words" enterKeyHint="next" required />
-            <TextField label="Apellido" autoComplete="family-name" value={lastName} onChange={setLastName} autoCapitalize="words" enterKeyHint="next" required />
-            <PhoneField label="Teléfono" autoComplete="tel-national" value={phone} onChange={setPhone} enterKeyHint="next" required />
+            <TextField label="Nombre" name="firstName" autoComplete="given-name" value={firstName} onChange={setFirstName} autoCapitalize="words" required />
+            <TextField label="Apellido" name="lastName" autoComplete="family-name" value={lastName} onChange={setLastName} autoCapitalize="words" required />
+            <PhoneField label="Teléfono" name="phone" autoComplete="tel-national" value={phone} onChange={setPhone} required />
             <TextField
               label="Email"
+              name="email"
               type="email"
               autoComplete="email"
               placeholder="Opcional"
               value={email}
               onChange={setEmail}
               autoCapitalize="none"
-              enterKeyHint="next"
             />
           </FormSection>
         ) : (
@@ -149,38 +132,31 @@ function RegisterContent() {
         )}
 
         <FormSection title="Contraseña" footer={passwordHint}>
-          <TextField
+          <PasswordField
             label="Nueva"
-            type={showPassword ? 'text' : 'password'}
+            name="password"
             autoComplete="new-password"
             placeholder="Requerida"
             value={password}
             onChange={setPassword}
             minLength={6}
-            enterKeyHint="next"
             required
           />
-          <TextField
+          <PasswordField
             label="Confirmar"
-            type={showPassword ? 'text' : 'password'}
             autoComplete="new-password"
             placeholder="Repítela"
             value={confirm}
             onChange={setConfirm}
-            enterKeyHint="go"
+            validate={(v) => (v === password ? undefined : 'No coincide con la contraseña de arriba.')}
             required
           />
-          <button type="button" onClick={() => setShowPassword((v) => !v)} className="min-h-13 w-full px-4 text-left text-[17px] text-accent active:bg-fill">
-            {showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-          </button>
         </FormSection>
 
-        <FormError>{error}</FormError>
-
-        <button type="submit" disabled={isSubmitting || mismatch || !confirm} className={`${btnPrimary} w-full`}>
+        <button type="submit" disabled={isSubmitting} className={`${btnPrimary} w-full`}>
           {isSubmitting ? 'Creando cuenta…' : 'Activar mi cuenta'}
         </button>
-      </form>
+      </Form>
 
       <p className="text-center text-[15px] text-muted">
         ¿Ya tienes cuenta?{' '}

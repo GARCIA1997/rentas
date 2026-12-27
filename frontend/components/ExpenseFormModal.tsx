@@ -1,9 +1,10 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Modal } from './Modal';
 import { useConfirm } from './ConfirmProvider';
-import { FormError, FormSection, MoneyField, SelectField, TextAreaField, TextField, useFormId } from './ios/Form';
+import { useToast } from './ToastProvider';
+import { Form, FormSection, MoneyField, SelectField, TextAreaField, TextField, useFormId } from './ios/Form';
 import { btnDestructive } from './ios/buttons';
 import { useAuth } from '@/hooks/useAuth';
 import { expenseCategoryLabels, expensesApi, Expense, ExpenseCategory } from '@/lib/api';
@@ -26,12 +27,12 @@ export function ExpenseFormModal({
 }) {
   const { token } = useAuth();
   const confirm = useConfirm();
+  const { showToast } = useToast();
   const formId = useFormId();
   const [category, setCategory] = useState<ExpenseCategory>('MANTENIMIENTO');
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState('');
   const [description, setDescription] = useState('');
-  const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -40,28 +41,23 @@ export function ExpenseFormModal({
     setAmount(expense ? String(Number(expense.amount)) : '');
     setDate(expense?.date.slice(0, 10) ?? todayIso());
     setDescription(expense?.description ?? '');
-    setError('');
   }, [isOpen, expense]);
 
   const save = async (action: () => Promise<unknown>) => {
-    setError('');
     setIsSaving(true);
     try {
       await action();
       onSaved();
       onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo guardar el gasto');
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async () => {
     if (!token) return;
     const data = { propertyId, category, amount: Number(amount), date, description: description.trim() };
-    save(() => (expense ? expensesApi.update(expense.id, data, token) : expensesApi.create(data, token)));
+    await save(() => (expense ? expensesApi.update(expense.id, data, token) : expensesApi.create(data, token)));
   };
 
   const handleDelete = async () => {
@@ -72,7 +68,10 @@ export function ExpenseFormModal({
       confirmLabel: 'Eliminar',
       destructive: true,
     });
-    if (ok) await save(() => expensesApi.remove(expense.id, token));
+    if (!ok) return;
+    await save(() => expensesApi.remove(expense.id, token)).catch((err) =>
+      showToast(err instanceof Error ? err.message : 'No se pudo eliminar el gasto', 'error'),
+    );
   };
 
   return (
@@ -82,20 +81,19 @@ export function ExpenseFormModal({
       title={expense ? 'Editar gasto' : 'Nuevo gasto'}
       action={{ label: isSaving ? 'Guardando…' : 'Guardar', formId, disabled: isSaving }}
     >
-      <form id={formId} onSubmit={handleSubmit} className="space-y-6">
-        <FormError>{error}</FormError>
+      <Form id={formId} onSubmit={handleSubmit}>
         <FormSection>
-          <MoneyField label="Monto" min="0.01" value={amount} onChange={setAmount} required />
+          <MoneyField label="Monto" name="amount" min="0.01" value={amount} onChange={setAmount} required />
           <SelectField label="Categoría" value={category} onChange={(v) => setCategory(v as ExpenseCategory)} options={categoryOptions} />
-          <TextField label="Fecha" type="date" max={todayIso()} value={date} onChange={setDate} required />
-          <TextAreaField label="Descripción" maxLength={300} value={description} onChange={setDescription} placeholder="Opcional" />
+          <TextField label="Fecha" name="date" type="date" max={todayIso()} value={date} onChange={setDate} required />
+          <TextAreaField label="Descripción" name="description" maxLength={300} value={description} onChange={setDescription} placeholder="Opcional" />
         </FormSection>
         {expense && (
           <button type="button" onClick={handleDelete} disabled={isSaving} className={`${btnDestructive} w-full`}>
             Eliminar gasto
           </button>
         )}
-      </form>
+      </Form>
     </Modal>
   );
 }

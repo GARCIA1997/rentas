@@ -6,17 +6,17 @@ export const loginUser = async (phone, password) => {
   const user = await prisma.user.findUnique({ where: { phone } });
 
   if (!user) {
-    throw { status: 401, message: 'Invalid credentials' };
+    throw { status: 401, message: 'Teléfono o contraseña incorrectos' };
   }
 
   const isPasswordValid = await bcryptjs.compare(password, user.passwordHash);
 
   if (!isPasswordValid) {
-    throw { status: 401, message: 'Invalid credentials' };
+    throw { status: 401, message: 'Teléfono o contraseña incorrectos' };
   }
 
   if (user.status !== 'ACTIVE') {
-    throw { status: 403, message: 'User account is inactive' };
+    throw { status: 403, message: 'Tu cuenta está desactivada' };
   }
 
   return issueTokens(user);
@@ -43,7 +43,7 @@ export const refreshAccessToken = async (refreshToken) => {
     const user = await prisma.user.findUnique({ where: { id: decoded.id } });
 
     if (!user || user.status !== 'ACTIVE') {
-      throw { status: 403, message: 'User not found or inactive' };
+      throw { status: 403, message: 'Tu cuenta ya no está activa' };
     }
 
     const newAccessToken = generateAccessToken(user);

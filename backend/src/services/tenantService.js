@@ -31,7 +31,7 @@ export const getTenant = async (id) => {
   });
 
   if (!tenant) {
-    throw { status: 404, message: 'Tenant not found' };
+    throw { status: 404, message: 'Inquilino no encontrado' };
   }
 
   return tenant;

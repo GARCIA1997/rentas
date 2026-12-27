@@ -1,8 +1,8 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Modal } from './Modal';
-import { FormError, FormSection, MoneyField, SelectField, SwitchField, TextAreaField, TextField, useFormId } from './ios/Form';
+import { Form, FormSection, MoneyField, SelectField, SwitchField, TextAreaField, TextField, useFormId } from './ios/Form';
 import { useAuth } from '@/hooks/useAuth';
 import { propertiesApi, Property, PropertyInput, VALID_CITIES } from '@/lib/api';
 
@@ -53,12 +53,10 @@ export function PropertyFormModal({
   const { token } = useAuth();
   const formId = useFormId();
   const [form, setForm] = useState<PropertyInput>(emptyForm);
-  const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
-    setError('');
     setForm(
       property
         ? {
@@ -78,10 +76,8 @@ export function PropertyFormModal({
     );
   }, [isOpen, property]);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async () => {
     if (!token) return;
-    setError('');
     setIsSaving(true);
 
     try {
@@ -93,8 +89,6 @@ export function PropertyFormModal({
       }
       onSaved();
       onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al guardar');
     } finally {
       setIsSaving(false);
     }
@@ -109,17 +103,15 @@ export function PropertyFormModal({
       title={property ? 'Editar propiedad' : 'Nueva propiedad'}
       action={{ label: isSaving ? 'Guardando…' : 'Guardar', formId, disabled: isSaving }}
     >
-      <form id={formId} onSubmit={handleSubmit} className="space-y-6">
-        <FormError>{error}</FormError>
-
+      <Form id={formId} onSubmit={handleSubmit}>
         <FormSection>
           <TextField
             label="Nombre"
             placeholder="Casa Los Pinos"
+            name="name"
             value={form.name}
             onChange={(name) => setForm({ ...form, name })}
             autoCapitalize="words"
-            enterKeyHint="next"
             required
           />
           <SelectField
@@ -147,10 +139,10 @@ export function PropertyFormModal({
           <TextField
             label="Dirección"
             placeholder="Calle y número"
+            name="address"
             value={form.address}
             onChange={(address) => setForm({ ...form, address })}
             autoCapitalize="words"
-            enterKeyHint="next"
             required
           />
           <SelectField
@@ -163,9 +155,11 @@ export function PropertyFormModal({
           <TextField
             label="Código postal"
             placeholder="28970"
+            name="postalCode"
             value={form.postalCode}
-            onChange={(postalCode) => setForm({ ...form, postalCode })}
+            onChange={(v) => setForm({ ...form, postalCode: v.replace(/\D/g, '').slice(0, 5) })}
             inputMode="numeric"
+            validate={(v) => (/^\d{5}$/.test(v) ? undefined : 'Son 5 dígitos.')}
             required
           />
         </FormSection>
@@ -176,6 +170,8 @@ export function PropertyFormModal({
         >
           <MoneyField
             label="Precio de lista"
+            min="0.01"
+            name="rentalPrice"
             value={form.rentalPrice}
             onChange={(v) => setForm({ ...form, rentalPrice: v as unknown as string })}
             required
@@ -189,7 +185,9 @@ export function PropertyFormModal({
             type="number"
             inputMode="numeric"
             min="0"
+            max="20"
             placeholder="0"
+            name="bedrooms"
             value={form.bedrooms ?? ''}
             onChange={(v) => setForm({ ...form, bedrooms: count(v) })}
           />
@@ -198,17 +196,20 @@ export function PropertyFormModal({
             type="number"
             inputMode="numeric"
             min="0"
+            max="20"
             placeholder="0"
+            name="bathrooms"
             value={form.bathrooms ?? ''}
             onChange={(v) => setForm({ ...form, bathrooms: count(v) })}
           />
           <TextAreaField
             label="Notas de mantenimiento"
+            name="maintenanceNotes"
             value={form.maintenanceNotes ?? ''}
             onChange={(maintenanceNotes) => setForm({ ...form, maintenanceNotes })}
           />
         </FormSection>
-      </form>
+      </Form>
     </Modal>
   );
 }
