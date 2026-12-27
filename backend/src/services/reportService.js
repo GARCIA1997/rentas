@@ -1,7 +1,7 @@
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db/prisma.js';
 import { sendPushToUsers } from './pushService.js';
-
-const prisma = new PrismaClient();
+import { enqueue } from '../whatsapp/outbox.js';
+import { reportUpdateMessage } from '../whatsapp/messages.js';
 
 const STATUS_LABELS = {
   REPORTED: 'Reportado',
@@ -28,6 +28,13 @@ const notify = async (userIds, notificationType, message, url) => {
   await sendPushToUsers(userIds, { title: 'KsaRed', body: message, url });
 };
 
+// Por WhatsApp sí se llega al inquilino que todavía no tiene cuenta en la app. El aviso ya
+// está guardado en el hilo: si encolar falla, no se le devuelve un error al admin.
+const notifyTenantByWhatsApp = (report, eventId, text) =>
+  enqueue([
+    reportUpdateMessage({ tenantId: report.tenantId, tenant: report.tenant, reportId: report.id, eventId, text }),
+  ]).catch((err) => console.error('No se pudo encolar el aviso de reporte por WhatsApp:', err));
+
 const messageInclude = {
   sender: { select: { id: true, firstName: true, lastName: true, role: true } },
 };
@@ -40,7 +47,7 @@ const reportDetailInclude = {
 
 export const createReport = async (userId, { description }) => {
   if (!description || !description.trim()) {
-    throw { status: 400, message: 'Description is required' };
+    throw { status: 400, message: 'Describe qué pasó' };
   }
 
   // La propiedad se resuelve del contrato activo del inquilino — no se le pide elegirla,
@@ -58,7 +65,7 @@ export const createReport = async (userId, { description }) => {
   });
 
   if (!tenant) {
-    throw { status: 404, message: 'No tenant profile linked to this account yet' };
+    throw { status: 404, message: 'Tu cuenta aún no está ligada a un inquilino' };
   }
 
   const report = await prisma.maintenanceReport.create({
@@ -97,10 +104,10 @@ export const getMyReports = async (userId) => {
 const getReportOr404 = async (id, { expectedTenantId } = {}) => {
   const report = await prisma.maintenanceReport.findUnique({ where: { id }, include: reportDetailInclude });
   if (!report) {
-    throw { status: 404, message: 'Report not found' };
+    throw { status: 404, message: 'Reporte no encontrado' };
   }
   if (expectedTenantId && report.tenantId !== expectedTenantId) {
-    throw { status: 404, message: 'Report not found' };
+    throw { status: 404, message: 'Reporte no encontrado' };
   }
   return report;
 };
@@ -108,7 +115,7 @@ const getReportOr404 = async (id, { expectedTenantId } = {}) => {
 export const getMyReportDetail = async (userId, reportId) => {
   const tenant = await prisma.tenant.findFirst({ where: { userId } });
   if (!tenant) {
-    throw { status: 404, message: 'No tenant profile linked to this account yet' };
+    throw { status: 404, message: 'Tu cuenta aún no está ligada a un inquilino' };
   }
   return getReportOr404(reportId, { expectedTenantId: tenant.id });
 };
@@ -146,11 +153,11 @@ const assertNotClosed = (report) => {
 // inquilino es tan accionable como el reporte original.
 export const addTenantMessage = async (userId, reportId, body) => {
   if (!body || !body.trim()) {
-    throw { status: 400, message: 'Message body is required' };
+    throw { status: 400, message: 'Escribe un mensaje' };
   }
   const tenant = await prisma.tenant.findFirst({ where: { userId } });
   if (!tenant) {
-    throw { status: 404, message: 'No tenant profile linked to this account yet' };
+    throw { status: 404, message: 'Tu cuenta aún no está ligada a un inquilino' };
   }
   const report = await getReportOr404(reportId, { expectedTenantId: tenant.id });
   assertNotClosed(report);
@@ -176,7 +183,7 @@ export const addTenantMessage = async (userId, reportId, body) => {
 // el mensaje igual queda guardado para cuando la acepte.
 export const addAdminMessage = async (reportId, senderId, body) => {
   if (!body || !body.trim()) {
-    throw { status: 400, message: 'Message body is required' };
+    throw { status: 400, message: 'Escribe un mensaje' };
   }
   const report = await getReportOr404(reportId);
   assertNotClosed(report);
@@ -194,13 +201,14 @@ export const addAdminMessage = async (reportId, senderId, body) => {
       tenantReportUrl(reportId)
     );
   }
+  await notifyTenantByWhatsApp(report, message.id, `el administrador respondió tu reporte: ${message.body}`);
 
   return message;
 };
 
 export const updateReportStatus = async (id, status) => {
   if (!Object.keys(STATUS_LABELS).includes(status)) {
-    throw { status: 400, message: 'Invalid status' };
+    throw { status: 400, message: 'Estado inválido' };
   }
 
   const report = await getReportOr404(id);
@@ -219,6 +227,13 @@ export const updateReportStatus = async (id, status) => {
       'REPORT_STATUS_CHANGED',
       `Tu reporte cambió de estatus a: ${STATUS_LABELS[status]}`,
       tenantReportUrl(id)
+    );
+  }
+  if (status !== report.status) {
+    await notifyTenantByWhatsApp(
+      report,
+      `${id}:${updated.updatedAt.toISOString()}`,
+      `tu reporte cambió de estatus a: ${STATUS_LABELS[status]}.`
     );
   }
 

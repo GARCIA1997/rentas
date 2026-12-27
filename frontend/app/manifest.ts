@@ -14,7 +14,7 @@ export default function manifest(): MetadataRoute.Manifest {
     // forma de bloquear la rotación, así que el layout sigue siendo responsive.
     orientation: 'portrait',
     background_color: '#F5F1E8',
-    theme_color: '#173A5F',
+    theme_color: '#F5F1E8',
     icons: [
       {
         src: '/icon-192.png',

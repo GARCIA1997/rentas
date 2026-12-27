@@ -1,6 +1,5 @@
-import { PrismaClient } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { prisma } from '../db/prisma.js';
+import { addDays, mexicoToday } from '../utils/mexicoDate.js';
 
 export const getStats = async () => {
   const [
@@ -36,14 +35,14 @@ const MONTH_LABELS = [
 ];
 
 // Monthly income for the last 6 months (including the current one), based on
-// when payments were actually collected (paidDate), not when they were due.
+// when money was actually received (each installment), not when it was due.
 export const getMonthlyIncome = async () => {
-  const now = new Date();
+  const now = mexicoToday();
   const rangeStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1));
 
-  const payments = await prisma.rentPayment.findMany({
-    where: { status: 'PAID', paidDate: { gte: rangeStart } },
-    select: { amountPaid: true, paidDate: true },
+  const transactions = await prisma.paymentTransaction.findMany({
+    where: { paidAt: { gte: rangeStart } },
+    select: { amount: true, paidAt: true },
   });
 
   const buckets = new Map();
@@ -56,37 +55,32 @@ export const getMonthlyIncome = async () => {
     });
   }
 
-  for (const payment of payments) {
-    const paidDate = new Date(payment.paidDate);
-    const key = `${paidDate.getUTCFullYear()}-${paidDate.getUTCMonth()}`;
+  for (const { amount, paidAt } of transactions) {
+    const key = `${paidAt.getUTCFullYear()}-${paidAt.getUTCMonth()}`;
     const bucket = buckets.get(key);
     if (bucket) {
-      bucket.total += Number(payment.amountPaid);
+      bucket.total += Number(amount);
     }
   }
 
   return Array.from(buckets.values());
 };
 
-export const getPaymentStats = async () => {
-  const now = new Date();
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const sevenDaysFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+const balance = (sum) => Number(sum.amountDue ?? 0) - Number(sum.amountPaid ?? 0);
 
-  // Filter out payments from cancelled/expired contracts
-  const contractFilter = {
-    contract: {
-      status: {
-        notIn: ['CANCELLED', 'EXPIRED'],
-      },
-    },
-  };
+export const getPaymentStats = async () => {
+  const today = mexicoToday();
+  const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
+  const sevenDaysFromNow = addDays(today, 7);
+
+  // Un contrato expirado sigue contando: que termine la vigencia no borra lo que se debe.
+  const contractFilter = { contract: { status: { not: 'CANCELLED' } } };
 
   // RentPayment.status sólo se recalcula al escribir el registro, así que un pago sin
   // tocar puede seguir en PENDING después de vencer (pasa en producción). Vencido/próximo
   // se decide por dueDate contra hoy — mismo criterio que paymentReminderService. PAID sí
   // es confiable: markAsPaid siempre lo escribe junto con paidDate.
-  const overdueWhere = { status: { not: 'PAID' }, dueDate: { lt: now }, ...contractFilter };
+  const overdueWhere = { status: { not: 'PAID' }, dueDate: { lt: today }, ...contractFilter };
 
   const [
     totalOverdue,
@@ -96,25 +90,25 @@ export const getPaymentStats = async () => {
   ] = await Promise.all([
     prisma.rentPayment.aggregate({
       where: overdueWhere,
-      _sum: { amountDue: true },
+      _sum: { amountDue: true, amountPaid: true },
     }),
     prisma.rentPayment.aggregate({
       where: {
         status: { not: 'PAID' },
-        dueDate: { gte: now, lte: sevenDaysFromNow },
+        dueDate: { gte: today, lte: sevenDaysFromNow },
         ...contractFilter,
       },
-      _sum: { amountDue: true },
+      _sum: { amountDue: true, amountPaid: true },
     }),
-    prisma.rentPayment.aggregate({
-      where: { status: 'PAID', paidDate: { gte: monthStart }, ...contractFilter },
-      _sum: { amountPaid: true },
+    prisma.paymentTransaction.aggregate({
+      where: { paidAt: { gte: monthStart } },
+      _sum: { amount: true },
     }),
     prisma.rentPayment.groupBy({
       by: ['propertyId'],
       where: overdueWhere,
       _count: true,
-      _sum: { amountDue: true },
+      _sum: { amountDue: true, amountPaid: true },
       orderBy: { _count: { id: 'desc' } },
       take: 5,
     }),
@@ -130,14 +124,14 @@ export const getPaymentStats = async () => {
   const propertyMap = new Map(properties.map((p) => [p.id, p.name]));
 
   return {
-    totalOverdue: totalOverdue._sum.amountDue || 0,
-    totalUpcoming: totalUpcoming._sum.amountDue || 0,
-    thisMonthPaid: thisMonthPaid._sum.amountPaid || 0,
+    totalOverdue: balance(totalOverdue._sum),
+    totalUpcoming: balance(totalUpcoming._sum),
+    thisMonthPaid: thisMonthPaid._sum.amount || 0,
     propertiesWithMostOverdue: overdueByProperty.map((p) => ({
       propertyId: p.propertyId,
       propertyName: propertyMap.get(p.propertyId) || 'Unknown',
       overdueCount: p._count,
-      overdueAmount: p._sum.amountDue,
+      overdueAmount: balance(p._sum),
     })),
   };
 };

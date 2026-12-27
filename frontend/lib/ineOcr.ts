@@ -14,7 +14,8 @@
 
 import type { Worker } from 'tesseract.js';
 import { cropBand, decodeImage, preprocessForOcr, type Roi } from './imagePreprocess';
-import { extractMrzData, findCurpAnywhere, type MrzResult } from './mrzParser';
+import { findCurp, type CurpReading } from './curp';
+import { extractMrzData, type MrzResult } from './mrzParser';
 
 export interface IneCapture {
   blob: Blob;
@@ -29,7 +30,7 @@ export interface IneOcrResult {
   backText: string;
   mrzText: string;
   mrz: MrzResult | null;
-  curp: string | null;
+  curp: CurpReading | null;
   meanConfidence: number;
 }
 
@@ -59,7 +60,8 @@ function scoreIneText(text: string): number {
   const upper = text.toUpperCase();
   let score = 0;
 
-  if (findCurpAnywhere(upper)) score += 40;
+  const curp = findCurp(upper);
+  if (curp) score += curp.verified ? 60 : 40;
   if (/[A-Z]{6}\d{8}[HM]\d{3}/.test(upper.replace(/[^A-Z0-9]/g, ''))) score += 25;
   for (const label of ['NOMBRE', 'DOMICILIO', 'CLAVE DE ELECTOR', 'CURP', 'FECHA DE NACIMIENTO']) {
     if (upper.includes(label)) score += 6;
@@ -231,7 +233,9 @@ export async function runIneOcr(
     const frontText = bestFront?.text ?? '';
     // El MRZ se busca en su pasada dedicada y, si ahí no salió, en el reverso completo.
     const mrz = extractMrzData(mrzText) ?? extractMrzData(backText);
-    const curp = findCurpAnywhere(`${frontText}\n${backText}\n${mrzText}`);
+    // Se busca en todas las pasadas, no sólo en la mejor: con el dígito verificador se sabe
+    // cuál lectura es la buena.
+    const curp = findCurp([...frontPasses.map((pass) => pass.text), frontText, backText, mrzText].join('\n'));
 
     const confidences = [bestFront?.confidence ?? 0, backConfidence].filter((value) => value > 0);
     const meanConfidence = confidences.length

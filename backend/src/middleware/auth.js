@@ -4,7 +4,7 @@ export const authenticateJWT = (req, res, next) => {
   const token = req.headers.authorization?.split(' ')[1];
 
   if (!token) {
-    return res.status(401).json({ error: 'No token provided' });
+    return res.status(401).json({ error: 'Inicia sesión para continuar' });
   }
 
   try {
@@ -12,20 +12,20 @@ export const authenticateJWT = (req, res, next) => {
     req.user = decoded;
     next();
   } catch (error) {
-    return res.status(401).json({ error: 'Invalid or expired token' });
+    return res.status(401).json({ error: 'Tu sesión venció. Inicia sesión de nuevo' });
   }
 };
 
 export const requireAdmin = (req, res, next) => {
   if (req.user?.role !== 'ADMIN') {
-    return res.status(403).json({ error: 'Admin access required' });
+    return res.status(403).json({ error: 'Sólo el administrador puede hacer esto' });
   }
   next();
 };
 
 export const requireTenant = (req, res, next) => {
   if (!['ADMIN', 'INQUILINO'].includes(req.user?.role)) {
-    return res.status(403).json({ error: 'Unauthorized' });
+    return res.status(403).json({ error: 'No tienes permiso' });
   }
   next();
 };

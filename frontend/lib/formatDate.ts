@@ -5,3 +5,10 @@ export function formatDate(isoDate: string): string {
     .toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
     .replace('.', '');
 }
+
+/** Día de hoy en México como YYYY-MM-DD, sin importar la zona del dispositivo. */
+export const todayIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(new Date());
+
+/** Días de calendario que faltan para una fecha guardada a medianoche UTC; negativo si ya pasó. */
+export const daysUntil = (isoDate: string) =>
+  Math.round((Date.parse(`${isoDate.slice(0, 10)}T00:00:00Z`) - Date.parse(`${todayIso()}T00:00:00Z`)) / 86_400_000);

@@ -1,7 +1,6 @@
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db/prisma.js';
 import { sendPushToUsers } from './pushService.js';
-
-const prisma = new PrismaClient();
+import { addDays, mexicoToday } from '../utils/mexicoDate.js';
 
 // Cuántos días antes del vencimiento se manda el aviso de "próximo a vencer".
 const UPCOMING_WINDOW_DAYS = 3;
@@ -26,10 +25,11 @@ const notify = async (userId, message) => {
 // No se usa el campo `status` para decidir qué está vencido: sólo se recalcula al
 // escribir el registro (crear/editar), así que un pago sin tocar puede seguir en
 // PENDING mucho después de su fecha límite. Aquí se compara `dueDate` contra la fecha
-// actual directamente, igual que `computeStatus` en rentPaymentService.js.
+// de hoy en México: un pago que vence hoy todavía no está vencido.
 export const sendPaymentReminders = async () => {
   const now = new Date();
-  const upcomingLimit = new Date(now.getTime() + UPCOMING_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const today = mexicoToday(now);
+  const upcomingLimit = addDays(today, UPCOMING_WINDOW_DAYS + 1);
 
   const unpaidWithTenant = {
     paidDate: null,
@@ -41,7 +41,7 @@ export const sendPaymentReminders = async () => {
       where: {
         ...unpaidWithTenant,
         upcomingReminderSentAt: null,
-        dueDate: { gte: now, lte: upcomingLimit },
+        dueDate: { gte: today, lt: upcomingLimit },
       },
       include: { tenant: { select: { userId: true } } },
     }),
@@ -49,7 +49,7 @@ export const sendPaymentReminders = async () => {
       where: {
         ...unpaidWithTenant,
         overdueReminderSentAt: null,
-        dueDate: { lt: now },
+        dueDate: { lt: today },
       },
       include: { tenant: { select: { userId: true } } },
     }),

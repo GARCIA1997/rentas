@@ -53,11 +53,10 @@ export default function TenantReportDetailPage() {
   return (
     <ProtectedRoute>
         {isLoading || !report ? (
-          <p className="p-4 text-xs text-[#73777f]">{isLoading ? 'Cargando...' : 'No se encontró el reporte.'}</p>
+          <p className="p-4 text-xs text-muted">{isLoading ? 'Cargando...' : 'No se encontró el reporte.'}</p>
         ) : (
           <ReportConversation report={report} viewerRole="INQUILINO" onSend={handleSend}
-            backHref={"/profile?tab=reportes"}
-            backLabel={"Mis reportes"} />
+            backHref={"/profile?tab=reportes"} />
         )}
     </ProtectedRoute>
   );

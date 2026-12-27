@@ -1,7 +1,8 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
-import { Modal, fieldLabel, fieldInput, btnSecondary, btnConfirm } from './Modal';
+import { useEffect, useState } from 'react';
+import { Modal } from './Modal';
+import { Form, FormSection, MoneyField, SelectField, SwitchField, TextAreaField, TextField, useFormId } from './ios/Form';
 import { useAuth } from '@/hooks/useAuth';
 import { propertiesApi, Property, PropertyInput, VALID_CITIES } from '@/lib/api';
 
@@ -50,13 +51,12 @@ export function PropertyFormModal({
   onSaved: () => void;
 }) {
   const { token } = useAuth();
+  const formId = useFormId();
   const [form, setForm] = useState<PropertyInput>(emptyForm);
-  const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
-    setError('');
     setForm(
       property
         ? {
@@ -76,10 +76,8 @@ export function PropertyFormModal({
     );
   }, [isOpen, property]);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async () => {
     if (!token) return;
-    setError('');
     setIsSaving(true);
 
     try {
@@ -91,171 +89,127 @@ export function PropertyFormModal({
       }
       onSaved();
       onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al guardar');
     } finally {
       setIsSaving(false);
     }
   };
 
+  const count = (value: string) => (value ? Number(value) : null);
+
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={property ? 'Editar propiedad' : 'Nueva propiedad'}>
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label className={fieldLabel}>Nombre</label>
-          <input
-            type="text"
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={property ? 'Editar propiedad' : 'Nueva propiedad'}
+      action={{ label: isSaving ? 'Guardando…' : 'Guardar', formId, disabled: isSaving }}
+    >
+      <Form id={formId} onSubmit={handleSubmit}>
+        <FormSection>
+          <TextField
+            label="Nombre"
+            placeholder="Casa Los Pinos"
+            name="name"
             value={form.name}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
+            onChange={(name) => setForm({ ...form, name })}
+            autoCapitalize="words"
             required
-            className={fieldInput}
           />
-        </div>
+          <SelectField
+            label="Tipo"
+            value={form.propertyType}
+            onChange={(v) => setForm({ ...form, propertyType: v as PropertyInput['propertyType'] })}
+            options={[
+              { value: 'HOUSE', label: 'Casa habitación' },
+              { value: 'LOCAL', label: 'Local comercial' },
+            ]}
+          />
+          <SelectField
+            label="Estado"
+            value={form.status ?? 'LIBRE'}
+            onChange={(v) => setForm({ ...form, status: v as PropertyInput['status'] })}
+            options={[
+              { value: 'LIBRE', label: 'Libre' },
+              { value: 'OCUPADA', label: 'Ocupada' },
+              { value: 'MANTENIMIENTO', label: 'Mantenimiento' },
+            ]}
+          />
+        </FormSection>
 
-        <div>
-          <label className={fieldLabel}>Dirección</label>
-          <input
-            type="text"
+        <FormSection title="Ubicación">
+          <TextField
+            label="Dirección"
+            placeholder="Calle y número"
+            name="address"
             value={form.address}
-            onChange={(e) => setForm({ ...form, address: e.target.value })}
+            onChange={(address) => setForm({ ...form, address })}
+            autoCapitalize="words"
             required
-            className={fieldInput}
           />
-        </div>
+          <SelectField
+            label="Ciudad"
+            value={form.city}
+            onChange={(city) => setForm({ ...form, city })}
+            options={VALID_CITIES.map((city) => ({ value: city, label: city }))}
+            required
+          />
+          <TextField
+            label="Código postal"
+            placeholder="28970"
+            name="postalCode"
+            value={form.postalCode}
+            onChange={(v) => setForm({ ...form, postalCode: v.replace(/\D/g, '').slice(0, 5) })}
+            inputMode="numeric"
+            validate={(v) => (/^\d{5}$/.test(v) ? undefined : 'Son 5 dígitos.')}
+            required
+          />
+        </FormSection>
 
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className={fieldLabel}>Ciudad</label>
-            <select
-              value={form.city}
-              onChange={(e) => setForm({ ...form, city: e.target.value })}
-              required
-              className={fieldInput}
-            >
-              {VALID_CITIES.map((city) => (
-                <option key={city} value={city}>
-                  {city}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className={fieldLabel}>Código Postal</label>
-            <input
-              type="text"
-              value={form.postalCode}
-              onChange={(e) => setForm({ ...form, postalCode: e.target.value })}
-              required
-              className={fieldInput}
-            />
-          </div>
-        </div>
+        <FormSection
+          title="Renta"
+          footer="Es el precio de referencia. La renta pactada de cada contrato se define al generarlo."
+        >
+          <MoneyField
+            label="Precio de lista"
+            min="0.01"
+            name="rentalPrice"
+            value={form.rentalPrice}
+            onChange={(v) => setForm({ ...form, rentalPrice: v as unknown as string })}
+            required
+          />
+          <SwitchField label="Agua incluida" checked={form.waterIncluded} onChange={(waterIncluded) => setForm({ ...form, waterIncluded })} />
+        </FormSection>
 
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className={fieldLabel}>Tipo</label>
-            <select
-              value={form.propertyType}
-              onChange={(e) => setForm({ ...form, propertyType: e.target.value as PropertyInput['propertyType'] })}
-              className={fieldInput}
-            >
-              <option value="HOUSE">Casa</option>
-              <option value="LOCAL">Local</option>
-            </select>
-          </div>
-          <div>
-            <label className={fieldLabel}>Estado</label>
-            <select
-              value={form.status}
-              onChange={(e) => setForm({ ...form, status: e.target.value as PropertyInput['status'] })}
-              className={fieldInput}
-            >
-              <option value="LIBRE">Libre</option>
-              <option value="OCUPADA">Ocupada</option>
-              <option value="MANTENIMIENTO">Mantenimiento</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className={fieldLabel}>Cuartos</label>
-            <input
-              type="number"
-              min="0"
-              value={form.bedrooms ?? ''}
-              onChange={(e) => setForm({ ...form, bedrooms: e.target.value ? Number(e.target.value) : null })}
-              className={fieldInput}
-            />
-          </div>
-          <div>
-            <label className={fieldLabel}>Baños</label>
-            <input
-              type="number"
-              min="0"
-              value={form.bathrooms ?? ''}
-              onChange={(e) => setForm({ ...form, bathrooms: e.target.value ? Number(e.target.value) : null })}
-              className={fieldInput}
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-4 items-end">
-          <div>
-            <label className={fieldLabel}>Renta mensual (precio de lista)</label>
-            <input
-              type="number"
-              min="0"
-              step="0.01"
-              value={form.rentalPrice}
-              onChange={(e) => setForm({ ...form, rentalPrice: e.target.value as unknown as string })}
-              required
-              className={fieldInput}
-            />
-          </div>
-          <label className="flex items-center gap-2 text-sm text-[#173A5F] pb-2">
-            <input
-              type="checkbox"
-              checked={form.waterIncluded}
-              onChange={(e) => setForm({ ...form, waterIncluded: e.target.checked })}
-              className="rounded"
-            />
-            Agua incluida
-          </label>
-        </div>
-        <p className="text-xs text-[#586270] -mt-2">
-          Este es el precio de referencia. La renta pactada de cada contrato se define al generarlo.
-        </p>
-
-        <div>
-          <label className={fieldLabel}>Notas de mantenimiento</label>
-          <textarea
+        <FormSection title="Detalles">
+          <TextField
+            label="Cuartos"
+            type="number"
+            inputMode="numeric"
+            min="0"
+            max="20"
+            placeholder="0"
+            name="bedrooms"
+            value={form.bedrooms ?? ''}
+            onChange={(v) => setForm({ ...form, bedrooms: count(v) })}
+          />
+          <TextField
+            label="Baños"
+            type="number"
+            inputMode="numeric"
+            min="0"
+            max="20"
+            placeholder="0"
+            name="bathrooms"
+            value={form.bathrooms ?? ''}
+            onChange={(v) => setForm({ ...form, bathrooms: count(v) })}
+          />
+          <TextAreaField
+            label="Notas de mantenimiento"
+            name="maintenanceNotes"
             value={form.maintenanceNotes ?? ''}
-            onChange={(e) => setForm({ ...form, maintenanceNotes: e.target.value })}
-            rows={2}
-            className={fieldInput}
+            onChange={(maintenanceNotes) => setForm({ ...form, maintenanceNotes })}
           />
-        </div>
-
-        {error && <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">{error}</div>}
-
-        <div className="flex gap-3 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className={btnSecondary}
-          >
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            disabled={isSaving}
-            className={btnConfirm}
-          >
-            {isSaving ? 'Guardando...' : 'Guardar'}
-          </button>
-        </div>
-      </form>
+        </FormSection>
+      </Form>
     </Modal>
   );
 }

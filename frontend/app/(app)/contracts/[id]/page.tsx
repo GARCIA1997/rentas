@@ -4,7 +4,10 @@ import { useEffect, useState, FormEvent } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
-import { Modal, fieldLabel, fieldInput, btnSecondary, btnConfirm, btnDanger } from '@/components/Modal';
+import { Modal } from '@/components/Modal';
+import { ChoiceRow, FormError, FormSection, MoneyField, SelectField, SwitchField, TextAreaField, TextField, ValueRow, useFormId } from '@/components/ios/Form';
+import { ListSkeleton } from '@/components/ios/Controls';
+import { btnDestructive, btnNeutral, btnPrimary } from '@/components/ios/buttons';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/components/ToastProvider';
 import { useConfirm } from '@/components/ConfirmProvider';
@@ -19,7 +22,8 @@ import {
   ContractTemplateSummary,
 } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
-import { DetailHeader } from '@/components/StitchHeader';
+import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
+import { useAppNavigation } from '@/hooks/useAppNavigation';
 
 const contractFolio = (c: Contract) => `CTR-${c.id.slice(-6).toUpperCase()}`;
 const money = (v: string | number) => `$${Number(v).toLocaleString('es-MX')}`;
@@ -43,23 +47,6 @@ const statusLabels: Record<Contract['status'], string> = {
   AUTO_RENEWAL_PENDING: 'Renovación pendiente',
   CANCELLED: 'Cancelado',
 };
-
-const statusColors: Record<Contract['status'], string> = {
-  DRAFT: 'bg-gray-100 text-gray-800',
-  ACTIVE: 'bg-emerald-100 text-emerald-800',
-  EXPIRED: 'bg-red-100 text-red-800',
-  AUTO_RENEWAL_PENDING: 'bg-amber-100 text-amber-800',
-  CANCELLED: 'bg-red-100 text-red-800',
-};
-
-function Row({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="flex justify-between py-2.5 border-b border-[#A7B0BB]/30 last:border-0 text-sm">
-      <span className="text-[#586270]">{label}</span>
-      <span className="text-[#173A5F] font-medium text-right">{value}</span>
-    </div>
-  );
-}
 
 interface EditFormState {
   representativeId: string;
@@ -89,6 +76,7 @@ function ContractEditModal({
 }) {
   const { token } = useAuth();
   const { showToast } = useToast();
+  const formId = useFormId();
   const [representatives, setRepresentatives] = useState<Representative[]>([]);
   const [templates, setTemplates] = useState<ContractTemplateSummary[]>([]);
   const [form, setForm] = useState<EditFormState | null>(null);
@@ -153,179 +141,73 @@ function ContractEditModal({
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Editar contrato">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Editar contrato"
+      action={{ label: isSaving ? 'Guardando…' : 'Guardar', formId, disabled: isSaving || !form }}
+    >
       {form && (
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className={fieldLabel}>Representante (firma)</label>
-            <select
+        <form id={formId} onSubmit={handleSubmit} className="space-y-6">
+          <FormError>{error}</FormError>
+
+          <FormSection title="Firma">
+            <SelectField
+              label="Representante"
               value={form.representativeId}
-              onChange={(e) => setForm({ ...form, representativeId: e.target.value })}
-              className={fieldInput}
-            >
-              <option value="">Sin asignar</option>
-              {representatives.map((rep) => (
-                <option key={rep.id} value={rep.id}>
-                  {rep.fullName} {rep.position ? `— ${rep.position}` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className={fieldLabel}>Plantilla de contrato</label>
-            <select
-              value={form.templateId}
-              onChange={(e) => setForm({ ...form, templateId: e.target.value })}
-              className={fieldInput}
-            >
-              <option value="">Sin plantilla (no se podrá generar PDF)</option>
-              {templates.map((tpl) => (
-                <option key={tpl.id} value={tpl.id}>
-                  {tpl.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className={fieldLabel}>Fecha inicio</label>
-              <input
-                type="date"
-                value={form.startDate}
-                onChange={(e) => setForm({ ...form, startDate: e.target.value })}
-                required
-                className={fieldInput}
-              />
-            </div>
-            <div>
-              <label className={fieldLabel}>Fecha fin</label>
-              <input
-                type="date"
-                value={form.endDate}
-                onChange={(e) => setForm({ ...form, endDate: e.target.value })}
-                required
-                className={fieldInput}
-              />
-            </div>
-          </div>
-          <p className="text-xs text-[#586270] -mt-2">
-            Cambiar las fechas no regenera el calendario de pagos ya creado; ajusta los pagos manualmente si es necesario.
-          </p>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className={fieldLabel}>Renta mensual</label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={form.monthlyRent}
-                onChange={(e) => setForm({ ...form, monthlyRent: e.target.value })}
-                required
-                className={fieldInput}
-              />
-            </div>
-            <div>
-              <label className={fieldLabel}>Depósito en garantía</label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={form.depositAmount}
-                onChange={(e) => setForm({ ...form, depositAmount: e.target.value })}
-                required
-                className={fieldInput}
-              />
-            </div>
-          </div>
-
-          <div className="flex gap-6">
-            <label className="flex items-center gap-2 text-sm text-[#173A5F]">
-              <input
-                type="checkbox"
-                checked={form.waterIncluded}
-                onChange={(e) => setForm({ ...form, waterIncluded: e.target.checked })}
-                className="rounded"
-              />
-              Agua incluida
-            </label>
-            <label className="flex items-center gap-2 text-sm text-[#173A5F]">
-              <input
-                type="checkbox"
-                checked={form.autoRenewal}
-                onChange={(e) => setForm({ ...form, autoRenewal: e.target.checked })}
-                className="rounded"
-              />
-              Renovación automática
-            </label>
-            {contract.property?.propertyType === 'HOUSE' && (
-              <label className="flex items-center gap-2 text-sm text-[#173A5F]">
-                <input
-                  type="checkbox"
-                  checked={form.hasParking}
-                  onChange={(e) => setForm({ ...form, hasParking: e.target.checked })}
-                  className="rounded"
-                />
-                Estacionamiento
-              </label>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className={fieldLabel}>Penalización por retraso (%)</label>
-              <input
-                type="number"
-                min="0"
-                step="0.1"
-                value={form.latePaymentPercentage}
-                onChange={(e) => setForm({ ...form, latePaymentPercentage: e.target.value })}
-                className={fieldInput}
-              />
-            </div>
-            <div>
-              <label className={fieldLabel}>Cargo máximo por daños</label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={form.maxDamageCharge}
-                onChange={(e) => setForm({ ...form, maxDamageCharge: e.target.value })}
-                className={fieldInput}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className={fieldLabel}>Política de devolución de depósito</label>
-            <textarea
-              value={form.depositReturnDescription}
-              onChange={(e) => setForm({ ...form, depositReturnDescription: e.target.value })}
-              rows={2}
-              className={fieldInput}
+              onChange={(representativeId) => setForm({ ...form, representativeId })}
+              placeholder="Sin asignar"
+              options={representatives.map((r) => ({ value: r.id, label: r.position ? `${r.fullName} — ${r.position}` : r.fullName }))}
             />
-          </div>
+            <SelectField
+              label="Plantilla"
+              value={form.templateId}
+              onChange={(templateId) => setForm({ ...form, templateId })}
+              placeholder="Sin plantilla"
+              options={templates.map((t) => ({ value: t.id, label: t.name }))}
+            />
+          </FormSection>
 
-          {error && <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">{error}</div>}
+          <FormSection
+            title="Vigencia"
+            footer="Cambiar las fechas no regenera el calendario de pagos ya creado; si hace falta, ajusta los pagos a mano."
+          >
+            <TextField label="Inicio" type="date" value={form.startDate} onChange={(startDate) => setForm({ ...form, startDate })} required />
+            <TextField label="Fin" type="date" value={form.endDate} onChange={(endDate) => setForm({ ...form, endDate })} required />
+          </FormSection>
 
-          <div className="flex justify-end gap-3 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="py-2.5 px-4 rounded-lg border border-[#A7B0BB] bg-white text-sm font-bold text-[#173A5F] hover:bg-[#F5F1E8] transition-all"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={isSaving}
-              className="py-2.5 px-4 rounded-lg bg-[#2D9E6B] hover:bg-[#25855a] text-white font-bold text-sm shadow-sm transition-all active:scale-[0.98] disabled:opacity-50"
-            >
-              {isSaving ? 'Guardando...' : 'Guardar'}
-            </button>
-          </div>
+          <FormSection title="Montos">
+            <MoneyField label="Renta mensual" value={form.monthlyRent} onChange={(monthlyRent) => setForm({ ...form, monthlyRent })} required />
+            <MoneyField label="Depósito" value={form.depositAmount} onChange={(depositAmount) => setForm({ ...form, depositAmount })} required />
+          </FormSection>
+
+          <FormSection title="Condiciones">
+            <SwitchField label="Agua incluida" checked={form.waterIncluded} onChange={(waterIncluded) => setForm({ ...form, waterIncluded })} />
+            {contract.property?.propertyType === 'HOUSE' && (
+              <SwitchField label="Estacionamiento" checked={form.hasParking} onChange={(hasParking) => setForm({ ...form, hasParking })} />
+            )}
+            <SwitchField label="Renovación automática" checked={form.autoRenewal} onChange={(autoRenewal) => setForm({ ...form, autoRenewal })} />
+          </FormSection>
+
+          <FormSection title="Penalizaciones">
+            <TextField
+              label="Por retraso"
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="0.1"
+              placeholder="0"
+              suffix="%"
+              value={form.latePaymentPercentage}
+              onChange={(latePaymentPercentage) => setForm({ ...form, latePaymentPercentage })}
+            />
+            <MoneyField label="Máximo por daños" value={form.maxDamageCharge} onChange={(maxDamageCharge) => setForm({ ...form, maxDamageCharge })} />
+            <TextAreaField
+              label="Devolución del depósito"
+              value={form.depositReturnDescription}
+              onChange={(depositReturnDescription) => setForm({ ...form, depositReturnDescription })}
+            />
+          </FormSection>
         </form>
       )}
     </Modal>
@@ -345,6 +227,7 @@ function ContractCancelModal({
 }) {
   const { token } = useAuth();
   const { showToast } = useToast();
+  const formId = useFormId();
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
@@ -355,8 +238,6 @@ function ContractCancelModal({
       setError('');
     }
   }, [isOpen]);
-
-  const hasPenalty = contract.penaltyRules?.latePaymentPercentage || contract.penaltyRules?.maxDamageCharge;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -375,86 +256,43 @@ function ContractCancelModal({
     }
   };
 
-  // Markup portado de Stitch: design/stitch/modal-cancel-contract.html
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
       title="Cancelar contrato"
-      subtitle={`Folio: ${contractFolio(contract)} · ${contract.property?.name ?? ''}`}
+      subtitle={contractFolio(contract)}
+      action={{ label: isSaving ? 'Cancelando…' : 'Cancelar', formId, disabled: isSaving || !reason.trim(), destructive: true }}
     >
-      <form onSubmit={handleSubmit}>
-        <div className="bg-rose-50/70 border border-rose-200/80 rounded-lg p-3.5 mb-4">
-          <div className="flex items-start gap-2.5">
-            <span className="material-symbols-outlined text-[16px] text-red-600 shrink-0 mt-0.5">info</span>
-            <p className="text-xs text-slate-700 leading-relaxed font-medium">
-              <span className="font-bold text-red-700">Se detendrá la facturación:</span> los pagos pendientes futuros se eliminarán. Los pagos ya registrados se
-              conservan y la propiedad quedará libre.
-            </p>
-          </div>
-        </div>
-
-        <div className="bg-[#F5F1E8]/60 border border-[#A7B0BB]/30 rounded-lg p-3 mb-4 flex items-center justify-between text-xs">
-          <div>
-            <span className="text-[10px] text-[#73777f] font-bold uppercase tracking-wider block">Inquilino</span>
-            <span className="font-bold text-[#173A5F]">{contract.tenant?.fullName ?? '—'}</span>
-          </div>
-          <div className="text-right">
-            <span className="text-[10px] text-[#73777f] font-bold uppercase tracking-wider block">Vigencia pactada</span>
-            <span className="font-semibold text-slate-700">Hasta {contract.endDate ? formatDate(contract.endDate) : '—'}</span>
-          </div>
-        </div>
-
-        <div className="bg-white border border-[#A7B0BB]/30 rounded-lg p-3 mb-4 text-xs">
-          <p className="font-bold text-[#173A5F] mb-1">Penalizaciones establecidas</p>
-          {hasPenalty ? (
-            <ul className="space-y-0.5 text-slate-600">
-              {contract.penaltyRules?.latePaymentPercentage ? <li>Penalización por atraso: {contract.penaltyRules.latePaymentPercentage}%</li> : null}
-              {contract.penaltyRules?.maxDamageCharge ? (
-                <li>Cargo máximo por daños: ${Number(contract.penaltyRules.maxDamageCharge).toLocaleString('es-MX')}</li>
-              ) : null}
-            </ul>
-          ) : (
-            <p className="text-slate-500">Este contrato no tiene penalizaciones definidas.</p>
-          )}
-          <p className="text-[10px] text-[#73777f] mt-1.5">Aplícalas manualmente al liquidar el depósito; el sistema no las cobra.</p>
-        </div>
-
-        <div className="mb-5">
-          <div className="flex justify-between items-center mb-1.5">
-            <label htmlFor="motivo" className="text-xs font-bold text-[#173A5F] flex items-center gap-1">
-              Motivo de la cancelación <span className="text-red-500">*</span>
-            </label>
-            <span className="text-[11px] font-semibold text-[#73777f]">{reason.length} / 1000</span>
-          </div>
-          <textarea
-            id="motivo"
+      <form id={formId} onSubmit={handleSubmit} className="space-y-6">
+        <FormError>{error}</FormError>
+        <p className="flex items-start gap-2.5 rounded-xl bg-danger/10 px-4 py-3 text-[15px] leading-5 text-danger">
+          <span className="material-symbols-outlined text-[20px]">warning</span>
+          Se eliminarán los pagos pendientes futuros y la propiedad quedará libre. Los pagos ya registrados se conservan.
+        </p>
+        <FormSection title="Motivo" footer={`${reason.length} de 1000 caracteres`}>
+          <TextAreaField
+            label="Motivo de la cancelación"
+            hideLabel
             rows={4}
             maxLength={1000}
             value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="Describe el motivo de rescisión o término anticipado (acuerdo mutuo, entrega del inmueble, incumplimiento, etc.)..."
-            className="w-full text-xs text-slate-800 placeholder-[#A7B0BB] bg-white border border-[#A7B0BB]/40 rounded-lg p-3 focus:outline-none focus:border-[#173A5F] focus:ring-1 focus:ring-[#173A5F] transition-all resize-none shadow-sm"
+            onChange={setReason}
+            placeholder="Acuerdo mutuo, entrega del inmueble, incumplimiento…"
           />
-        </div>
-
-        {error && <div className="mb-3 p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">{error}</div>}
-
-        <div className="flex items-center gap-3 pt-1">
-          <button type="button" onClick={onClose} className={btnSecondary}>
-            Volver
-          </button>
-          <button type="submit" disabled={isSaving || !reason.trim()} className={btnDanger}>
-            <span className="material-symbols-outlined text-[16px]">block</span>
-            {isSaving ? 'Cancelando...' : 'Cancelar contrato'}
-          </button>
-        </div>
+        </FormSection>
+        <FormSection title="Contrato" footer="Las penalizaciones se aplican a mano al liquidar el depósito; el sistema no las cobra.">
+          <ValueRow label="Inquilino">{contract.tenant?.fullName ?? '—'}</ValueRow>
+          <ValueRow label="Propiedad">{contract.property?.name ?? '—'}</ValueRow>
+          <ValueRow label="Vigente hasta">{contract.endDate ? formatDate(contract.endDate) : '—'}</ValueRow>
+          <ValueRow label="Por retraso">{contract.penaltyRules?.latePaymentPercentage ? `${contract.penaltyRules.latePaymentPercentage}%` : 'Sin definir'}</ValueRow>
+          <ValueRow label="Máximo por daños">{contract.penaltyRules?.maxDamageCharge ? money(contract.penaltyRules.maxDamageCharge) : 'Sin definir'}</ValueRow>
+        </FormSection>
       </form>
     </Modal>
   );
 }
 
-// Markup portado de Stitch: design/stitch/modal-signed.html ("¿Cómo se firmó?")
 function SignedModal({
   contract,
   isOpen,
@@ -487,78 +325,26 @@ function SignedModal({
     }
   };
 
-  const option = (selected: boolean, onPick: () => void, title: string, desc: string, icon: string, recommended?: boolean) => (
-    <button
-      type="button"
-      onClick={onPick}
-      className={
-        selected
-          ? 'w-full text-left relative flex items-start gap-3 p-3.5 rounded-lg border-2 border-[#2D9E6B] bg-[#2D9E6B]/5 shadow-sm transition-all'
-          : 'w-full text-left group relative flex items-start gap-3 p-3.5 rounded-lg border border-[#A7B0BB]/40 bg-white hover:bg-[#F5F1E8]/40 transition-all'
-      }
-    >
-      <div className="mt-0.5 flex-shrink-0">
-        {selected ? (
-          <div className="w-5 h-5 rounded-full border-2 border-[#2D9E6B] bg-[#2D9E6B] flex items-center justify-center">
-            <div className="w-2 h-2 rounded-full bg-white"></div>
-          </div>
-        ) : (
-          <div className="w-5 h-5 rounded-full border-2 border-[#A7B0BB] flex items-center justify-center"></div>
-        )}
-      </div>
-      <div className="flex-1">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            <span className="font-bold text-sm text-[#173A5F]">{title}</span>
-            {recommended && <span className="inline-flex items-center px-1.5 rounded text-[10px] font-bold bg-[#2D9E6B]/20 text-[#2D9E6B]">Recomendado</span>}
-          </div>
-          <span className={`material-symbols-outlined text-[18px] ${selected ? 'text-[#2D9E6B]' : 'text-slate-400'}`}>{icon}</span>
-        </div>
-        <p className="text-xs text-slate-500 mt-0.5 leading-snug">{desc}</p>
-      </div>
-    </button>
-  );
-
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="¿Cómo se firmó?" eyebrow="Paso de confirmación">
-      <p className="text-xs text-slate-500 leading-relaxed -mt-2 mb-4">
-        Selecciona el método de formalización para actualizar el expediente y activar el ciclo de cobros.
-      </p>
-      <div className="space-y-2.5">
-        {option(!digital, () => setDigital(false), 'Firma física en papel', 'El documento impreso fue firmado de puño y letra por ambas partes.', 'history_edu')}
-        {option(digital, () => setDigital(true), 'Firma digital por teléfono', 'El inquilino firmó desde su teléfono.', 'draw', true)}
-      </div>
-      <button
-        type="button"
-        onClick={() => setIncludeDeposit((v) => !v)}
-        className="w-full text-left mt-4 p-3 bg-[#F5F1E8] rounded-lg border border-[#A7B0BB]/30 flex items-start gap-3"
-      >
-        <div className="mt-0.5 flex-shrink-0">
-          {includeDeposit ? (
-            <div className="w-5 h-5 rounded bg-[#2D9E6B] flex items-center justify-center text-white shadow-sm">
-              <span className="material-symbols-outlined text-[16px] font-bold">check</span>
-            </div>
-          ) : (
-            <div className="w-5 h-5 rounded border-2 border-[#A7B0BB] bg-white"></div>
-          )}
-        </div>
-        <div className="flex-1 text-xs">
-          <span className="font-bold text-[#173A5F]">Generar pago de depósito (${Number(contract.depositAmount).toLocaleString('es-MX')})</span>
-          <p className="text-[11px] text-slate-500 mt-0.5">Crea el cobro de la garantía en el módulo de pagos.</p>
-        </div>
-      </button>
-      <div className="flex items-start gap-2 px-1 mt-4 text-slate-500">
-        <span className="material-symbols-outlined text-[18px] text-[#73777f] flex-shrink-0 mt-0.5">info</span>
-        <p className="text-xs leading-relaxed text-slate-500">Al confirmar se generará el calendario completo de {contract.durationMonths} pagos.</p>
-      </div>
-      <div className="pt-4 grid grid-cols-2 gap-3">
-        <button type="button" onClick={onClose} className={btnSecondary}>
-          Cancelar
-        </button>
-        <button type="button" onClick={submit} disabled={isSaving} className={btnConfirm}>
-          <span className="material-symbols-outlined text-[18px]">verified</span>
-          {isSaving ? 'Guardando...' : 'Marcar como firmado'}
-        </button>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="¿Cómo se firmó?"
+      action={{ label: isSaving ? 'Guardando…' : 'Confirmar', onClick: submit, disabled: isSaving }}
+    >
+      <div className="space-y-6">
+        <FormSection>
+          <ChoiceRow label="Digital, por teléfono" detail="El inquilino firmó desde su teléfono" selected={digital} onSelect={() => setDigital(true)} />
+          <ChoiceRow label="Física, en papel" detail="Ambas partes firmaron el documento impreso" selected={!digital} onSelect={() => setDigital(false)} />
+        </FormSection>
+        <FormSection footer={`Al confirmar se genera el calendario completo de ${contract.durationMonths} pagos.`}>
+          <SwitchField
+            label="Cobrar depósito"
+            detail={`Crea un pago por ${money(contract.depositAmount)}`}
+            checked={includeDeposit}
+            onChange={setIncludeDeposit}
+          />
+        </FormSection>
       </div>
     </Modal>
   );
@@ -567,6 +353,7 @@ function SignedModal({
 export default function ContractDetailPage() {
   const { token } = useAuth();
   const router = useRouter();
+  const { finishTo } = useAppNavigation();
   const params = useParams();
   const contractId = params?.id as string;
   const { showToast } = useToast();
@@ -644,7 +431,7 @@ export default function ContractDetailPage() {
     try {
       await contractsApi.remove(contract.id, token);
       showToast('Contrato eliminado.', 'success');
-      router.push('/contracts');
+      finishTo('/contracts');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Error al eliminar', 'error');
       setIsDeleting(false);
@@ -654,8 +441,10 @@ export default function ContractDetailPage() {
   if (isLoading) {
     return (
       <ProtectedRoute requiredRole="ADMIN">
-        <DetailHeader title="Contrato" subtitle="Detalle de Contrato" backHref="/contracts" />
-        <p className="px-4 pt-4 text-xs text-[#73777f]">Cargando...</p>
+        <NavigationBar title="Contrato" backHref="/contracts" />
+        <div className="px-4 pt-2 w-full max-w-2xl mx-auto">
+          <ListSkeleton />
+        </div>
       </ProtectedRoute>
     );
   }
@@ -663,9 +452,9 @@ export default function ContractDetailPage() {
   if (!contract) {
     return (
       <ProtectedRoute requiredRole="ADMIN">
-        <DetailHeader title="Contrato" subtitle="Detalle de Contrato" backHref="/contracts" />
+        <NavigationBar title="Contrato" backHref="/contracts" />
         <div className="px-4 pt-4 max-w-md mx-auto">
-          <div className="bg-red-50 border border-red-200 rounded-lg p-3.5 text-xs text-red-700">{error || 'No se pudo cargar el contrato'}</div>
+          <div className="bg-danger/10 border border-danger/30 rounded-lg p-3.5 text-xs text-danger">{error || 'No se pudo cargar el contrato'}</div>
         </div>
       </ProtectedRoute>
     );
@@ -677,7 +466,7 @@ export default function ContractDetailPage() {
   const canRenew = isRenewable(contract);
 
   const rentPayments = payments
-    .filter((p) => p.paymentType !== 'DEPOSIT')
+    .filter((p) => p.paymentType !== 'DEPOSIT' && !p.lateFeeForId)
     .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
   const paidCount = rentPayments.filter((p) => p.status === 'PAID').length;
   const totalDue = rentPayments.reduce((sum, p) => sum + Number(p.amountDue), 0);
@@ -687,18 +476,18 @@ export default function ContractDetailPage() {
   const depositOver = contract.legalWarnings?.some((w) => w.toLowerCase().includes('depósito'));
 
   const statusBadge: Record<Contract['status'], string> = {
-    DRAFT: 'bg-[#A7B0BB]/20 text-[#586270]',
-    ACTIVE: 'bg-[#2D9E6B]/15 text-[#2D9E6B]',
-    EXPIRED: 'bg-red-100 text-red-700',
-    AUTO_RENEWAL_PENDING: 'bg-[#FFFBEB] text-[#D9822B]',
-    CANCELLED: 'bg-red-100 text-red-700',
+    DRAFT: 'bg-neutral/20 text-muted',
+    ACTIVE: 'bg-accent/15 text-accent',
+    EXPIRED: 'bg-danger/10 text-danger',
+    AUTO_RENEWAL_PENDING: 'bg-warning/12 text-warning',
+    CANCELLED: 'bg-danger/10 text-danger',
   };
   const statusDot: Record<Contract['status'], string> = {
-    DRAFT: 'bg-[#A7B0BB]',
-    ACTIVE: 'bg-[#2D9E6B]',
-    EXPIRED: 'bg-red-600',
-    AUTO_RENEWAL_PENDING: 'bg-[#D9822B]',
-    CANCELLED: 'bg-red-600',
+    DRAFT: 'bg-neutral',
+    ACTIVE: 'bg-accent-fill',
+    EXPIRED: 'bg-danger-fill',
+    AUTO_RENEWAL_PENDING: 'bg-warning-fill',
+    CANCELLED: 'bg-danger-fill',
   };
 
   const shareWhatsApp = () => {
@@ -708,64 +497,41 @@ export default function ContractDetailPage() {
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  const card = 'bg-[#ffffff] rounded-lg border border-[#c3c6cf]/40 p-4 shadow-[0_1px_3px_rgba(23,58,95,0.04)]';
-  const cardHead = 'flex items-center justify-between pb-2 mb-3 border-b border-[#f1eee5]';
-  const chip = 'inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium bg-[#f1eee5] text-[#173A5F]';
-  const iconBtn = 'p-1.5 rounded text-[#ffffff] hover:bg-[#002445] active:scale-95 transition-all disabled:opacity-50';
+  const card = 'bg-surface rounded-xl p-4';
+  const cardHead = 'flex items-center justify-between pb-2 mb-3 border-b border-line';
+  const chip = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[12px] font-medium bg-fill text-heading';
 
-  // Markup portado de Stitch: design/stitch/contract-detail.html
   return (
     <ProtectedRoute requiredRole="ADMIN">
-      <DetailHeader
-        title={`Contrato ${contractFolio(contract)}`}
-        subtitle="Detalle de Contrato"
+      <NavigationBar
+        title={contract.tenant?.fullName ?? 'Contrato'}
+        subtitle={contractFolio(contract)}
         backHref="/contracts"
-        actions={
-          <>
-            {canEdit && (
-              <button aria-label="Editar" className={iconBtn} type="button" onClick={() => setIsEditOpen(true)}>
-                <span className="material-symbols-outlined text-[22px]">edit</span>
-              </button>
-            )}
-            {canDelete && (
-              <button aria-label="Eliminar" className={iconBtn} type="button" onClick={handleDelete} disabled={isDeleting}>
-                <span className="material-symbols-outlined text-[22px]">delete</span>
-              </button>
-            )}
-          </>
-        }
+        actions={canEdit && <BarButton icon="edit" label="Editar contrato" onClick={() => setIsEditOpen(true)} />}
       />
 
-      <div className="w-full max-w-md sm:max-w-2xl mx-auto flex flex-col pb-28 sm:pb-8">
-        {/* Sub-header Status Stripe */}
-        <section className="bg-[#f7f3ea] px-4 py-2.5 border-b border-[#c3c6cf]/30 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-label-md font-sans text-[#43474e]">Estado actual:</span>
-            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${statusBadge[contract.status]}`}>
-              <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${statusDot[contract.status]}`}></span>
-              {statusLabels[contract.status]}
-            </span>
-          </div>
-          <div className="text-[11px] font-medium text-[#73777f]">Folio: #{contractFolio(contract)}</div>
-        </section>
-
-        <main className="px-4 pt-3.5 space-y-3.5 flex-1">
+      <div className="w-full max-w-2xl mx-auto flex flex-col">
+        <main className="px-4 pt-2 space-y-4 flex-1">
+          <span className={`inline-flex items-center px-3 py-1 rounded-full text-[15px] font-semibold ${statusBadge[contract.status]}`}>
+            <span className={`w-2 h-2 rounded-full mr-1.5 ${statusDot[contract.status]}`}></span>
+            {statusLabels[contract.status]}
+          </span>
           {contract.status === 'CANCELLED' && (
-            <article className="bg-red-50 border border-red-200 rounded-lg p-3.5 flex items-start gap-3">
-              <span className="material-symbols-outlined text-red-600 text-[22px] flex-shrink-0 mt-0.5 fill">cancel</span>
+            <article className="bg-danger/10 border border-danger/30 rounded-lg p-3.5 flex items-start gap-3">
+              <span className="material-symbols-outlined text-danger text-[22px] flex-shrink-0 mt-0.5 fill">cancel</span>
               <div className="flex-1">
-                <h2 className="text-label-lg font-sans text-red-800 font-bold">
+                <h2 className="text-label-lg font-sans text-danger font-bold">
                   Cancelado el {contract.cancelledAt ? formatDate(contract.cancelledAt) : '—'}
                 </h2>
-                {contract.cancellationReason && <p className="text-body-sm font-sans text-red-700 mt-0.5 leading-snug">{contract.cancellationReason}</p>}
+                {contract.cancellationReason && <p className="text-body-sm font-sans text-danger mt-0.5 leading-snug">{contract.cancellationReason}</p>}
               </div>
             </article>
           )}
 
           {!canEdit && contract.status !== 'CANCELLED' && (
-            <article className="bg-[#f7f3ea] border border-[#c3c6cf]/40 rounded-lg p-3 flex items-start gap-2.5">
-              <span className="material-symbols-outlined text-[#173A5F] text-[18px] flex-shrink-0 mt-0.5">lock</span>
-              <p className="text-body-sm font-sans text-[#43474e] leading-snug">
+            <article className="bg-fill border border-line rounded-lg p-3 flex items-start gap-2.5">
+              <span className="material-symbols-outlined text-heading text-[18px] flex-shrink-0 mt-0.5">lock</span>
+              <p className="text-body-sm font-sans text-subtle leading-snug">
                 Este contrato ya está firmado y no puede editarse. Si necesitas cambiar sus condiciones, cancélalo y crea uno nuevo.
               </p>
             </article>
@@ -773,14 +539,14 @@ export default function ContractDetailPage() {
 
           {/* Aviso Legal Ámbar */}
           {contract.legalWarnings && contract.legalWarnings.length > 0 && (
-            <article className="bg-[#FFFBEB] border border-[#FDE68A] rounded-lg p-3.5 shadow-[0_1px_2px_rgba(217,130,43,0.06)] flex items-start gap-3">
-              <span className="material-symbols-outlined text-[#D9822B] text-[22px] flex-shrink-0 mt-0.5 fill">warning</span>
+            <article className="bg-warning/12 border border-warning/30 rounded-lg p-3.5 shadow-card flex items-start gap-3">
+              <span className="material-symbols-outlined text-warning text-[22px] flex-shrink-0 mt-0.5 fill">warning</span>
               <div className="flex-1">
-                <h2 className="text-label-lg font-sans text-[#92400E] font-bold">
+                <h2 className="text-label-lg font-sans text-warning font-bold">
                   {contract.legalWarnings.length === 1 ? 'Observación Jurídica Detectada' : `${contract.legalWarnings.length} Observaciones Jurídicas`}
                 </h2>
                 {contract.legalWarnings.map((w) => (
-                  <p key={w} className="text-body-sm font-sans text-[#92400E] mt-0.5 leading-snug">
+                  <p key={w} className="text-body-sm font-sans text-warning mt-0.5 leading-snug">
                     {w}
                   </p>
                 ))}
@@ -792,25 +558,25 @@ export default function ContractDetailPage() {
           <article className={card}>
             <div className={cardHead}>
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#173A5F] text-[20px]">groups</span>
-                <h2 className="text-label-lg font-sans text-[#173A5F]">Partes del Contrato</h2>
+                <span className="material-symbols-outlined text-heading text-[20px]">groups</span>
+                <h2 className="text-label-lg font-sans text-heading">Partes del Contrato</h2>
               </div>
-              <span className="text-label-sm font-sans text-[#73777f]">2 Personas</span>
+              <span className="text-label-sm font-sans text-muted">2 Personas</span>
             </div>
             <div className="space-y-3.5">
-              <div className="flex items-start justify-between bg-[#f7f3ea]/60 rounded p-2.5 border border-[#c3c6cf]/30">
+              <div className="flex items-start justify-between bg-fill/60 rounded-md p-2.5 border border-line">
                 <div className="flex items-start gap-2.5">
-                  <div className="w-9 h-9 rounded-lg bg-[#173a5f] text-[#ffffff] flex items-center justify-center font-bold text-xs">KS</div>
+                  <div className="w-9 h-9 rounded-lg bg-primary text-white flex items-center justify-center font-bold text-xs">KS</div>
                   <div>
-                    <span className="text-[10px] uppercase font-bold tracking-wider text-[#73777f]">Arrendador / Apoderado</span>
-                    <p className="text-body-md font-sans font-semibold text-[#1c1c16]">{contract.representative?.fullName ?? 'Sin representante asignado'}</p>
-                    <p className="text-body-sm font-sans text-[#43474e] text-[11px]">KsaRed</p>
+                    <span className="text-[11px] uppercase font-bold tracking-wider text-muted">Arrendador / Apoderado</span>
+                    <p className="text-body-md font-sans font-semibold text-heading">{contract.representative?.fullName ?? 'Sin representante asignado'}</p>
+                    <p className="text-body-sm font-sans text-subtle text-[12px]">KsaRed</p>
                   </div>
                 </div>
               </div>
-              <div className="flex items-start justify-between bg-[#f7f3ea]/60 rounded p-2.5 border border-[#c3c6cf]/30">
+              <div className="flex items-start justify-between bg-fill/60 rounded-md p-2.5 border border-line">
                 <Link href={`/tenants/${contract.tenantId}/profile`} className="flex items-start gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-lg bg-[#2D9E6B] text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
+                  <div className="w-9 h-9 rounded-lg bg-accent-fill text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
                     {(contract.tenant?.fullName ?? '?')
                       .split(/\s+/)
                       .slice(0, 2)
@@ -819,17 +585,17 @@ export default function ContractDetailPage() {
                       .toUpperCase()}
                   </div>
                   <div className="min-w-0">
-                    <span className="text-[10px] uppercase font-bold tracking-wider text-[#2D9E6B]">Inquilino Titular</span>
-                    <p className="text-body-md font-sans font-semibold text-[#1c1c16] truncate">{contract.tenant?.fullName ?? '—'}</p>
-                    {contract.tenant?.phone && <p className="text-body-sm font-sans text-[#43474e] text-[11px]">{contract.tenant.phone}</p>}
+                    <span className="text-[11px] uppercase font-bold tracking-wider text-accent">Inquilino Titular</span>
+                    <p className="text-body-md font-sans font-semibold text-heading truncate">{contract.tenant?.fullName ?? '—'}</p>
+                    {contract.tenant?.phone && <p className="text-body-sm font-sans text-subtle text-[12px]">{contract.tenant.phone}</p>}
                   </div>
                 </Link>
                 {contract.tenant?.phone && (
                   <div className="flex items-center gap-1">
-                    <a aria-label="WhatsApp inquilino" className="p-1 text-[#2D9E6B] hover:bg-[#f1eee5] rounded" href={waLink(contract.tenant.phone)} target="_blank" rel="noopener noreferrer">
+                    <a aria-label="WhatsApp inquilino" className="p-1 text-accent hover:bg-fill rounded-md" href={waLink(contract.tenant.phone)} target="_blank" rel="noopener noreferrer">
                       <span className="material-symbols-outlined text-[18px]">chat</span>
                     </a>
-                    <a aria-label="Llamar a inquilino" className="p-1 text-[#173A5F] hover:bg-[#f1eee5] rounded" href={`tel:${contract.tenant.phone}`}>
+                    <a aria-label="Llamar a inquilino" className="p-1 text-heading hover:bg-fill rounded-md" href={`tel:${contract.tenant.phone}`}>
                       <span className="material-symbols-outlined text-[18px]">call</span>
                     </a>
                   </div>
@@ -842,22 +608,22 @@ export default function ContractDetailPage() {
           <Link href={`/properties/${contract.propertyId}`} className={`block ${card}`}>
             <div className={cardHead}>
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#173A5F] text-[20px]">apartment</span>
-                <h2 className="text-label-lg font-sans text-[#173A5F]">Inmueble Arrendado</h2>
+                <span className="material-symbols-outlined text-heading text-[20px]">apartment</span>
+                <h2 className="text-label-lg font-sans text-heading">Inmueble Arrendado</h2>
               </div>
-              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-[#2D9E6B]/15 text-[#2D9E6B]">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-accent/15 text-accent">
                 {contract.property?.propertyType === 'LOCAL' ? 'Comercial' : 'Habitacional'}
               </span>
             </div>
             <div className="flex gap-3">
-              <div className="w-20 h-20 rounded-lg overflow-hidden flex-shrink-0 bg-[#173A5F] border border-[#c3c6cf]/30 flex items-center justify-center">
+              <div className="w-20 h-20 rounded-lg overflow-hidden flex-shrink-0 bg-primary border border-line flex items-center justify-center">
                 <span className="material-symbols-outlined text-[32px] text-white/80">{contract.property?.propertyType === 'LOCAL' ? 'storefront' : 'home'}</span>
               </div>
               <div className="flex-1 flex flex-col justify-between">
                 <div>
-                  <h3 className="text-body-md font-sans font-bold text-[#1c1c16]">{contract.property?.name ?? '—'}</h3>
-                  <p className="text-body-sm font-sans text-[#43474e] flex items-center gap-1 mt-0.5">
-                    <span className="material-symbols-outlined text-[14px] text-[#73777f]">location_on</span>
+                  <h3 className="text-body-md font-sans font-bold text-heading">{contract.property?.name ?? '—'}</h3>
+                  <p className="text-body-sm font-sans text-subtle flex items-center gap-1 mt-0.5">
+                    <span className="material-symbols-outlined text-[14px] text-muted">location_on</span>
                     {[contract.property?.address, contract.property?.city].filter(Boolean).join(', ')}
                   </p>
                 </div>
@@ -869,21 +635,21 @@ export default function ContractDetailPage() {
           <article className={card}>
             <div className={cardHead}>
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#173A5F] text-[20px]">contract</span>
-                <h2 className="text-label-lg font-sans text-[#173A5F]">Términos del Arrendamiento</h2>
+                <span className="material-symbols-outlined text-heading text-[20px]">contract</span>
+                <h2 className="text-label-lg font-sans text-heading">Términos del Arrendamiento</h2>
               </div>
-              <span className="text-label-sm font-sans text-[#73777f]">{contract.durationMonths} meses</span>
+              <span className="text-label-sm font-sans text-muted">{contract.durationMonths} meses</span>
             </div>
             <div className="grid grid-cols-2 gap-3 mb-3.5">
-              <div className="p-2.5 rounded bg-[#f7f3ea] border border-[#c3c6cf]/30">
-                <span className="text-[10px] font-medium text-[#73777f] block">Renta mensual</span>
-                <span className="text-headline-sm font-sans font-bold text-[#173A5F]">{money(contract.monthlyRent)}</span>
-                <span className="text-[10px] text-[#73777f] block">MXN / mes</span>
+              <div className="p-2.5 rounded-md bg-fill border border-line">
+                <span className="text-[11px] font-medium text-muted block">Renta mensual</span>
+                <span className="text-headline-sm font-sans font-bold text-heading">{money(contract.monthlyRent)}</span>
+                <span className="text-[11px] text-muted block">MXN / mes</span>
               </div>
-              <div className="p-2.5 rounded bg-[#f7f3ea] border border-[#c3c6cf]/30">
-                <span className="text-[10px] font-medium text-[#73777f] block">Depósito en garantía</span>
-                <span className={`text-headline-sm font-sans font-bold ${depositOver ? 'text-[#D9822B]' : 'text-[#173A5F]'}`}>{money(contract.depositAmount)}</span>
-                <span className={`text-[10px] block ${depositOver ? 'text-[#D9822B] font-medium' : 'text-[#73777f]'}`}>
+              <div className="p-2.5 rounded-md bg-fill border border-line">
+                <span className="text-[11px] font-medium text-muted block">Depósito en garantía</span>
+                <span className={`text-headline-sm font-sans font-bold ${depositOver ? 'text-warning' : 'text-heading'}`}>{money(contract.depositAmount)}</span>
+                <span className={`text-[11px] block ${depositOver ? 'text-warning font-medium' : 'text-muted'}`}>
                   {depositOver ? 'En revisión' : 'MXN'}
                 </span>
               </div>
@@ -896,27 +662,27 @@ export default function ContractDetailPage() {
                 ['badge', 'Plantilla', contract.templateUsed],
                 ['history_edu', 'Firma', contract.signedAt ? `${formatDate(contract.signedAt)} · ${contract.signedDigitallyPhone ? 'Digital' : 'Física'}` : 'Pendiente'],
               ].map(([icon, label, value]) => (
-                <div key={label} className="flex justify-between py-1 border-b border-[#f1eee5] gap-3">
-                  <dt className="text-[#43474e] flex items-center gap-1.5 whitespace-nowrap">
-                    <span className="material-symbols-outlined text-[15px] text-[#73777f]">{icon}</span>
+                <div key={label} className="flex justify-between py-1 border-b border-line gap-3">
+                  <dt className="text-subtle flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="material-symbols-outlined text-[15px] text-muted">{icon}</span>
                     {label}
                   </dt>
-                  <dd className="font-semibold text-[#1c1c16] text-right truncate">{value}</dd>
+                  <dd className="font-semibold text-heading text-right truncate">{value}</dd>
                 </div>
               ))}
             </dl>
-            <div className="mt-3.5 pt-3 border-t border-[#f1eee5]">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#73777f] block mb-2">Servicios y Cláusulas Clave</span>
+            <div className="mt-3.5 pt-3 border-t border-line">
+              <span className="text-[12px] font-bold uppercase tracking-wider text-muted block mb-2">Servicios y Cláusulas Clave</span>
               <div className="flex flex-wrap gap-1.5">
                 <span className={chip}>
-                  <span className={`material-symbols-outlined text-[14px] ${contract.waterIncluded ? 'text-[#2D9E6B]' : 'text-[#73777f]'}`}>
+                  <span className={`material-symbols-outlined text-[14px] ${contract.waterIncluded ? 'text-accent' : 'text-muted'}`}>
                     {contract.waterIncluded ? 'check_circle' : 'cancel'}
                   </span>
                   {contract.waterIncluded ? 'Agua incluida' : 'Agua no incluida'}
                 </span>
                 {contract.property?.propertyType === 'HOUSE' && (
                   <span className={chip}>
-                    <span className={`material-symbols-outlined text-[14px] ${contract.hasParking ? 'text-[#2D9E6B]' : 'text-[#73777f]'}`}>
+                    <span className={`material-symbols-outlined text-[14px] ${contract.hasParking ? 'text-accent' : 'text-muted'}`}>
                       {contract.hasParking ? 'check_circle' : 'cancel'}
                     </span>
                     {contract.hasParking ? 'Estacionamiento (1 cajón)' : 'Sin estacionamiento'}
@@ -924,26 +690,26 @@ export default function ContractDetailPage() {
                 )}
                 {contract.autoRenewal && (
                   <span className={chip}>
-                    <span className="material-symbols-outlined text-[14px] text-[#2D9E6B]">autorenew</span>
+                    <span className="material-symbols-outlined text-[14px] text-accent">autorenew</span>
                     Renovación automática activada
                   </span>
                 )}
                 {contract.penaltyRules?.latePaymentPercentage ? (
                   <span className={chip}>
-                    <span className="material-symbols-outlined text-[14px] text-[#D9822B]">gavel</span>
+                    <span className="material-symbols-outlined text-[14px] text-warning">gavel</span>
                     Atraso: {contract.penaltyRules.latePaymentPercentage}%
                   </span>
                 ) : null}
                 {contract.penaltyRules?.maxDamageCharge ? (
                   <span className={chip}>
-                    <span className="material-symbols-outlined text-[14px] text-[#D9822B]">gavel</span>
+                    <span className="material-symbols-outlined text-[14px] text-warning">gavel</span>
                     Daños máx. {money(contract.penaltyRules.maxDamageCharge)}
                   </span>
                 ) : null}
               </div>
               {contract.depositReturnPolicy?.description && (
-                <p className="text-[11px] text-[#43474e] mt-2.5 leading-snug">
-                  <span className="font-bold text-[#173A5F]">Devolución del depósito: </span>
+                <p className="text-[12px] text-subtle mt-2.5 leading-snug">
+                  <span className="font-bold text-heading">Devolución del depósito: </span>
                   {contract.depositReturnPolicy.description}
                 </p>
               )}
@@ -953,24 +719,24 @@ export default function ContractDetailPage() {
           {/* Calendario de Pagos */}
           {rentPayments.length > 0 && (
             <article className={card}>
-              <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#f1eee5]">
+              <div className="flex items-center justify-between pb-2 mb-2 border-b border-line">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[#173A5F] text-[20px]">payments</span>
-                  <h2 className="text-label-lg font-sans text-[#173A5F]">Calendario de Pagos</h2>
+                  <span className="material-symbols-outlined text-heading text-[20px]">payments</span>
+                  <h2 className="text-label-lg font-sans text-heading">Calendario de Pagos</h2>
                 </div>
-                <span className="text-label-sm font-sans font-semibold text-[#2D9E6B]">
+                <span className="text-label-sm font-sans font-semibold text-accent">
                   {paidCount} de {rentPayments.length} meses pagados
                 </span>
               </div>
               <div className="my-3">
-                <div className="flex justify-between text-[11px] font-medium text-[#73777f] mb-1.5">
+                <div className="flex justify-between text-[12px] font-medium text-muted mb-1.5">
                   <span>Progreso del ciclo</span>
-                  <span className="font-bold text-[#173A5F]">
+                  <span className="font-bold text-heading">
                     {progress.toFixed(1)}% ({money(totalPaid)} / {money(totalDue)} MXN)
                   </span>
                 </div>
-                <div className="w-full h-2.5 bg-[#E5E7EB] rounded-full overflow-hidden">
-                  <div className="h-full bg-[#2D9E6B] rounded-full" style={{ width: `${Math.min(progress, 100)}%` }}></div>
+                <div className="w-full h-2.5 bg-line rounded-full overflow-hidden">
+                  <div className="h-full bg-accent-fill rounded-full" style={{ width: `${Math.min(progress, 100)}%` }}></div>
                 </div>
               </div>
               <div className="grid grid-cols-4 gap-2 pt-1">
@@ -979,29 +745,29 @@ export default function ContractDetailPage() {
                   const label = m.charAt(0).toUpperCase() + m.slice(1);
                   if (p.status === 'PAID')
                     return (
-                      <div key={p.id} className="flex flex-col items-center justify-center p-2 rounded border border-[#2D9E6B]/30 bg-[#2D9E6B]/5">
-                        <span className="text-[11px] font-bold text-[#173A5F]">{label}</span>
-                        <span className="text-[9px] font-semibold text-[#2D9E6B] mt-0.5">Pagado</span>
+                      <div key={p.id} className="flex flex-col items-center justify-center p-2 rounded-md border border-accent/30 bg-accent/5">
+                        <span className="text-[12px] font-bold text-heading">{label}</span>
+                        <span className="text-[11px] font-semibold text-accent mt-0.5">Pagado</span>
                       </div>
                     );
                   if (p.status === 'OVERDUE')
                     return (
-                      <div key={p.id} className="flex flex-col items-center justify-center p-2 rounded border border-red-300 bg-red-50">
-                        <span className="text-[11px] font-bold text-red-800">{label}</span>
-                        <span className="text-[9px] font-bold text-red-600 mt-0.5">Vencido</span>
+                      <div key={p.id} className="flex flex-col items-center justify-center p-2 rounded-md border border-danger/30 bg-danger/10">
+                        <span className="text-[12px] font-bold text-danger">{label}</span>
+                        <span className="text-[11px] font-bold text-danger mt-0.5">Vencido</span>
                       </div>
                     );
                   if (p.id === nextPendingId)
                     return (
-                      <div key={p.id} className="flex flex-col items-center justify-center p-2 rounded border border-[#D9822B] bg-[#FFFBEB] relative">
-                        <span className="text-[11px] font-bold text-[#92400E]">{label}</span>
-                        <span className="text-[9px] font-bold text-[#D9822B] mt-0.5">Próximo</span>
+                      <div key={p.id} className="flex flex-col items-center justify-center p-2 rounded-md border border-warning bg-warning/12 relative">
+                        <span className="text-[12px] font-bold text-warning">{label}</span>
+                        <span className="text-[11px] font-bold text-warning mt-0.5">Próximo</span>
                       </div>
                     );
                   return (
-                    <div key={p.id} className="flex flex-col items-center justify-center p-2 rounded border border-[#c3c6cf]/40 bg-[#f7f3ea]">
-                      <span className="text-[11px] font-medium text-[#73777f]">{label}</span>
-                      <span className="text-[9px] text-[#73777f] mt-0.5">Pendiente</span>
+                    <div key={p.id} className="flex flex-col items-center justify-center p-2 rounded-md border border-line bg-fill">
+                      <span className="text-[12px] font-medium text-muted">{label}</span>
+                      <span className="text-[11px] text-muted mt-0.5">Pendiente</span>
                     </div>
                   );
                 })}
@@ -1009,71 +775,50 @@ export default function ContractDetailPage() {
             </article>
           )}
 
-          {/* Acciones Administrativas */}
-          <section className={`${card} space-y-2.5`}>
-            <h2 className="text-label-md font-sans uppercase tracking-wider text-[#73777f] mb-2">Acciones Administrativas</h2>
+          <section aria-label="Acciones" className="flex flex-col gap-3">
             {!contract.signedAt && contract.status !== 'CANCELLED' && (
-              <button
-                onClick={() => setIsSignedOpen(true)}
-                className="w-full h-11 rounded-lg bg-[#2D9E6B] hover:bg-[#25855A] active:scale-[0.98] transition-all text-white font-semibold text-body-md flex items-center justify-center gap-2"
-                type="button"
-              >
-                <span className="material-symbols-outlined text-[20px]">draw</span>
+              <button type="button" onClick={() => setIsSignedOpen(true)} className={btnPrimary}>
                 Marcar como firmado
               </button>
             )}
-            {contract.documentUrl ? (
-              <button
-                onClick={handleDownloadPdf}
-                className="w-full h-11 rounded-lg bg-[#173A5F] hover:bg-[#122e4c] active:scale-[0.98] transition-all text-white font-semibold text-body-md flex items-center justify-center gap-2"
-                type="button"
-              >
-                <span className="material-symbols-outlined text-[20px]">download</span>
-                Descargar PDF del Contrato
+            {canRenew && (
+              <button type="button" onClick={() => router.push(`/contracts/${contract.id}/renew`)} className={contract.signedAt ? btnPrimary : btnNeutral}>
+                Renovar contrato
               </button>
-            ) : null}
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
+            )}
+            <div className="grid grid-cols-2 gap-3">
               <button
-                onClick={handleGeneratePdf}
+                type="button"
+                onClick={contract.documentUrl ? handleDownloadPdf : handleGeneratePdf}
                 disabled={isGeneratingPdf}
-                className="h-10 rounded-lg border border-[#A7B0BB] bg-transparent hover:bg-[#f1eee5] active:scale-[0.98] transition-all text-[#173A5F] font-medium text-body-sm flex items-center justify-center gap-1.5 disabled:opacity-50"
-                type="button"
+                className={btnNeutral}
               >
-                <span className="material-symbols-outlined text-[18px]">picture_as_pdf</span>
-                {isGeneratingPdf ? 'Generando...' : contract.documentUrl ? 'Regenerar PDF' : 'Generar PDF'}
+                <span className="material-symbols-outlined text-[22px]">{contract.documentUrl ? 'download' : 'picture_as_pdf'}</span>
+                {isGeneratingPdf ? 'Generando…' : contract.documentUrl ? 'PDF' : 'Generar PDF'}
               </button>
-              <button
-                onClick={shareWhatsApp}
-                className="h-10 rounded-lg border border-[#A7B0BB] bg-transparent hover:bg-[#f1eee5] active:scale-[0.98] transition-all text-[#173A5F] font-medium text-body-sm flex items-center justify-center gap-1.5"
-                type="button"
-              >
-                <span className="material-symbols-outlined text-[18px]">chat</span>
-                Enviar WhatsApp
+              <button type="button" onClick={shareWhatsApp} className={btnNeutral}>
+                <span className="material-symbols-outlined text-[22px]">chat</span>
+                WhatsApp
               </button>
-              {canRenew && (
-                <button
-                  onClick={() => router.push(`/contracts/${contract.id}/renew`)}
-                  className="col-span-2 h-10 rounded-lg border border-[#A7B0BB] bg-transparent hover:bg-[#f1eee5] active:scale-[0.98] transition-all text-[#173A5F] font-medium text-body-sm flex items-center justify-center gap-1.5"
-                  type="button"
-                >
-                  <span className="material-symbols-outlined text-[18px]">cached</span>
-                  Renovar Contrato
-                </button>
-              )}
             </div>
+            {contract.documentUrl && (
+              <button type="button" onClick={handleGeneratePdf} disabled={isGeneratingPdf} className={btnNeutral}>
+                Regenerar PDF
+              </button>
+            )}
             {canCancel && (
-              <button
-                onClick={() => setIsCancelOpen(true)}
-                className="w-full h-10 mt-1 rounded-lg border border-[#C0392B] bg-transparent hover:bg-red-50 active:scale-[0.98] transition-all text-[#C0392B] font-semibold text-body-sm flex items-center justify-center gap-2"
-                type="button"
-              >
-                <span className="material-symbols-outlined text-[18px]">cancel</span>
+              <button type="button" onClick={() => setIsCancelOpen(true)} className={btnDestructive}>
                 Cancelar contrato
+              </button>
+            )}
+            {canDelete && (
+              <button type="button" onClick={handleDelete} disabled={isDeleting} className={btnDestructive}>
+                Eliminar contrato
               </button>
             )}
           </section>
 
-          <div className="text-center py-2 text-[11px] text-[#73777f]">Última modificación: {formatDate(contract.updatedAt)}</div>
+          <div className="text-center py-2 text-[12px] text-muted">Última modificación: {formatDate(contract.updatedAt)}</div>
         </main>
       </div>
 

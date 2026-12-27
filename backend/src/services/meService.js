@@ -1,8 +1,7 @@
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db/prisma.js';
 import path from 'path';
 import { buildReceiptHtml, generatePdfBuffer } from './pdfService.js';
 
-const prisma = new PrismaClient();
 const CONTRACTS_DIR = path.join(process.cwd(), 'uploads', 'contracts');
 
 export const getMyTenant = async (userId) => {
@@ -21,7 +20,7 @@ export const getMyTenant = async (userId) => {
   });
 
   if (!tenant) {
-    throw { status: 404, message: 'No tenant profile linked to this account yet' };
+    throw { status: 404, message: 'Tu cuenta aún no está ligada a un inquilino' };
   }
 
   const { contracts, ...tenantFields } = tenant;
@@ -46,6 +45,15 @@ export const getMyPayments = async (userId) => {
     where: { tenantId: tenant.id },
     include: {
       property: { select: { id: true, name: true } },
+      contract: { select: { id: true, status: true } },
+      transactions: {
+        select: { id: true, amount: true, method: true, paidAt: true },
+        orderBy: { paidAt: 'asc' },
+      },
+      proofs: {
+        select: { id: true, amount: true, paidAt: true, status: true, rejectionReason: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+      },
     },
     orderBy: { dueDate: 'desc' },
   });
@@ -56,10 +64,10 @@ export const getMyContractPdfPath = async (userId, contractId) => {
   const contract = await prisma.contract.findUnique({ where: { id: contractId } });
 
   if (!contract || contract.tenantId !== tenant.id) {
-    throw { status: 404, message: 'Contract not found' };
+    throw { status: 404, message: 'Contrato no encontrado' };
   }
   if (!contract.documentUrl) {
-    throw { status: 404, message: 'PDF not generated yet' };
+    throw { status: 404, message: 'El PDF aún no se ha generado' };
   }
 
   return path.join(CONTRACTS_DIR, `${contract.id}.pdf`);
@@ -72,15 +80,16 @@ export const getMyReceiptPdf = async (userId, paymentId) => {
     include: {
       tenant: { select: { id: true, fullName: true, idDocument: true } },
       property: { select: { id: true, name: true, address: true, city: true } },
-      contract: { select: { id: true, penaltyRules: true } },
+      lateFee: { select: { id: true, amountDue: true } },
+      transactions: { orderBy: { paidAt: 'asc' } },
     },
   });
 
   if (!payment || payment.tenantId !== tenant.id) {
-    throw { status: 404, message: 'Payment not found' };
+    throw { status: 404, message: 'Pago no encontrado' };
   }
   if (payment.status !== 'PAID') {
-    throw { status: 400, message: 'Receipt only available for paid payments' };
+    throw { status: 400, message: 'El recibo sólo existe para pagos liquidados' };
   }
 
   const html = buildReceiptHtml(payment);
@@ -101,7 +110,7 @@ export const getMySettings = async (userId) => {
   });
 
   if (!user) {
-    throw { status: 404, message: 'User not found' };
+    throw { status: 404, message: 'Usuario no encontrado' };
   }
 
   return user;

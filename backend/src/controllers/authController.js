@@ -4,8 +4,8 @@ import * as authService from '../services/authService.js';
 export const login = async (req, res, next) => {
   try {
     // Validation
-    await body('phone').matches(/^\d{10}$/).withMessage('Phone must be 10 digits').run(req);
-    await body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters').run(req);
+    await body('phone').matches(/^\d{10}$/).withMessage('El teléfono debe tener 10 dígitos').run(req);
+    await body('password').isLength({ min: 6 }).withMessage('La contraseña debe tener al menos 6 caracteres').run(req);
 
     const errors = validationResult(req);
     if (!errors.isEmpty()) {

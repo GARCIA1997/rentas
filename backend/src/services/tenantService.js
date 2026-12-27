@@ -1,9 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db/prisma.js';
 import { normalizeIneImageForStorage } from './imagePreprocessor.js';
+import { optOut } from '../whatsapp/outbox.js';
 
-const prisma = new PrismaClient();
 const UPLOADS_DIR = path.join(process.cwd(), 'uploads', 'tenants');
 
 // Tenants no longer carry a direct property FK — their current property (if
@@ -31,7 +31,7 @@ export const getTenant = async (id) => {
   });
 
   if (!tenant) {
-    throw { status: 404, message: 'Tenant not found' };
+    throw { status: 404, message: 'Inquilino no encontrado' };
   }
 
   return tenant;
@@ -61,8 +61,21 @@ export const createTenant = async (data) => {
       address: data.address,
       curp: data.curp,
       birthDate: data.birthDate ? new Date(data.birthDate) : undefined,
+      ineExpiryDate: data.ineExpiryDate ? new Date(data.ineExpiryDate) : undefined,
+      ineCic: data.ineCic,
     },
   });
+};
+
+// Registra que el inquilino autorizó (o retiró) los avisos por WhatsApp.
+export const setWhatsAppConsent = async (id, optIn) => {
+  const tenant = await getTenant(id);
+  if (optIn && !tenant.phone) {
+    throw { status: 400, message: 'Registra primero el teléfono del inquilino' };
+  }
+  if (optIn) await prisma.tenant.update({ where: { id }, data: { whatsappOptInAt: tenant.whatsappOptInAt ?? new Date() } });
+  else await optOut([id]);
+  return getTenant(id);
 };
 
 export const updateTenant = async (id, data) => {
@@ -84,6 +97,8 @@ export const updateTenant = async (id, data) => {
       address: data.address,
       curp: data.curp,
       birthDate: data.birthDate ? new Date(data.birthDate) : undefined,
+      ineExpiryDate: data.ineExpiryDate ? new Date(data.ineExpiryDate) : undefined,
+      ineCic: data.ineCic,
     },
   });
 };

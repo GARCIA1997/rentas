@@ -1,5 +1,6 @@
 import express from 'express';
 import * as meController from '../controllers/meController.js';
+import { submit as submitProof, uploadProof } from '../controllers/paymentProofController.js';
 import { authenticateJWT } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -11,6 +12,7 @@ router.get('/contracts', meController.getContracts);
 router.get('/payments', meController.getPayments);
 router.get('/contracts/:id/pdf', meController.downloadContractPdf);
 router.get('/payments/:id/receipt', meController.downloadReceipt);
+router.post('/payments/:id/proofs', uploadProof, submitProof);
 router.get('/settings', meController.getSettings);
 router.put('/settings', meController.updateSettings);
 

@@ -1,41 +1,50 @@
 import { body, validationResult } from 'express-validator';
 import * as rentPaymentService from '../services/rentPaymentService.js';
 
+const PAYMENT_METHODS = ['MANUAL', 'TRANSFERENCIA', 'EFECTIVO', 'CHEQUE'];
+
+// Lo cobrado se deriva de los abonos. Aceptar estos campos en silencio haría creer a un
+// cliente viejo que registró un pago.
+const rejectPaidFields = body(['amountPaid', 'paidDate'])
+  .not()
+  .exists()
+  .withMessage('Registra el dinero recibido como abono. Actualiza la app si ves este mensaje.');
+
+const transactionValidators = [
+  body('amount').isFloat({ min: 0.01 }).withMessage('El monto debe ser mayor a cero'),
+  body('method').isIn(PAYMENT_METHODS).withMessage('Método de pago inválido'),
+  body('paidAt').optional({ values: 'falsy' }).isISO8601().withMessage('Fecha de pago inválida'),
+  body('notes').optional({ values: 'null' }).trim().isLength({ max: 500 }).withMessage('La nota es muy larga'),
+];
+
 // Full validation for creation — every payment needs a contract, due date and amount.
 const createValidators = [
-  body('contractId').notEmpty().withMessage('Contract is required'),
-  body('dueDate').isISO8601().withMessage('Valid due date required'),
+  body('contractId').notEmpty().withMessage('Falta el contrato'),
+  body('dueDate').isISO8601().withMessage('Fecha de vencimiento inválida'),
   body('amountDue')
     .isFloat({ min: 0.01 })
-    .withMessage('Amount due must be greater than 0'),
-  body('amountPaid')
-    .optional()
-    .isFloat({ min: 0 })
-    .withMessage('Amount paid cannot be negative'),
+    .withMessage('El monto debe ser mayor a cero'),
+  rejectPaidFields,
   body('paymentMethod')
     .optional()
-    .isIn(['MANUAL', 'TRANSFERENCIA', 'EFECTIVO', 'CHEQUE'])
-    .withMessage('Invalid payment method'),
+    .isIn(PAYMENT_METHODS)
+    .withMessage('Método de pago inválido'),
   body('notes').optional().trim(),
 ];
 
-// Updates are partial — e.g. registering an installment only sends
-// amountPaid/paidDate/paymentMethod, so nothing here is required.
+// Updates are partial, so nothing here is required.
 const updateValidators = [
-  body('contractId').optional().notEmpty().withMessage('Contract is required'),
-  body('dueDate').optional().isISO8601().withMessage('Valid due date required'),
+  body('contractId').optional().notEmpty().withMessage('Falta el contrato'),
+  body('dueDate').optional().isISO8601().withMessage('Fecha de vencimiento inválida'),
   body('amountDue')
     .optional()
     .isFloat({ min: 0.01 })
-    .withMessage('Amount due must be greater than 0'),
-  body('amountPaid')
-    .optional()
-    .isFloat({ min: 0 })
-    .withMessage('Amount paid cannot be negative'),
+    .withMessage('El monto debe ser mayor a cero'),
+  rejectPaidFields,
   body('paymentMethod')
     .optional()
-    .isIn(['MANUAL', 'TRANSFERENCIA', 'EFECTIVO', 'CHEQUE'])
-    .withMessage('Invalid payment method'),
+    .isIn(PAYMENT_METHODS)
+    .withMessage('Método de pago inválido'),
   body('notes').optional().trim(),
 ];
 
@@ -99,8 +108,45 @@ export const remove = async (req, res, next) => {
 
 export const markPaid = async (req, res, next) => {
   try {
-    const payment = await rentPaymentService.markAsPaid(req.params.id, req.body.paymentMethod);
+    const payment = await rentPaymentService.markAsPaid(req.params.id, req.body.paymentMethod, req.user.id);
     res.json(payment);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const addTransaction = async (req, res, next) => {
+  try {
+    const errors = await runValidators(req, transactionValidators);
+    if (!errors.isEmpty()) {
+      return res.status(422).json({ errors: errors.array() });
+    }
+    const { amount, method, paidAt, notes } = req.body;
+    res.status(201).json(
+      await rentPaymentService.addTransaction(req.params.id, { amount, method, paidAt, notes }, req.user.id)
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const removeTransactions = async (req, res, next) => {
+  try {
+    res.json(await rentPaymentService.removeTransactions(req.params.id, req.params.transactionId));
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const chargeLateFee = async (req, res, next) => {
+  try {
+    const errors = await runValidators(req, [
+      body('amount').optional().isFloat({ min: 0.01 }).withMessage('El recargo debe ser mayor a cero'),
+    ]);
+    if (!errors.isEmpty()) {
+      return res.status(422).json({ errors: errors.array() });
+    }
+    res.status(201).json(await rentPaymentService.chargeLateFee(req.params.id, req.body.amount));
   } catch (error) {
     next(error);
   }

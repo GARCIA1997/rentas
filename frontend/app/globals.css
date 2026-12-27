@@ -2,34 +2,105 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Base fiel a los diseños de Stitch (frontend/design/stitch/*.html). Las pantallas
-   portadas usan los valores hex exactos de cada diseño (bg-[#173A5F]…), así que no
-   dependen de estos tokens; los tokens de abajo sólo mantienen coherentes las piezas
-   que todavía no se han portado. */
+/* Tokens semánticos. Toda la app pinta con estos nombres (bg-surface, text-heading…);
+   nunca con hex sueltos, porque el modo oscuro consiste únicamente en redefinirlos aquí.
+   Los `*-fill` son fondos sólidos que llevan texto blanco encima: van aparte del color de
+   texto porque en oscuro el acento se aclara para leerse, y el relleno no puede hacerlo. */
 :root {
-  --color-primary: #173a5f;
-  --color-primary-pressed: #0f2a4d;
-  --color-accent: #2d9e6b;
-  --color-canvas: #f5f1e8;
-  --color-surface: #ffffff;
-  --color-heading: #173a5f;
-  --color-muted: #586270;
-  --color-line: #ddd9cf;
+  color-scheme: light;
+  --c-canvas: #f5f1e8;
+  --c-surface: #ffffff;
+  --c-elevated: #faf8f3;
+  --c-fill: #efebe1;
+  --c-line: #ddd9cf;
+  --c-heading: #173a5f;
+  --c-subtle: #43474e;
+  --c-muted: #666b74;
+  --c-neutral: #a7b0bb;
+  --c-primary: #173a5f;
+  --c-primary-pressed: #0f2a4d;
+  --c-accent: #1d7a50;
+  --c-accent-fill: #23845a;
+  --c-accent-pressed: #1b6b48;
+  --c-warning: #96530a;
+  --c-warning-fill: #b5651d;
+  --c-danger: #b42318;
+  --c-danger-fill: #c9302c;
+  --c-info: #0369a1;
+  /* Material de barras y capas flotantes. iOS 27 lo hizo más opaco y cambió la sombra
+     por un borde definido; se sigue ese criterio. */
+  --c-glass: rgb(255 255 255 / 0.82);
+  --c-glass-edge: rgb(23 58 95 / 0.14);
+  --c-glass-selected: rgb(23 58 95 / 0.09);
+  --c-bar: rgb(245 241 232 / 0.9);
+  --shadow-float: 0 6px 20px rgb(23 58 95 / 0.12);
+}
+
+.dark {
+  color-scheme: dark;
+  --c-canvas: #0a0f16;
+  --c-surface: #161d27;
+  --c-elevated: #121820;
+  --c-fill: #232c38;
+  --c-line: #2c3643;
+  --c-heading: #eef3f8;
+  --c-subtle: #c3cbd5;
+  --c-muted: #98a3b1;
+  --c-neutral: #566172;
+  --c-primary: #2b5f96;
+  --c-primary-pressed: #234f7d;
+  --c-accent: #52c793;
+  --c-warning: #f0b061;
+  --c-danger: #ff8a80;
+  --c-info: #6cc4f5;
+  --c-glass: rgb(34 43 55 / 0.84);
+  --c-glass-edge: rgb(255 255 255 / 0.14);
+  /* En oscuro la pestaña activa se oscurece en vez de aclararse (cambio de iOS 27). */
+  --c-glass-selected: rgb(0 0 0 / 0.38);
+  --c-bar: rgb(10 15 22 / 0.9);
+  --shadow-float: 0 6px 20px rgb(0 0 0 / 0.4);
+}
+
+/* La tab bar flota: alto + separación del borde. Lo usan el padding del contenido y los toasts. */
+:root {
+  --tabbar-inset: max(env(safe-area-inset-bottom), 0.75rem);
+  --tabbar-space: calc(4.75rem + var(--tabbar-inset));
 }
 
 @theme inline {
-  --color-primary: var(--color-primary);
-  --color-primary-pressed: var(--color-primary-pressed);
-  --color-accent: var(--color-accent);
-  --color-canvas: var(--color-canvas);
-  --color-surface: var(--color-surface);
-  --color-heading: var(--color-heading);
-  --color-muted: var(--color-muted);
-  --color-line: var(--color-line);
-  --font-sans: var(--font-montserrat), "Montserrat", sans-serif;
-  --font-mono: var(--font-geist-mono);
+  --color-canvas: var(--c-canvas);
+  --color-surface: var(--c-surface);
+  --color-elevated: var(--c-elevated);
+  --color-fill: var(--c-fill);
+  --color-line: var(--c-line);
+  --color-heading: var(--c-heading);
+  --color-subtle: var(--c-subtle);
+  --color-muted: var(--c-muted);
+  --color-neutral: var(--c-neutral);
+  --color-primary: var(--c-primary);
+  --color-primary-pressed: var(--c-primary-pressed);
+  --color-accent: var(--c-accent);
+  --color-accent-fill: var(--c-accent-fill);
+  --color-accent-pressed: var(--c-accent-pressed);
+  --color-warning: var(--c-warning);
+  --color-warning-fill: var(--c-warning-fill);
+  --color-danger: var(--c-danger);
+  --color-danger-fill: var(--c-danger-fill);
+  --color-info: var(--c-info);
 
-  /* Escala tipográfica del sistema de diseño de Stitch (text-label-sm, text-body-md…) */
+  /* Fuente del sistema: San Francisco en iPhone, Roboto en Android. Sin descarga. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, Roboto, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  --shadow-card: 0 1px 2px rgb(23 58 95 / 0.04);
+
+  /* Escala cercana a Dynamic Type: el texto secundario arranca en 13px. */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.25rem;
+
+  /* Escala tipográfica del sistema de diseño (text-label-sm, text-body-md…) */
   --text-headline-lg: 1.75rem;
   --text-headline-lg--line-height: 2.25rem;
   --text-headline-lg--font-weight: 700;
@@ -41,21 +112,21 @@
   --text-headline-sm--font-weight: 600;
   --text-body-lg: 1rem;
   --text-body-lg--line-height: 1.5rem;
-  --text-body-md: 0.875rem;
+  --text-body-md: 0.9375rem;
   --text-body-md--line-height: 1.25rem;
-  --text-body-sm: 0.75rem;
-  --text-body-sm--line-height: 1rem;
-  --text-label-lg: 0.875rem;
+  --text-body-sm: 0.8125rem;
+  --text-body-sm--line-height: 1.125rem;
+  --text-label-lg: 0.9375rem;
   --text-label-lg--line-height: 1.25rem;
   --text-label-lg--font-weight: 600;
-  --text-label-md: 0.75rem;
-  --text-label-md--line-height: 1rem;
+  --text-label-md: 0.8125rem;
+  --text-label-md--line-height: 1.125rem;
   --text-label-md--font-weight: 600;
-  --text-label-sm: 0.6875rem;
-  --text-label-sm--line-height: 0.875rem;
+  --text-label-sm: 0.75rem;
+  --text-label-sm--line-height: 1rem;
   --text-label-sm--font-weight: 500;
 
-  /* Espaciados del sistema de diseño de Stitch (p-space-md, gap-space-sm…) */
+  /* Espaciados del sistema de diseño (p-space-md, gap-space-sm…) */
   --spacing-space-xs: 0.25rem;
   --spacing-space-sm: 0.5rem;
   --spacing-space-md: 1rem;
@@ -64,11 +135,11 @@
   --spacing-gutter: 1rem;
   --spacing-margin: 1rem;
 
-  /* Radios de Stitch: base 8px (rounded, rounded-lg y rounded-xl son 8px en los diseños) */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 8px;
+  /* Radios continuos de iOS: contenedor grande, control mediano */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
 }
 
 * {
@@ -76,40 +147,109 @@
 }
 
 body {
-  font-family: var(--font-montserrat), "Montserrat", sans-serif;
-  background-color: #f5f1e8;
-  color: #173a5f;
+  font-family: var(--font-sans);
+  background-color: var(--c-canvas);
+  color: var(--c-heading);
+  overscroll-behavior-y: none;
 }
 
-.material-symbols-outlined {
-  font-family: "Material Symbols Outlined";
-  font-weight: normal;
-  font-style: normal;
-  font-size: 24px;
-  letter-spacing: normal;
-  text-transform: none;
-  white-space: nowrap;
-  word-wrap: normal;
-  direction: ltr;
-  -webkit-font-smoothing: antialiased;
-  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
-  display: inline-block;
-  vertical-align: middle;
-  line-height: 1;
+:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
 }
 
-.material-symbols-outlined.fill,
-.material-symbols-fill {
-  font-variation-settings: "FILL" 1, "wght" 400, "GRAD" 0, "opsz" 24;
+/* Un campo con `outline-none` ya señala el foco en su fila (focus-within) o con un ring. */
+:is(input, select, textarea).outline-none:focus-visible {
+  outline: none;
 }
 
-.no-scrollbar::-webkit-scrollbar,
-.hide-scrollbar::-webkit-scrollbar {
+/* Dentro de una capa: sin ella, este font-size le ganaba a cualquier text-[18px] de Tailwind
+   y todos los íconos salían a 24px. */
+@layer components {
+  .material-symbols-outlined {
+    font-family: "Material Symbols Outlined";
+    font-weight: normal;
+    font-style: normal;
+    font-size: 24px;
+    letter-spacing: normal;
+    text-transform: none;
+    white-space: nowrap;
+    word-wrap: normal;
+    direction: ltr;
+    -webkit-font-smoothing: antialiased;
+    font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
+    display: inline-block;
+    vertical-align: middle;
+    line-height: 1;
+    user-select: none;
+  }
+
+  .material-symbols-outlined.fill {
+    font-variation-settings: "FILL" 1, "wght" 400, "GRAD" 0, "opsz" 24;
+  }
+
+  .card-ksared {
+    background-color: var(--c-surface);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-card);
+  }
+
+  /* Material flotante: tab bar, botones de la barra de navegación, alertas. */
+  .glass {
+    background-color: var(--c-glass);
+    border: 0.5px solid var(--c-glass-edge);
+    -webkit-backdrop-filter: blur(20px) saturate(1.6);
+    backdrop-filter: blur(20px) saturate(1.6);
+  }
+
+  /* Borde de scroll "hard" de iOS 27: barra casi opaca con línea inferior, en lugar del
+     degradado de iOS 26. Va en un ::before porque un backdrop-filter en la barra misma
+     convertiría a la barra en el contenedor de cualquier hijo position:fixed. */
+  .nav-bar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background-color: var(--c-bar);
+    -webkit-backdrop-filter: blur(20px) saturate(1.6);
+    backdrop-filter: blur(20px) saturate(1.6);
+    border-bottom: 0.5px solid var(--c-glass-edge);
+    opacity: 0;
+    transition: opacity 0.18s ease;
+  }
+  .nav-bar[data-scrolled="true"]::before {
+    opacity: 1;
+  }
+
+  /* Los controles nativos de fecha traen su propio ancho mínimo en iOS y se salen de la fila. */
+  input[type="date"] {
+    -webkit-appearance: none;
+    appearance: none;
+    min-width: 0;
+  }
+  input[type="date"]::-webkit-date-and-time-value {
+    text-align: inherit;
+  }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="search"]::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+  }
+  input[type="number"] {
+    appearance: textfield;
+  }
+}
+
+/* Con el teclado abierto la tab bar estorba (en Android sube encima del teclado). */
+@media (pointer: coarse) {
+  body:has(input:focus, textarea:focus) .tab-bar {
+    transform: translateY(160%);
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
   display: none;
 }
-.no-scrollbar,
-.hide-scrollbar {
-  -ms-overflow-style: none;
+.no-scrollbar {
   scrollbar-width: none;
 }
 
@@ -141,25 +281,34 @@ body {
   animation: toast-in 0.28s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-@keyframes pill-in {
+@keyframes fade-in {
   from {
     opacity: 0;
-    transform: scale(0.85);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
   }
 }
 
-.animate-pill-in {
-  animation: pill-in 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
+.animate-fade-in {
+  animation: fade-in 0.2s ease;
 }
 
-/* Tarjeta base de los diseños de Stitch (perfil de inquilino y otras) */
-.card-ksared {
-  background-color: #ffffff;
-  border: 1px solid #ddd9cf;
-  border-radius: 0.5rem;
-  box-shadow: 0 1px 3px rgba(23, 58, 95, 0.04);
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Ajustes de accesibilidad de iOS: "Reducir transparencia" vuelve sólido el material. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --c-glass: #ffffff;
+    --c-bar: #f5f1e8;
+  }
+  .dark {
+    --c-glass: #222b37;
+    --c-bar: #0a0f16;
+  }
 }

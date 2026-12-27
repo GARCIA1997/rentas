@@ -1,4 +1,5 @@
-FROM node:20-alpine
+# Node 22.13+: el worker de WhatsApp guarda su sesión con node:sqlite, incluido en Node.
+FROM node:22-alpine
 
 WORKDIR /app
 

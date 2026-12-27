@@ -262,10 +262,6 @@ const receiptStyles = `
 `;
 
 export const buildReceiptHtml = (payment) => {
-  const isLate = payment.paidDate && new Date(payment.paidDate) > new Date(payment.dueDate);
-  const latePercentage = payment.contract?.penaltyRules?.latePaymentPercentage;
-  const lateFeeAmount = isLate && latePercentage ? (Number(payment.amountDue) * latePercentage) / 100 : null;
-
   const methodLabels = {
     MANUAL: 'Manual',
     TRANSFERENCIA: 'Transferencia',
@@ -281,7 +277,19 @@ export const buildReceiptHtml = (payment) => {
     DEPOSIT: 'Depósito en garantía',
     EXTRA: 'Cargo extra',
   };
-  const conceptLabel = conceptLabels[payment.paymentType] ?? 'Renta';
+  const conceptLabel = payment.lateFeeForId
+    ? 'Recargo por mora'
+    : conceptLabels[payment.paymentType] ?? 'Renta';
+  const transactions = payment.transactions ?? [];
+  const transactionRows =
+    transactions.length > 1
+      ? transactions
+          .map(
+            ({ paidAt, method, amount }) =>
+              `<div class="row"><span class="label">Abono del ${formatDate(paidAt)}</span><span class="value">${formatCurrency(amount)} · ${methodLabels[method] ?? method}</span></div>`
+          )
+          .join('')
+      : '';
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -316,9 +324,11 @@ export const buildReceiptHtml = (payment) => {
     ${payment.notes ? `<div class="row"><span class="label">Notas</span><span class="value">${payment.notes}</span></div>` : ''}
   </div>
 
+  ${transactionRows ? `<div class="card">${transactionRows}</div>` : ''}
+
   ${
-    lateFeeAmount
-      ? `<div class="late-fee">Este pago se realizó después de la fecha de vencimiento. Conforme al contrato, aplica un recargo del ${latePercentage}% (${formatCurrency(lateFeeAmount)}) sobre el monto adeudado.</div>`
+    payment.lateFee
+      ? `<div class="late-fee">Esta renta se pagó con retraso y generó un recargo por mora de ${formatCurrency(payment.lateFee.amountDue)}, que se cobra por separado.</div>`
       : ''
   }
 
@@ -332,16 +342,30 @@ export const buildReceiptHtml = (payment) => {
 </html>`;
 };
 
-let browserInstance;
+let browserPromise = null;
 
-const getBrowser = async () => {
-  if (!browserInstance) {
-    browserInstance = await puppeteer.launch({
+// Se guarda la promesa, no la instancia, para que dos PDFs simultáneos no abran dos
+// Chromium. Si se cae o no arranca se olvida, y el siguiente PDF lanza uno nuevo.
+const getBrowser = () => {
+  if (!browserPromise) {
+    const launching = puppeteer.launch({
       executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
       args: ['--no-sandbox', '--disable-setuid-sandbox'],
     });
+    const forget = () => {
+      if (browserPromise === launching) browserPromise = null;
+    };
+    browserPromise = launching;
+    launching.then((browser) => browser.once('disconnected', forget), forget);
   }
-  return browserInstance;
+  return browserPromise;
+};
+
+export const closeBrowser = async () => {
+  if (!browserPromise) return;
+  const browser = await browserPromise.catch(() => null);
+  browserPromise = null;
+  await browser?.close();
 };
 
 export const generatePdfBuffer = async (html) => {

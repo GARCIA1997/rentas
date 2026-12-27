@@ -1,10 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { meApi, Notification } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
 import Link from 'next/link';
+import { Modal } from './Modal';
+import { useToast } from './ToastProvider';
+import { EmptyState } from './ios/Controls';
 
 // Sondeo ligero en vez de websockets: el volumen de notificaciones de esta app
 // (reportes + cambios de estatus) no justifica una conexión persistente.
@@ -15,7 +18,7 @@ export function NotificationBell({ onDark = false }: { onDark?: boolean }) {
   const [count, setCount] = useState(0);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [isOpen, setIsOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const { showToast } = useToast();
 
   useEffect(() => {
     if (!token) return;
@@ -25,118 +28,88 @@ export function NotificationBell({ onDark = false }: { onDark?: boolean }) {
     return () => clearInterval(interval);
   }, [token]);
 
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const handleToggle = async () => {
+  const handleOpen = async () => {
     if (!token) return;
-    const opening = !isOpen;
-    setIsOpen(opening);
-    if (opening) {
-      const list = await meApi.getNotifications(token);
-      setNotifications(list);
+    setIsOpen(true);
+    try {
+      setNotifications(await meApi.getNotifications(token));
       if (count > 0) {
         await meApi.markNotificationsAsRead(token);
         setCount(0);
       }
+    } catch {
+      showToast('No se pudieron cargar las notificaciones.', 'error');
     }
   };
 
-  const unread = notifications.filter((n) => !n.readAt).length;
-
-  // Markup portado de Stitch: design/stitch/toasts.html ("Panel desplegable de notificaciones").
-  // Fondo blanco sólido: la versión anterior usaba .glass-chrome, que ya no existe en
-  // globals.css y dejaba el panel transparente sobre el contenido.
   return (
-    <div ref={containerRef} className="relative">
+    <>
       <button
-        onClick={handleToggle}
-        aria-label="Notificaciones"
-        className={`relative w-9 h-9 flex items-center justify-center rounded-full transition-colors ${onDark ? 'hover:bg-white/10' : 'hover:bg-black/5'}`}
         type="button"
+        onClick={handleOpen}
+        aria-label={count > 0 ? `Notificaciones, ${count} sin leer` : 'Notificaciones'}
+        className={`relative h-11 w-11 rounded-full flex items-center justify-center active:scale-95 transition-transform ${
+          onDark ? 'text-white hover:bg-white/10' : 'glass text-heading'
+        }`}
       >
-        <span className={`material-symbols-outlined text-[24px] ${onDark ? 'text-white' : 'text-[#173A5F]'}`}>notifications</span>
+        <span className="material-symbols-outlined text-[22px]">notifications</span>
         {count > 0 && (
-          <span className={`absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-[#2D9E6B] rounded-full ring-2 ${onDark ? 'ring-[#173A5F]' : 'ring-white'}`} />
+          <span className="absolute -top-0.5 -right-0.5 min-w-5 h-5 px-1 rounded-full bg-danger-fill text-white text-[12px] leading-5 font-semibold text-center">
+            {count > 9 ? '9+' : count}
+          </span>
         )}
       </button>
 
-      {isOpen && (
-        <>
-          <div className="fixed inset-0 z-[55] bg-[#173A5F]/30 sm:bg-transparent" onClick={() => setIsOpen(false)} />
-          <section className="fixed inset-x-3 top-[calc(env(safe-area-inset-top)+4rem)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-11 sm:w-96 z-[60] bg-white rounded-lg border border-[#DDD9CF] shadow-xl overflow-hidden text-left">
-            <div className="px-4 py-3 border-b border-[#EAE6DC] flex items-center justify-between bg-white">
-              <div className="flex items-center space-x-2">
-                <span className="material-symbols-outlined text-[#173A5F] text-[20px]">notifications_active</span>
-                <h2 className="text-sm font-bold text-[#173A5F]">Notificaciones</h2>
-                {unread > 0 && (
-                  <span className="bg-[#2D9E6B] text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
-                    {unread} {unread === 1 ? 'nueva' : 'nuevas'}
-                  </span>
-                )}
-              </div>
-              <button onClick={() => setIsOpen(false)} aria-label="Cerrar" type="button" className="text-[#73777f] hover:text-[#173A5F] p-0.5">
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
-            </div>
-            <div className="max-h-[60vh] overflow-y-auto divide-y divide-[#EAE6DC]">
-              {notifications.length === 0 ? (
-                <div className="py-8 px-4 text-center">
-                  <span className="material-symbols-outlined text-[32px] text-[#73777f]">notifications_off</span>
-                  <p className="text-xs text-[#73777f] mt-1">Sin notificaciones por ahora.</p>
-                </div>
-              ) : (
-                notifications.map((n) => {
-                  const meta = TYPE_META[n.notificationType] ?? TYPE_META.MAINTENANCE_REPORT;
-                  const href = notificationHref(n, user?.role);
-                  const body = (
-                    <>
-                      {!n.readAt && <div className="absolute left-2 top-4 w-2 h-2 rounded-full bg-[#2D9E6B]"></div>}
-                      <div className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ml-1 ${meta.box}`}>
-                        <span className="material-symbols-outlined text-[20px]">{meta.icon}</span>
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="text-xs font-bold text-[#173A5F] truncate">{meta.title}</p>
-                          <span className="text-[10px] text-[#73777f] font-medium whitespace-nowrap">{timeAgo(n.sentAt)}</span>
-                        </div>
-                        <p className="text-[11px] text-[#475569] leading-snug mt-1">{n.whatsappMessage}</p>
-                      </div>
-                    </>
-                  );
-                  const cls = `p-3.5 flex items-start space-x-3 relative transition ${n.readAt ? 'bg-white' : 'bg-[#F5F1E8]/40'} ${href ? 'hover:bg-[#F5F1E8] cursor-pointer' : ''}`;
-                  return href ? (
-                    <Link key={n.id} href={href} onClick={() => setIsOpen(false)} className={cls}>
-                      {body}
-                    </Link>
-                  ) : (
-                    <div key={n.id} className={cls}>
-                      {body}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </section>
-        </>
-      )}
-    </div>
+      <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title="Notificaciones">
+        {notifications.length === 0 ? (
+          <EmptyState icon="notifications_off" title="Sin notificaciones" />
+        ) : (
+          <div className="overflow-hidden rounded-xl bg-surface divide-y divide-line">
+            {notifications.map((n) => (
+              <NotificationRow key={n.id} notification={n} href={notificationHref(n, user?.role)} onNavigate={() => setIsOpen(false)} />
+            ))}
+          </div>
+        )}
+      </Modal>
+    </>
+  );
+}
+
+function NotificationRow({ notification: n, href, onNavigate }: { notification: Notification; href: string | null; onNavigate: () => void }) {
+  const meta = TYPE_META[n.notificationType] ?? TYPE_META.MAINTENANCE_REPORT;
+  const className = 'flex items-start gap-3 px-4 py-3';
+  const body = (
+    <>
+      <span className={`h-9 w-9 shrink-0 rounded-md flex items-center justify-center ${meta.box}`}>
+        <span className="material-symbols-outlined text-[20px]">{meta.icon}</span>
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline justify-between gap-2">
+          <span className="truncate text-[15px] leading-5 font-semibold text-heading">{meta.title}</span>
+          <span className="shrink-0 text-[13px] text-muted">{timeAgo(n.sentAt)}</span>
+        </span>
+        <span className="block text-[15px] leading-5 text-subtle">{n.whatsappMessage}</span>
+      </span>
+      {!n.readAt && <span aria-label="Sin leer" className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-accent-fill" />}
+    </>
+  );
+  return href ? (
+    <Link href={href} onClick={onNavigate} className={`${className} active:bg-fill`}>
+      {body}
+    </Link>
+  ) : (
+    <div className={className}>{body}</div>
   );
 }
 
 const TYPE_META: Record<Notification['notificationType'], { icon: string; title: string; box: string }> = {
-  MAINTENANCE_REPORT: { icon: 'build', title: 'Reporte de mantenimiento', box: 'bg-[#2D9E6B]/15 text-[#2D9E6B]' },
-  REPORT_STATUS_CHANGED: { icon: 'sync_alt', title: 'Cambio de estatus', box: 'bg-[#173A5F]/10 text-[#173A5F]' },
-  PAYMENT_REMINDER: { icon: 'receipt_long', title: 'Recordatorio de pago', box: 'bg-[#D9822B]/15 text-[#D9822B]' },
-  PAYMENT_CONFIRMED: { icon: 'payments', title: 'Pago confirmado', box: 'bg-[#2D9E6B]/15 text-[#2D9E6B]' },
-  CONTRACT_SIGNED: { icon: 'history_edu', title: 'Contrato firmado', box: 'bg-[#173A5F]/10 text-[#173A5F]' },
+  MAINTENANCE_REPORT: { icon: 'build', title: 'Reporte de mantenimiento', box: 'bg-accent/15 text-accent' },
+  REPORT_STATUS_CHANGED: { icon: 'sync_alt', title: 'Cambio de estatus', box: 'bg-heading/10 text-heading' },
+  PAYMENT_REMINDER: { icon: 'receipt_long', title: 'Recordatorio de pago', box: 'bg-warning/15 text-warning' },
+  PAYMENT_CONFIRMED: { icon: 'payments', title: 'Pago confirmado', box: 'bg-accent/15 text-accent' },
+  PAYMENT_PROOF: { icon: 'upload_file', title: 'Comprobante de pago', box: 'bg-warning/15 text-warning' },
+  CONTRACT_EXPIRED: { icon: 'event_busy', title: 'Contrato terminado', box: 'bg-warning/15 text-warning' },
+  CONTRACT_SIGNED: { icon: 'history_edu', title: 'Contrato firmado', box: 'bg-heading/10 text-heading' },
 };
 
 // NotificationLog no guarda URL; se infiere el destino por tipo y rol.
@@ -149,7 +122,10 @@ function notificationHref(n: Notification, role?: string): string | null {
     case 'PAYMENT_REMINDER':
     case 'PAYMENT_CONFIRMED':
       return admin ? '/payments' : '/dashboard';
+    case 'PAYMENT_PROOF':
+      return admin ? '/payments' : '/profile';
     case 'CONTRACT_SIGNED':
+    case 'CONTRACT_EXPIRED':
       return admin ? '/contracts' : '/profile';
     default:
       return null;

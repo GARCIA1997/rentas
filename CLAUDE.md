@@ -18,8 +18,8 @@ el sistema acepta hoy, ver `frontend/lib/api.ts:VALID_CITIES`). Cubre el ciclo c
 5. Renovación manual de contratos con sugerencia de aumento de renta.
 6. Portal del inquilino: cada inquilino con cuenta ve su contrato, su historial de pagos y
    descarga sus propios recibos/contrato.
-7. Envío de recibos/contratos al inquilino por WhatsApp (`wa.me` deep link, no hay API de
-   WhatsApp Business — es un link que abre WhatsApp con el mensaje precargado).
+7. Avisos automáticos al inquilino por WhatsApp (recibos, recordatorios, contratos, reportes)
+   con un worker aparte — ver "WhatsApp". Los botones que abren `wa.me` siguen como envío a mano.
 
 Hay un solo rol administrador de facto (`ADMIN`) más los inquilinos (`INQUILINO`); no hay
 multi-tenancy entre distintos administradores/dueños de propiedades.
@@ -84,16 +84,19 @@ rentas/
 │   │   │                            #   los reportes de mantenimiento de arriba, mismo
 │   │   │                            #   nombre por coincidencia de dominio
 │   │   ├── login/, register/        # fuera del route group, sin AppShell
-│   │   └── globals.css              # design tokens + utilidades de "glass" (ver Colorimetría)
+│   │   └── globals.css              # design tokens claro/oscuro + vidrio de las barras (ver Colorimetría)
 │   ├── components/                  # AppShell, Modal, TenantFormModal, ToastProvider, icons…
+│   │   ├── ios/                     # barra, campos y controles (ver Colorimetría)
 │   │   └── ReportConversation.tsx   # chat compartido tenant/admin (ver Reportes de mantenimiento)
 │   ├── lib/
 │   │   ├── api.ts                   # ÚNICO punto de contacto con el backend — todo tipado aquí
 │   │   ├── authContext.tsx          # User type vive aquí; login/logout/refresh
+│   │   ├── navigationStack.ts       # profundidad de pantallas, para que atrás haga pop
 │   │   ├── themeContext.tsx         # claro/oscuro/sistema, persistido en localStorage
 │   │   └── formatDate.ts
 │   ├── hooks/
 │   │   ├── useAuth.ts
+│   │   ├── useAppNavigation.ts      # goBack / finishTo
 │   │   └── usePushNotifications.ts  # registra el service worker, suscribe/desuscribe Web Push
 │   └── public/sw.js                 # service worker: push + notificationclick (deep-link)
 │
@@ -244,6 +247,13 @@ GET    /rent-payments/filter/overdue | /rent-payments/filter/upcoming
 GET    /rent-payments/export/csv
 POST   /rent-payments          PUT /rent-payments/:id         DELETE /rent-payments/:id
 POST   /rent-payments/:id/mark-paid
+POST   /rent-payments/:id/transactions     ← registra un abono
+DELETE /rent-payments/:id/transactions[/:transactionId]  ← revierte todos, o uno
+POST   /rent-payments/:id/late-fee         ← crea el cobro del recargo
+GET    /payment-proofs | /payment-proofs/:id/file
+POST   /payment-proofs/:id/approve | /payment-proofs/:id/reject
+GET    /expenses?propertyId=&from=         POST /expenses   PUT|DELETE /expenses/:id
+POST   /me/payments/:id/proofs             ← el inquilino envía su comprobante (multipart)
 GET    /rent-payments/:id/receipt
 
 GET    /dashboard/stats | /dashboard/income | /dashboard/payment-stats
@@ -266,6 +276,14 @@ PUT    /me/notifications/read-all  ← mismo endpoint para admin e inquilino, ca
 
 POST   /me/push-subscriptions      ← guarda una suscripción Web Push del dispositivo actual
 DELETE /me/push-subscriptions      ← la da de baja (body: { endpoint })
+
+PUT    /tenants/:id/whatsapp-consent   ← { optIn } — sin esto no se le envía nada
+
+GET    /whatsapp/status        ← todo /whatsapp es sólo admin; incluye el QR (no-store)
+POST   /whatsapp/link | /whatsapp/unlink     ← órdenes al worker; link acepta { phone } para código
+PUT    /whatsapp/settings      ← { enabled }, interruptor general
+POST   /whatsapp/test          ← mensaje al teléfono del propio admin
+GET    /whatsapp/messages      POST /whatsapp/messages/:id/retry
 
 GET    /health                 ← sin auth, usado por el healthcheck de deploy
 ```
@@ -379,11 +397,12 @@ Decisiones que no son obvias:
   conservador (tope 18%, nunca pierde texto): ajusta el margen que ya quedó dentro del
   marco, no sustituye tener un marco grande — con el marco muy ajustado a la credencial casi
   no encuentra nada que recortar, lo cual es "estar funcionando" y no "no estar corriendo".
-- **El MRZ del reverso es la fuente confiable, no el frente.** Tipografía OCR-B hecha para
-  máquinas, posiciones fijas por norma ICAO 9303, y dígitos verificadores que permiten
-  *saber* si la lectura salió bien. El frente tiene guilloches, holograma y un layout que
-  cambió entre las emisiones de 2013, 2019 y 2023. Por eso el nombre y la fecha se toman
-  del MRZ cuando está disponible, y el frente sólo aporta domicilio y clave de elector.
+- **Ninguna fuente manda sola: se cruzan** (`parseIneData`). La fecha y el CIC salen del MRZ si
+  cuadra su dígito verificador; la CURP valida el suyo (`lib/curp.ts`); el nombre se toma del
+  frente cuando coincide con el MRZ, porque el MRZ no tiene Ñ y se corta a 30 caracteres. Cada
+  campo sale `verified` o `review`, y las contradicciones y la vigencia vencida van en `warnings`.
+- **El dígito verificador de la CURP avisa, no bloquea.** Hay CURP reales que no cuadran.
+- **La `M` del sexo en el MRZ es ambigua** (masculino en ICAO, mujer en español) y se ignora.
 - **El siglo de nacimiento NO se lee del diferenciador de la CURP** (posición 16), aunque
   la norma lo codifique ahí. Es justo la posición donde el OCR confunde `0` con `O`, y
   equivocarla mueve la fecha un siglo en silencio (1985 → 2085). Se deduce por
@@ -403,6 +422,9 @@ Decisiones que no son obvias:
 - **El nombre va en orden apellidos-primero** en las dos fuentes (MRZ y frente), igual que
   impreso en la credencial. Que coincidan importa porque el admin compara el campo contra la
   credencial que tiene en la mano.
+
+Estas reglas tienen pruebas con datos inventados: `npm test` en `frontend/`. Nunca subir fotos de
+credenciales reales al repo, es público.
 
 ### Permisos sobre los datos del INE
 
@@ -603,7 +625,8 @@ se dispare al importar `app` en los tests ni en el smoke test.
   `status` sólo se recalcula al escribir el registro (crear/editar, ver
   `computeStatus()` en `rentPaymentService.js`), así que un pago sin tocar puede seguir
   marcado `PENDING` mucho después de su fecha límite. El scheduler compara `dueDate`
-  contra la fecha actual directamente, igual que haría un `PUT` que lo tocara.
+  contra `mexicoToday()`, no contra el instante actual: `dueDate` se guarda a medianoche UTC,
+  y comparar con `now` a las 9:00 daba por vencido un pago el mismo día en que tocaba pagarlo.
   `paidDate: null` es el filtro de "todavía debe algo" — coherente con que el único
   camino que marca un pago como pagado (`markAsPaid`) siempre pone `amountPaid` y
   `paidDate` juntos, nunca uno sin el otro.
@@ -614,74 +637,121 @@ se dispare al importar `app` en los tests ni en el smoke test.
   (`NotificationLog` + `sendPushToUsers`), bajo `NotificationType.PAYMENT_REMINDER`
   (existía en el enum desde la migración inicial, sin conectar hasta ahora).
 
-## Colorimetría y sistema de diseño
+## Cobranza: abonos, mora, comprobantes y gastos
 
-Tailwind v4 con configuración **en CSS**, no en `tailwind.config.js` (no existe ese archivo —
-todo vive en `frontend/app/globals.css` vía `@theme inline`). Tipografía: Geist Sans / Geist Mono
-(`next/font/google`), con fallback a SF Pro / system-ui para sensación nativa en iOS.
+- **`PaymentTransaction` es la verdad de lo cobrado.** `RentPayment.amountPaid`, `paidDate` y
+  `status` se derivan de sus abonos en un solo lugar, `syncPayment()`, y nadie más los escribe:
+  `PUT /rent-payments/:id` los rechaza con 422. `paidDate` sólo existe si el pago está liquidado.
+  Al liquidarse se encola ahí mismo el recibo de WhatsApp. Cada abono bloquea la fila
+  (`FOR UPDATE`) para que dos simultáneos no superen el saldo.
+- **El recargo por mora lo decide el administrador**, no un cron. El detalle del pago lo sugiere
+  según `penaltyRules.latePaymentPercentage` y, si se cobra, es un `RentPayment` `EXTRA` aparte
+  con `lateFeeForId`. Condonarlo es eliminarlo.
+- **`PaymentProof`**: el inquilino sube una imagen o PDF y sólo al aprobarlo existe el abono. Una
+  revisión pendiente por pago. Los archivos viven en `uploads/payment-proofs` y se sirven sólo a
+  administradores.
+- **`Expense`** es por propiedad; en `/reports` se resta de lo cobrado, sin contar depósitos.
+- **Un contrato `EXPIRED` sigue debiendo.** Los filtros de cobranza excluyen sólo `CANCELLED`. Un
+  cron a las 00:10 expira los contratos sin renovación automática cuyo `endDate` ya pasó, y no
+  libera la propiedad.
+- **Fechas**: se guardan a medianoche UTC y son días de calendario. Comparar siempre contra
+  `mexicoToday()` (backend) o `todayIso()`/`daysUntil()` (frontend), nunca contra `new Date()`.
+- El login se bloquea 15 minutos tras 5 fallos por cuenta e IP, o 50 por IP (en memoria).
 
-### Tokens semánticos (claro / oscuro vía clase `.dark` en `<html>`)
+## WhatsApp: cola en Postgres + worker de Baileys
 
-| Token | Claro | Oscuro | Uso |
-|---|---|---|---|
-| `--color-primary` | `#0d9488` (teal 600) | igual | Acento de marca, CTAs, links activos |
-| `--color-primary-pressed` | `#0f766e` | igual | Estado presionado |
-| `--color-canvas` | `#eef2f4` | `#0a0e14` | Fondo de página |
-| `--color-surface` | blanco 68% + blur | `#1c2433` 62% + blur | Cards ("glass") |
-| `--color-heading` | `#0f172a` (slate 900) | `#f1f5f9` (slate 100) | Texto principal |
-| `--color-muted` | `#64748b` (slate 500) | `#94a3b8` (slate 400) | Texto secundario |
+La API **nunca habla con WhatsApp**: inserta en `WhatsAppMessage` (outbox) dentro de la misma
+transacción que el cambio de negocio, y `src/whatsappWorker.js`, un contenedor aparte, envía.
+Si WhatsApp se cae, cobrar sigue funcionando.
 
-El tema se resuelve en `themeContext.tsx` con preferencia `light`/`dark`/`system`, persistida en
-`localStorage`, y aplica la clase `.dark` en `<html>` — todo Tailwind con prefijo `dark:` en el
-código funciona sobre esa clase.
+| Archivo (`backend/src/whatsapp/`) | Responsabilidad |
+|---|---|
+| `messages.js` | Texto y clave de idempotencia de cada aviso (puro) |
+| `policy.js` | Horario 8–20 h, pausa de 8–20 s, tope diario, reintentos, caducidad (puro) |
+| `outbox.js` | Encolar, tomar, marcar estados, acuses, baja |
+| `deliver.js` | Entrega un mensaje: revalida, arma el PDF y llama al proveedor |
+| `baileysProvider.js` | **Único que conoce Baileys.** Para pasar a WhatsApp Cloud API se reemplaza éste |
+| `session.js` | Fila única `WhatsAppSession`: estado, órdenes de la API y arrendamiento del worker |
 
-### Estética "liquid glass" (iOS-like)
+Qué se encola: recibo al liquidar un pago (`rentPaymentService`), contrato al firmar
+(`contractService`), respuestas y cambios de estatus de un reporte (`reportService`), y a las
+9:00 los pagos próximos/vencidos y el fin de contrato a 60 y 30 días (`whatsappNoticeService`).
 
-Definida globalmente en `globals.css`, **no hay que repetirla por componente**:
-- `.bg-canvas`: fondo con 4 `radial-gradient` mesh (teal, índigo `#6366f1`, ámbar `#f59e0b`)
-  fijos al viewport (`background-attachment: fixed`) — así toda superficie opaca del app tiene
-  color detrás para que el blur de las cards encima se note.
-- `.bg-surface`: cualquier card se vuelve vidrio esmerilado real —
-  `backdrop-filter: blur(24px) saturate(1.8)`, borde interior sutil, sombra suave en capas,
-  gradiente de "highlight" superior. Se aplica poniendo la clase `bg-surface`, sin CSS extra.
-- `.glass-chrome`: variante más fuerte para elementos flotantes fijos (sidebar, tab bar, bottom
-  sheets) — blur más agresivo (`32px saturate(2)`).
-- `.bg-primary`: los botones sólidos llevan un sheen especular superior + sombra teñida del
-  color primario + animación de "press" (`scale(0.97)` + oscurecido al `:active`).
-- Radios de esquina más redondeados que el default de Tailwind (`--radius-2xl: 1.5rem`,
-  `--radius-3xl: 2rem`) — busca la sensación de iOS reciente, no Material.
+**Tres candados antes de que salga algo**: el contenedor sólo existe con
+`COMPOSE_PROFILES=whatsapp`; `WhatsAppSession.enabled` nace en `false`; y cada inquilino necesita
+`whatsappOptInAt`. La prueba al admin es lo único que ignora los dos últimos.
 
-### Colores de estado (semánticos, usados con Tailwind directo, sin token custom)
+- **La idempotencia es `dedupeKey` único**, no una marca en `RentPayment`. Repetir un evento o el
+  cron no duplica; mover el vencimiento o volver a registrar un pago revertido sí genera otro.
+- **Un mensaje interrumpido queda `UNCONFIRMED` y no se reenvía solo**: no se sabe si llegó.
+- **Se revalida al enviar**: si ya pagó, revirtió, retiró la autorización o pasaron 72 h, se cancela.
+- **Registrar pagos o contratos viejos no avisa** (`isBackfilled`): poner al día el sistema no es
+  un evento para el inquilino.
+- **Un solo número para todos los administradores** (decisión de Alejandro): `requestLink` responde
+  409 si ya hay uno vinculado o en proceso; para cambiarlo hay que desvincular primero.
+- **Nunca dos workers con el mismo número**: se desconectan entre sí y corrompen la sesión. Por eso
+  el arrendamiento con latido; tras una caída brusca el siguiente espera 45 s.
+- **La sesión vive en el volumen `ksared_whatsapp_session`, no en Postgres**, para que un respaldo
+  de la base no permita enviar como el número. Quien copie ese volumen sí puede.
+- El sqlite es `node:sqlite`, incluido en Node ≥ 22.13: por eso la imagen dejó Node 20.
+- Baileys no es oficial y el número puede ser bloqueado. Está fijado a versión exacta; antes de
+  subirla, probar con otro número y revisar sus avisos de seguridad.
 
-No hay un token de "success/warning/danger" — se usa la paleta de Tailwind directamente y
-consistentemente por significado en toda la app:
+`npm run test:whatsapp` prueba todo contra Postgres con un proveedor falso (vacía la cola de esa
+base). Encenderlo: `COMPOSE_PROFILES=whatsapp` en el `.env`, `up -d`, y Ajustes → WhatsApp.
+Apagarlo: `docker compose ... stop whatsapp` además de quitar la variable, porque `up -d` no
+detiene un contenedor cuyo perfil se desactivó.
 
-| Significado | Clases típicas | Dónde aparece |
-|---|---|---|
-| Éxito / pagado / activo | `emerald-50..900` | Badges de estado PAID/ACTIVE, resúmenes de renovación |
-| Advertencia / próximo a vencer | `amber-50..900` | Alertas de renovación, pagos próximos, avisos legales |
-| Peligro / vencido / cancelado | `red-50..900` | Pagos OVERDUE, contratos CANCELLED, confirmaciones destructivas |
-| Neutral / info | `slate` (vía `heading`/`muted`) | Todo lo demás |
+## Colorimetría y sistema de diseño (iOS 27)
 
-Patrón repetido: `bg-{color}-50 dark:bg-{color}-900/10` para el fondo de una card de alerta,
-`text-{color}-800 dark:text-{color}-400` para el texto, `border-{color}-200 dark:border-{color}-800`
-para el borde — mantiene contraste correcto en ambos temas sin condicionales en JS.
+Tailwind v4 configurado **en CSS** (`frontend/app/globals.css`, `@theme inline`); no existe
+`tailwind.config.js`. La interfaz usa la fuente del sistema (SF Pro en iPhone); Montserrat 700 se
+carga sólo para el logotipo. Identidad: navy `#173a5f` + verde sobre fondo crema.
 
-### Mobile-first / AppShell
+### Tokens
 
-`components/AppShell.tsx` decide entre dos layouts según viewport, no según JS de detección de
-dispositivo — es puro CSS responsive (`hidden sm:flex` / etc):
-- **Desktop (`≥ sm`)**: sidebar fija flotante (`glass-chrome`, esquinas redondeadas, inset del
-  borde de pantalla) con navegación completa.
-- **Mobile (`< sm`)**: top bar delgada + **bottom tab bar** fijo estilo iOS con blur, safe-area
-  insets para el home indicator de iPhone.
+Toda la app pinta con tokens semánticos (`bg-canvas`, `bg-surface`, `bg-fill`, `border-line`,
+`text-heading`, `text-subtle`, `text-muted`, `text-accent`, `text-warning`, `text-danger`…).
+**Nunca escribir hex ni paletas de Tailwind (`emerald-600`) en un componente**: el modo oscuro
+consiste únicamente en redefinir las variables `--c-*` bajo `.dark`, y un color suelto se queda
+en claro. Era justo la razón por la que el tema oscuro no hacía nada antes.
 
-Tabs difieren por rol: admin ve Inicio/Propiedades/Inquilinos/Contratos/Pagos/Más; inquilino ve
-Inicio/Perfil/Más (el portal es deliberadamente más chico).
+`accent`/`warning`/`danger` son colores de **texto**; para un fondo sólido con texto blanco van
+`accent-fill`/`warning-fill`/`danger-fill`. En oscuro el texto se aclara y el relleno no puede.
 
-`components/Modal.tsx` es responsive por CSS: en mobile se comporta como bottom sheet
-(`animate-sheet-up`, `rounded-t-2xl`), en desktop como modal centrado — mismo componente, sin
-lógica duplicada.
+### Componentes (`frontend/components/ios/`)
+
+| Componente | Uso |
+|---|---|
+| `NavigationBar` | Barra de toda pantalla. `large` en las raíces de pestaña (el título colapsa al hacer scroll); `backHref` u `onBack` en las demás. `showAccount` pinta campana + avatar |
+| `BarButton` | Acciones de la barra; una sola con `isProminent` |
+| `Form.tsx` | `Form` + `FormSection` + `TextField`, `PasswordField`, `MoneyField`, `PhoneField`, `SelectField`, `SwitchField`, `TextAreaField`, `ChoiceRow`, `ListRow`, `ValueRow`, `FormError` |
+| `Controls.tsx` | `SegmentedControl`, `FilterChips`, `SearchField`, `Switch`, `ListSkeleton`, `EmptyState` |
+| `ActionBar` | Acción principal fija al pie en pantallas de tarea (sin tab bar) |
+| `buttons.ts` | Clases de botón |
+| `../Modal` | Hoja: se arrastra para cerrar, la acción va arriba a la derecha (`action`) para quedar visible con el teclado abierto, y pide confirmar si ya se escribió algo |
+
+- **Todo formulario usa `Form`**, no `<form>`: marca el error bajo cada campo, enfoca el primero y, en
+  el teléfono, la tecla de avanzar pasa al siguiente campo. `onSubmit` sólo guarda; si lanza, `Form`
+  muestra el error. Las reglas son los atributos nativos más `validate`. El `name` del campo debe ser
+  el que valida el backend: así un 422 (`errors[].path`) o un `{ field }` cae en su campo (`ApiError`).
+- **Los mensajes de error del backend se le muestran al usuario**: van en español.
+- `MoneyField` es de texto, no `number`, para mostrar y pegar montos con comas.
+- **Los campos miden 17px a propósito**: con menos de 16px iOS hace zoom al enfocar. No volver a
+  `maximumScale: 1`, que lo tapaba quitándole el zoom al usuario.
+- **`backdrop-filter` en un contenedor atrapa a sus hijos `fixed`.** Por eso el vidrio de
+  `.nav-bar` va en `::before` y las hojas se montan con un portal en `body`.
+
+### Navegación
+
+- **Pestañas** (`components/AppShell.tsx`): administrador Inicio/Propiedades/Inquilinos/Contratos/
+  Pagos, inquilino Inicio/Mi renta/Ajustes. Cinco es el máximo de iOS, por eso Ajustes del
+  administrador se abre desde el avatar. Tocar la pestaña activa sube al inicio. En `≥ sm` hay
+  sidebar.
+- Las pantallas de tarea (altas, renovación, chat) ocultan la tab bar.
+- **Regresar hace pop, no push.** Usar `useAppNavigation()`: `goBack(padre)` para volver y
+  `finishTo(href)` al terminar una tarea, para que el gesto de atrás no regrese al formulario ya
+  enviado. Nunca `router.push` para volver. `lib/navigationStack.ts` lleva la cuenta.
 
 ## CI/CD
 
@@ -726,7 +796,7 @@ que otra aplicación (Kredired) que **no es de este repo y nunca se toca** desde
 | | Kredired (ajeno) | ksared (este repo) |
 |---|---|---|
 | Carpeta en el VPS | `~/kredired` | `~/ksared` (= `DEPLOY_PATH`) |
-| Contenedores | `kredired-app-1`, `kredired-db-1` | `ksared_postgres`, `ksared_backend`, `ksared_frontend` |
+| Contenedores | `kredired-app-1`, `kredired-db-1` | `ksared_postgres`, `ksared_backend`, `ksared_frontend`, `ksared_whatsapp` (opcional) |
 | Puertos de host (127.0.0.1) | 3000, 5432 | 3001 (frontend), 4001 (backend), 5433 (postgres) |
 | Vhost nginx | `/etc/nginx/sites-available/kredired` | `/etc/nginx/sites-available/ksared` |
 | Certificado SSL | `kredired.cloud` | `ksared.kredired.cloud` |

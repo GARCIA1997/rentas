@@ -1,5 +1,5 @@
 // Minimal hand-drawn outline icon set (no external icon library dependency).
-// Consistent 24x24 viewBox, 1.75 stroke width, rounded caps — matches an
+// Consistent 24x24 viewBox, 1.75 stroke width, rounded-md caps — matches an
 // iOS-style outline aesthetic.
 
 import { SVGProps } from 'react';
