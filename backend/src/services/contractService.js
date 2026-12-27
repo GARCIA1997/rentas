@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
 import fs from 'fs';
 import path from 'path';
@@ -9,6 +10,7 @@ import { notifyAdmins } from './notificationService.js';
 import { enqueue } from '../whatsapp/outbox.js';
 import { contractSignedMessage, isBackfilled } from '../whatsapp/messages.js';
 import { contractsOverlap } from '../utils/contractOverlap.js';
+import { getLegalProfile } from './legalProfileService.js';
 
 const UPLOADS_DIR = path.join(process.cwd(), 'uploads', 'contracts');
 
@@ -26,8 +28,20 @@ const includeRelations = {
   // propertyType alimenta el destino declarado y el plazo legal máximo del contrato (10 años
   // habitación / 15 comercio), y city determina la entidad y el código civil aplicable.
   property: {
-    select: { id: true, name: true, address: true, city: true, postalCode: true, propertyType: true },
+    select: {
+      id: true,
+      name: true,
+      address: true,
+      city: true,
+      postalCode: true,
+      propertyType: true,
+      // Alimentan la descripción del inmueble que pide la ley (Michoacán, Ley Inquilinaria art. 3).
+      bedrooms: true,
+      bathrooms: true,
+    },
   },
+  // Contra esta renta se revisa el tope de incremento.
+  previousContract: { select: { id: true, monthlyRent: true } },
   representative: { select: { id: true, fullName: true, position: true, idDocument: true } },
 };
 
@@ -46,15 +60,36 @@ const withLegalWarnings = (contract) => ({
     monthlyRent: contract.monthlyRent,
     depositAmount: contract.depositAmount,
     durationMonths: contract.durationMonths,
+    isFurnished: contract.isFurnished,
+    furnitureRent: contract.furnitureRent,
+    previousRent: contract.previousContract?.monthlyRent,
   }),
 });
 
 export const getContract = async (id) => {
   const contract = await prisma.contract.findUnique({ where: { id }, include: includeRelations });
   if (!contract) {
-    throw { status: 404, message: 'Contract not found' };
+    throw { status: 404, message: 'Contrato no encontrado' };
   }
   return withLegalWarnings(contract);
+};
+
+export const getContractWithTemplate = async (id) => {
+  const contract = await getContract(id);
+  const template = await prisma.contractTemplate.findUnique({
+    where: { id: contract.templateUsed },
+    select: { name: true },
+  });
+  return { ...contract, templateName: template?.name ?? null };
+};
+
+// Las mismas advertencias, antes de crear el contrato: el asistente las muestra al revisar.
+export const previewLegalWarnings = async ({ propertyId, ...terms }) => {
+  const property = await prisma.property.findUnique({ where: { id: propertyId } });
+  if (!property) {
+    throw { status: 400, message: 'La propiedad no existe' };
+  }
+  return withLegalWarnings({ ...terms, property }).legalWarnings;
 };
 
 // Resuelve la plantilla de un contrato para un inmueble dado.
@@ -63,32 +98,64 @@ export const getContract = async (id) => {
 // de casa habitación declara un destino distinto al de local comercial, así que emparejarlos
 // mal produce un contrato que dice algo falso. Si no se indicó ninguna, se elige la
 // específica del tipo y, en su defecto, una agnóstica (propertyType null).
-const resolveTemplateForProperty = async (templateId, property) => {
+//
+// Lo mismo aplica al mobiliario: una vivienda amueblada necesita la plantilla con inventario,
+// y una vacía no puede usarla.
+const resolveTemplateForProperty = async (templateId, property, isFurnished = false) => {
   if (templateId) {
     const template = await prisma.contractTemplate.findUnique({ where: { id: templateId } });
     if (!template) {
-      throw { status: 400, message: 'Contract template not found' };
+      throw { status: 400, field: 'templateId', message: 'La plantilla de contrato no existe' };
     }
     if (template.propertyType && template.propertyType !== property.propertyType) {
       throw {
         status: 400,
-        message: `La plantilla "${template.name}" no aplica a este tipo de inmueble (${property.propertyType}).`,
+        field: 'templateId',
+        message: `La plantilla "${template.name}" no aplica a este tipo de inmueble.`,
+      };
+    }
+    if (template.isFurnished !== isFurnished) {
+      throw {
+        status: 400,
+        field: 'templateId',
+        message: isFurnished
+          ? `La plantilla "${template.name}" no es para una vivienda amueblada.`
+          : `La plantilla "${template.name}" es sólo para viviendas amuebladas.`,
       };
     }
     return template.id;
   }
 
-  const fallback =
-    (await prisma.contractTemplate.findFirst({ where: { propertyType: property.propertyType } })) ||
-    (await prisma.contractTemplate.findFirst({ where: { propertyType: null } }));
+  const candidates = await prisma.contractTemplate.findMany({
+    where: { isFurnished, OR: [{ propertyType: property.propertyType }, { propertyType: null }] },
+    orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+    select: { id: true, propertyType: true },
+  });
+  const fallback = candidates.find((template) => template.propertyType) ?? candidates[0];
 
   if (!fallback) {
-    throw {
-      status: 400,
-      message: `No hay una plantilla de contrato disponible para inmuebles de tipo ${property.propertyType}.`,
-    };
+    throw { status: 400, message: 'No hay una plantilla de contrato disponible para este tipo de inmueble.' };
   }
   return fallback.id;
+};
+
+// Mobiliario y renta de los muebles, ya coherentes entre sí. `inventory` también lo usa la
+// plantilla detallada en una vivienda sin amueblar, así que se conserva aunque no lo esté.
+const resolveFurnishings = ({ isFurnished = false, furnitureRent, inventory, monthlyRent }, property) => {
+  const items = inventory?.length > 0 ? inventory : null;
+  if (!isFurnished) return { isFurnished: false, furnitureRent: null, inventory: items };
+
+  if (property.propertyType !== 'HOUSE') {
+    throw { status: 400, field: 'isFurnished', message: 'Sólo una vivienda se puede rentar amueblada' };
+  }
+  if (!items) {
+    throw { status: 400, field: 'inventory', message: 'Agrega al menos un mueble al inventario' };
+  }
+  const hasFurnitureRent = Number(furnitureRent) > 0;
+  if (hasFurnitureRent && Number(furnitureRent) >= Number(monthlyRent)) {
+    throw { status: 400, field: 'furnitureRent', message: 'La parte de los muebles debe ser menor que la renta total' };
+  }
+  return { isFurnished: true, furnitureRent: hasFurnitureRent ? furnitureRent : null, inventory: items };
 };
 
 // Builds the full-term monthly payment schedule for a contract
@@ -135,22 +202,23 @@ const buildPaymentSchedule = (contract) => {
 export const createContract = async (data) => {
   const tenant = await prisma.tenant.findUnique({ where: { id: data.tenantId } });
   if (!tenant) {
-    throw { status: 400, message: 'Tenant not found' };
+    throw { status: 400, message: 'El inquilino no existe' };
   }
 
   const property = await prisma.property.findUnique({ where: { id: data.propertyId } });
   if (!property) {
-    throw { status: 400, message: 'Property not found' };
+    throw { status: 400, message: 'La propiedad no existe' };
   }
 
   if (data.representativeId) {
     const representative = await prisma.representative.findUnique({ where: { id: data.representativeId } });
     if (!representative) {
-      throw { status: 400, message: 'Representative not found' };
+      throw { status: 400, message: 'El representante no existe' };
     }
   }
 
-  const templateUsed = await resolveTemplateForProperty(data.templateId, property);
+  const furnishings = resolveFurnishings(data, property);
+  const templateUsed = await resolveTemplateForProperty(data.templateId, property, furnishings.isFurnished);
 
   // Calculate endDate from startDate + durationMonths
   const startDate = new Date(data.startDate);
@@ -174,6 +242,10 @@ export const createContract = async (data) => {
         autoRenewal: data.autoRenewal ?? false,
         penaltyRules: data.penaltyRules ?? null,
         depositReturnPolicy: data.depositReturnPolicy ?? null,
+        ...furnishings,
+        inventory: furnishings.inventory ?? Prisma.DbNull,
+        convivanceRules: data.convivanceRules || null,
+        witnessInfo: data.witnessInfo?.name ? data.witnessInfo : Prisma.DbNull,
         templateUsed,
         status: 'DRAFT',
       },
@@ -191,8 +263,25 @@ export const updateContract = async (id, data) => {
   const contract = await getContract(id);
 
   if (contract.signedAt) {
-    throw { status: 400, message: 'Signed contracts cannot be edited. Cancel it to make changes.' };
+    throw { status: 400, message: 'Un contrato firmado no se puede editar. Cancélalo para hacer cambios.' };
   }
+
+  // Lo que no venga en la petición se queda como está.
+  const furnishings = resolveFurnishings(
+    {
+      isFurnished: data.isFurnished ?? contract.isFurnished,
+      furnitureRent: data.furnitureRent === undefined ? contract.furnitureRent : data.furnitureRent,
+      inventory: data.inventory === undefined ? contract.inventory : data.inventory,
+      monthlyRent: data.monthlyRent ?? contract.monthlyRent,
+    },
+    contract.property
+  );
+  const keepsTemplate = furnishings.isFurnished === contract.isFurnished;
+  const templateUsed = await resolveTemplateForProperty(
+    data.templateId || (keepsTemplate ? contract.templateUsed : null),
+    contract.property,
+    furnishings.isFurnished
+  );
 
   const updateData = {
     representativeId: data.representativeId,
@@ -203,7 +292,10 @@ export const updateContract = async (id, data) => {
     autoRenewal: data.autoRenewal,
     penaltyRules: data.penaltyRules,
     depositReturnPolicy: data.depositReturnPolicy,
-    templateUsed: data.templateId,
+    ...furnishings,
+    // Prisma distingue el null de JSON del de SQL: sin inventario se guarda el de SQL.
+    inventory: furnishings.inventory ?? Prisma.DbNull,
+    templateUsed,
   };
 
   // If startDate or durationMonths change, recalculate endDate
@@ -254,7 +346,7 @@ export const cancelContract = async (id, reason) => {
   const contract = await getContract(id);
 
   if (contract.status !== 'ACTIVE') {
-    throw { status: 400, message: 'Only active contracts can be cancelled' };
+    throw { status: 400, message: 'Sólo se puede cancelar un contrato vigente' };
   }
 
   return prisma.$transaction(async (tx) => {
@@ -287,16 +379,22 @@ export const cancelContract = async (id, reason) => {
 export const generateContractPdf = async (id) => {
   const contract = await getContract(id);
 
+  // El PDF de un contrato firmado es el que se firmó: volver a generarlo con la plantilla de
+  // hoy cambiaría su texto. Sólo se genera si el archivo nunca existió o se perdió.
+  if (contract.signedAt && contract.documentUrl && fs.existsSync(path.join(UPLOADS_DIR, `${contract.id}.pdf`))) {
+    return contract;
+  }
+
   if (!contract.templateUsed) {
-    throw { status: 400, message: 'Contract has no template assigned' };
+    throw { status: 400, message: 'El contrato no tiene una plantilla asignada' };
   }
 
   const template = await prisma.contractTemplate.findUnique({ where: { id: contract.templateUsed } });
   if (!template) {
-    throw { status: 400, message: 'Template not found' };
+    throw { status: 400, message: 'La plantilla del contrato ya no existe' };
   }
 
-  const variables = buildContractVariables(contract);
+  const variables = buildContractVariables(contract, await getLegalProfile());
   const html = renderTemplate(template.templateContent, variables);
   const pdfBuffer = await generatePdfBuffer(html);
 
@@ -316,7 +414,7 @@ export const generateContractPdf = async (id) => {
 export const getContractPdfPath = async (id) => {
   const contract = await getContract(id);
   if (!contract.documentUrl) {
-    throw { status: 404, message: 'PDF not generated yet' };
+    throw { status: 404, message: 'El PDF de este contrato aún no se ha generado' };
   }
   return path.join(UPLOADS_DIR, `${contract.id}.pdf`);
 };
@@ -472,21 +570,21 @@ export const renewContract = async (previousContractId, data) => {
   if (!isContractRenewalEligible(previousContract)) {
     throw {
       status: 400,
-      message: 'Contract is not eligible for renewal. Must be ACTIVE and within 2 months of end date.',
+      message: 'Sólo se puede renovar un contrato vigente al que le falten 2 meses o menos para terminar.',
     };
   }
 
   // Validate that required fields are present before renewal
   const missingFields = [];
-  if (!previousContract.templateUsed) missingFields.push('templateUsed');
-  if (!previousContract.paymentDay) missingFields.push('paymentDay');
-  if (!previousContract.tenantId) missingFields.push('tenantId');
-  if (!previousContract.propertyId) missingFields.push('propertyId');
+  if (!previousContract.templateUsed) missingFields.push('plantilla');
+  if (!previousContract.paymentDay) missingFields.push('día de pago');
+  if (!previousContract.tenantId) missingFields.push('inquilino');
+  if (!previousContract.propertyId) missingFields.push('propiedad');
 
   if (missingFields.length > 0) {
     throw {
       status: 400,
-      message: `Cannot renew: previous contract is incomplete. Missing fields: ${missingFields.join(', ')}`,
+      message: `No se puede renovar: al contrato anterior le falta ${missingFields.join(', ')}.`,
     };
   }
 
@@ -494,14 +592,20 @@ export const renewContract = async (previousContractId, data) => {
   // o el inmueble cambió de tipo, la renovación arrastraría un clausulado equivocado.
   const templateUsed = await resolveTemplateForProperty(
     previousContract.templateUsed,
-    previousContract.property
+    previousContract.property,
+    previousContract.isFurnished
   );
 
   const { monthlyRent, durationMonths, representativeId } = data;
 
   if (!monthlyRent || !durationMonths) {
-    throw { status: 400, message: 'monthlyRent and durationMonths are required' };
+    throw { status: 400, message: 'Indica la renta mensual y la duración' };
   }
+
+  // La parte de los muebles sube en la misma proporción que la renta.
+  const furnitureRent = previousContract.furnitureRent
+    ? Math.round((Number(previousContract.furnitureRent) * monthlyRent * 100) / Number(previousContract.monthlyRent)) / 100
+    : null;
 
   // Calculate new start date: day after previous contract ends
   const newStartDate = new Date(previousContract.endDate);
@@ -532,6 +636,8 @@ export const renewContract = async (previousContractId, data) => {
         depositReturnPolicy: previousContract.depositReturnPolicy,
         terms: previousContract.terms,
         inventory: previousContract.inventory,
+        isFurnished: previousContract.isFurnished,
+        furnitureRent,
         utilities: previousContract.utilities,
         convivanceRules: previousContract.convivanceRules,
         witnessInfo: previousContract.witnessInfo,

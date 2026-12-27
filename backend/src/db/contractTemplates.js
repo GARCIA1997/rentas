@@ -40,6 +40,13 @@ const baseStyles = `
   .signatures { margin-top: 44px; display: flex; justify-content: space-between; }
   .signature-block { width: 45%; text-align: center; }
   .signature-line { border-top: 1px solid #0f172a; margin-top: 44px; padding-top: 5px; font-size: 11px; }
+  .new-document { break-before: page; }
+  .annex-table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 10.5px; }
+  .annex-table th, .annex-table td {
+    border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; vertical-align: top;
+  }
+  .annex-table th { background: #f8fafc; }
+  .annex-table tr, .signatures, .witness-block { break-inside: avoid; }
   .footer-note { margin-top: 26px; font-size: 9.5px; color: #94a3b8; text-align: center; }
 `;
 
@@ -79,14 +86,16 @@ const signatureBlock = (landlordVar) => `
   </div>
 `;
 
-export const CASA_TEMPLATE = `<!DOCTYPE html>
+// Casa vacía y casa amueblada comparten el clausulado de vivienda, para que una corrección
+// legal no se quede en una sola. La amueblada agrega la cláusula del mobiliario y su anexo.
+const houseTemplate = ({ title, isFurnished = false }) => `<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
 <style>${baseStyles}</style>
 </head>
 <body>
-  ${header('Contrato de Arrendamiento de Casa Habitación')}
+  ${header(title)}
 
   <p class="clause">
     Contrato de arrendamiento que celebran, por una parte <strong>{{representative_name}}</strong>{{representative_position_text}}, a quien en lo sucesivo se le denominará <strong>"EL ARRENDADOR"</strong>,
@@ -115,20 +124,19 @@ export const CASA_TEMPLATE = `<!DOCTYPE html>
     <span class="clause-number">PRIMERA. Objeto y destino.</span> EL ARRENDADOR concede a EL ARRENDATARIO el uso
     y goce temporal de EL INMUEBLE, denominado {{property_name}}, destinándose exclusivamente para uso de casa
     habitación. Queda prohibido darle un destino distinto al pactado sin consentimiento previo y por escrito
-    de EL ARRENDADOR. {{inventory_text}}
+    de EL ARRENDADOR. {{property_description_text}} {{inventory_text}}
   </p>
 
   <p class="clause">
     <span class="clause-number">SEGUNDA. Vigencia.</span> {{term_binding_text}}, iniciando el {{start_date}} y
-    concluyendo el {{end_date}}, fecha en la que EL ARRENDATARIO deberá desocupar y entregar EL INMUEBLE sin
-    necesidad de requerimiento judicial o extrajudicial previo. {{auto_renewal_text}}
+    concluyendo el {{end_date}}. {{auto_renewal_text}}
   </p>
 
   <p class="clause">
     <span class="clause-number">TERCERA. Renta.</span> EL ARRENDATARIO se obliga a pagar por concepto de renta
     mensual la cantidad de <strong>{{monthly_rent}}</strong>, pagadera por mensualidades adelantadas a más tardar
     el día {{payment_day}} de cada mes, en el domicilio de EL ARRENDADOR o mediante el medio de pago que éste
-    designe por escrito. {{receipt_text}} El retraso no libera a EL ARRENDATARIO de las obligaciones
+    designe por escrito. {{receipt_text}} {{rent_increase_text}} El retraso no libera a EL ARRENDATARIO de las obligaciones
     contraídas.
   </p>
 
@@ -150,6 +158,7 @@ export const CASA_TEMPLATE = `<!DOCTYPE html>
     <span class="clause-number">QUINTA BIS. Estacionamiento.</span> {{parking_text}}
   </p>
 
+${isFurnished ? '  {{furniture_clause}}\n' : ''}
   <p class="clause">
     <span class="clause-number">SEXTA. Obligaciones de EL ARRENDADOR.</span> Conforme a la naturaleza del
     arrendamiento, EL ARRENDADOR se obliga a:
@@ -204,20 +213,7 @@ export const CASA_TEMPLATE = `<!DOCTYPE html>
   </p>
 
   <p class="clause">
-    <span class="clause-number">DÉCIMA PRIMERA. Causales de rescisión.</span> Serán causas de rescisión del
-    presente contrato, sin responsabilidad para EL ARRENDADOR y con pérdida del depósito en garantía como pena
-    convencional:
-  </p>
-  <ul class="list">
-    <li>a) La falta de pago oportuno de una o más mensualidades de renta;</li>
-    <li>b) El uso de EL INMUEBLE para un fin distinto al convenido;</li>
-    <li>c) Los daños causados a EL INMUEBLE por culpa o negligencia de EL ARRENDATARIO;</li>
-    <li>d) La variación de la forma de EL INMUEBLE sin consentimiento expreso de EL ARRENDADOR;</li>
-    <li>e) El subarrendamiento o cesión no autorizados;</li>
-    <li>f) La introducción o resguardo en EL INMUEBLE de armas de fuego, narcóticos o sustancias ilícitas, así
-    como su uso para actividades contrarias a la ley o al orden público;</li>
-    <li>g) El incumplimiento de cualquiera otra obligación pactada en este contrato.</li>
-  </ul>
+    <span class="clause-number">DÉCIMA PRIMERA. Causales de rescisión.</span> {{rescission_text}}
 
   {{early_termination_clause}}
 
@@ -230,11 +226,7 @@ export const CASA_TEMPLATE = `<!DOCTYPE html>
   </p>
 
   <p class="clause">
-    <span class="clause-number">DÉCIMA TERCERA. Preferencia para renovar.</span> Si EL ARRENDATARIO se encuentra
-    al corriente en el pago de la renta y ha cumplido las obligaciones de este contrato, gozará de preferencia
-    para celebrar un nuevo contrato sobre EL INMUEBLE en igualdad de condiciones frente a terceros, siempre que
-    manifieste su voluntad de hacerlo con al menos 30 días naturales de anticipación al vencimiento y que ambas
-    partes convengan los nuevos términos.
+    <span class="clause-number">DÉCIMA TERCERA. Preferencia para renovar.</span> {{renewal_preference_text}}
   </p>
 
   <p class="clause">
@@ -253,6 +245,10 @@ export const CASA_TEMPLATE = `<!DOCTYPE html>
 
   {{tenancy_law_text}}
 
+  {{general_rules_clause}}
+
+  {{personal_data_clause}}
+
   <p class="clause">
     <span class="clause-number">DÉCIMA SEXTA. Legislación aplicable y jurisdicción.</span> {{jurisdiction_text}}
   </p>
@@ -262,8 +258,15 @@ export const CASA_TEMPLATE = `<!DOCTYPE html>
   ${legalBasisBlock}
 
   <p class="footer-note">Documento generado por KsaRed · Conserve una copia impresa firmada por ambas partes.</p>
-</body>
+${isFurnished ? '  {{furniture_annex}}\n' : ''}</body>
 </html>`;
+
+export const CASA_TEMPLATE = houseTemplate({ title: 'Contrato de Arrendamiento de Casa Habitación' });
+
+export const AMUEBLADA_TEMPLATE = houseTemplate({
+  title: 'Contrato de Arrendamiento de Casa Habitación Amueblada',
+  isFurnished: true,
+});
 
 export const LOCAL_TEMPLATE = `<!DOCTYPE html>
 <html lang="es">
@@ -303,20 +306,19 @@ export const LOCAL_TEMPLATE = `<!DOCTYPE html>
     y goce temporal de EL LOCAL, denominado {{property_name}}, destinándose exclusivamente a la actividad
     comercial o de servicios que EL ARRENDATARIO desarrolle lícitamente. Queda expresamente prohibido
     destinarlo a casa habitación, a giro distinto del declarado, o a actividad que requiera autorización
-    especial no obtenida. {{inventory_text}}
+    especial no obtenida. {{property_description_text}} {{inventory_text}}
   </p>
 
   <p class="clause">
     <span class="clause-number">SEGUNDA. Vigencia.</span> {{term_binding_text}}, iniciando el {{start_date}} y
-    concluyendo el {{end_date}}, fecha en la que EL ARRENDATARIO deberá desocupar y entregar EL LOCAL sin
-    necesidad de requerimiento judicial o extrajudicial previo. {{auto_renewal_text}}
+    concluyendo el {{end_date}}. {{auto_renewal_text}}
   </p>
 
   <p class="clause">
     <span class="clause-number">TERCERA. Renta.</span> EL ARRENDATARIO se obliga a pagar por concepto de renta
     mensual la cantidad de <strong>{{monthly_rent}}</strong>, pagadera por mensualidades adelantadas a más tardar
     el día {{payment_day}} de cada mes, en el domicilio de EL ARRENDADOR o mediante el medio de pago que éste
-    designe por escrito. {{receipt_text}}
+    designe por escrito. {{receipt_text}} {{rent_increase_text}}
   </p>
 
   <p class="clause">
@@ -410,11 +412,7 @@ export const LOCAL_TEMPLATE = `<!DOCTYPE html>
   </p>
 
   <p class="clause">
-    <span class="clause-number">DÉCIMA TERCERA. Preferencia para renovar.</span> Si EL ARRENDATARIO se encuentra
-    al corriente en el pago de la renta y ha cumplido las obligaciones de este contrato, gozará de preferencia
-    para celebrar un nuevo contrato sobre EL LOCAL en igualdad de condiciones frente a terceros, siempre que
-    manifieste su voluntad de hacerlo con al menos 30 días naturales de anticipación al vencimiento y que ambas
-    partes convengan los nuevos términos.
+    <span class="clause-number">DÉCIMA TERCERA. Preferencia para renovar.</span> {{renewal_preference_text}}
   </p>
 
   <p class="clause">
@@ -432,6 +430,10 @@ export const LOCAL_TEMPLATE = `<!DOCTYPE html>
   </p>
 
   {{tenancy_law_text}}
+
+  {{general_rules_clause}}
+
+  {{personal_data_clause}}
 
   <p class="clause">
     <span class="clause-number">DÉCIMA SEXTA. Legislación aplicable y jurisdicción.</span> {{jurisdiction_text}}
@@ -485,19 +487,18 @@ export const COAHUAYANA_TEMPLATE = `<!DOCTYPE html>
     <span class="clause-number">PRIMERA. Objeto y destino.</span> EL ARRENDADOR concede a EL ARRENDATARIO el uso
     y goce temporal de {{property_type}} denominado {{property_name}}, destinándose exclusivamente al uso
     convenido, quedando prohibido darle destino distinto sin consentimiento previo y por escrito.
-    {{inventory_text}}
+    {{property_description_text}} {{inventory_text}}
   </p>
 
   <p class="clause">
     <span class="clause-number">SEGUNDA. Vigencia.</span> {{term_binding_text}}, iniciando el {{start_date}} y
-    concluyendo el {{end_date}}, fecha en la que EL ARRENDATARIO deberá desocupar y entregar EL INMUEBLE sin
-    necesidad de requerimiento previo. {{auto_renewal_text}}
+    concluyendo el {{end_date}}. {{auto_renewal_text}}
   </p>
 
   <p class="clause">
     <span class="clause-number">TERCERA. Renta y depósito.</span> EL ARRENDATARIO pagará una renta mensual de
     <strong>{{monthly_rent}}</strong>, por mensualidades adelantadas, a más tardar el día {{payment_day}} de
-    cada mes. {{receipt_text}} Entrega asimismo la cantidad de <strong>{{deposit_amount}}</strong> en concepto de depósito en
+    cada mes. {{receipt_text}} {{rent_increase_text}} Entrega asimismo la cantidad de <strong>{{deposit_amount}}</strong> en concepto de depósito en
     garantía, la cual <em>no constituye renta anticipada</em> ni podrá aplicarse al pago de mensualidades.
     {{deposit_return_text}}
   </p>
@@ -533,14 +534,9 @@ export const COAHUAYANA_TEMPLATE = `<!DOCTYPE html>
   </p>
 
   <p class="clause">
-    <span class="clause-number">OCTAVA. Causales de rescisión.</span> Serán causas de rescisión, sin
-    responsabilidad para EL ARRENDADOR y con pérdida del depósito en garantía como pena convencional: a) la
-    falta de pago oportuno de una o más mensualidades; b) el uso de EL INMUEBLE para fin distinto al convenido;
-    c) los daños causados por culpa o negligencia de EL ARRENDATARIO; d) la variación de la forma de
-    EL INMUEBLE sin consentimiento expreso; e) el subarrendamiento o cesión no autorizados; f) la violación de
-    las prohibiciones de la cláusula Sexta; y g) el incumplimiento de cualquiera otra obligación pactada.
-    {{penalty_text}}
-  </p>
+    <span class="clause-number">OCTAVA. Causales de rescisión.</span> {{rescission_text}}
+
+  <p class="clause"><span class="clause-number">Mora y penalización.</span> {{penalty_text}}</p>
 
   {{early_termination_clause}}
 
@@ -553,10 +549,7 @@ export const COAHUAYANA_TEMPLATE = `<!DOCTYPE html>
   </p>
 
   <p class="clause">
-    <span class="clause-number">DÉCIMA. Preferencia para renovar.</span> Al término de la vigencia, si
-    EL ARRENDATARIO está al corriente en sus pagos y ha cumplido las cláusulas de este contrato, gozará de
-    preferencia para renovarlo en igualdad de condiciones frente a terceros, siempre que lo manifieste con al
-    menos 30 días naturales de anticipación y ambas partes convengan los nuevos términos.
+    <span class="clause-number">DÉCIMA. Preferencia para renovar.</span> {{renewal_preference_text}}
   </p>
 
   <p class="clause">
@@ -572,6 +565,10 @@ export const COAHUAYANA_TEMPLATE = `<!DOCTYPE html>
   </p>
 
   {{tenancy_law_text}}
+
+  {{general_rules_clause}}
+
+  {{personal_data_clause}}
 
   <p class="clause">
     <span class="clause-number">DÉCIMA TERCERA. Legislación aplicable y jurisdicción.</span> {{jurisdiction_text}}
@@ -627,5 +624,13 @@ export const CONTRACT_VARIABLES = [
   'tenancy_law_text',
   'legal_basis_text',
   'early_termination_clause',
+  'rescission_text',
+  'renewal_preference_text',
+  'rent_increase_text',
+  'property_description_text',
+  'general_rules_clause',
+  'personal_data_clause',
+  'furniture_clause',
+  'furniture_annex',
   'noise_clause',
 ];

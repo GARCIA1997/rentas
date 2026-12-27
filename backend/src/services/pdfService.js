@@ -7,7 +7,21 @@ import {
   resolveTenancyLaw,
   buildLegalBasisText,
   buildJurisdictionText,
+  requiresSeparateFurnitureContract,
 } from '../db/legalFramework.js';
+import {
+  autoRenewalText,
+  buildFurnitureTexts,
+  generalRulesClause,
+  personalDataClause,
+  propertyDescription,
+  renewalPreferenceText,
+  rentIncreaseText,
+  rescissionText,
+  splitFurnitureAmounts,
+} from './contractClauses.js';
+import { escapeHtml } from '../utils/escapeHtml.js';
+import { mexicoToday } from '../utils/mexicoDate.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -26,8 +40,12 @@ const getIconDataUri = () => {
 export const formatCurrency = (amount) =>
   new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(Number(amount));
 
+// Las fechas de negocio se guardan a medianoche UTC del día que representan: formatearlas en
+// otra zona imprimiría el día anterior.
 export const formatDate = (date) =>
-  new Intl.DateTimeFormat('es-MX', { year: 'numeric', month: 'long', day: 'numeric' }).format(new Date(date));
+  new Intl.DateTimeFormat('es-MX', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' }).format(
+    new Date(date)
+  );
 
 export const renderTemplate = (templateContent, variables) => {
   return templateContent.replace(/{{\s*(\w+)\s*}}/g, (_, key) =>
@@ -35,7 +53,7 @@ export const renderTemplate = (templateContent, variables) => {
   );
 };
 
-export const buildContractVariables = (contract) => {
+export const buildContractVariables = (contract, legalProfile = null) => {
   const penalty = contract.penaltyRules || {};
   const depositPolicy = contract.depositReturnPolicy || {};
   const utilities = contract.utilities || {};
@@ -54,10 +72,23 @@ export const buildContractVariables = (contract) => {
   // arman aquí lo reutilizan para no decir "EL INMUEBLE" dentro de un contrato de local.
   const subject = contract.property.propertyType === 'LOCAL' ? 'EL LOCAL' : 'EL INMUEBLE';
 
-  // Build inventory text
-  const inventoryText = inventory.length > 0
-    ? `${subject} incluye: ${inventory.map((item) => item.name).join(', ')}.`
+  const inventoryText = inventory.length > 0 && !contract.isFurnished
+    ? `${subject} incluye: ${inventory.map((item) => escapeHtml(item.name)).join(', ')}.`
     : '';
+
+  const waterText = contract.waterIncluded
+    ? 'El servicio de agua se encuentra comprendido en la renta mensual pactada.'
+    : 'El servicio de agua corre por cuenta de EL ARRENDATARIO, en adición e independientemente de la renta pactada.';
+
+  // Donde los muebles van en contrato aparte, la renta y el depósito de éste son sólo los de la finca.
+  const isFurnitureSeparate =
+    contract.isFurnished && requiresSeparateFurnitureContract(jurisdiction, contract.property.propertyType);
+  const amounts = isFurnitureSeparate
+    ? splitFurnitureAmounts(contract)
+    : { houseRent: contract.monthlyRent, houseDeposit: contract.depositAmount };
+
+  const landlordName = contract.representative?.fullName || 'No asignado';
+  const signatureDate = formatDate(mexicoToday());
 
   // Build utilities text
   const utilitiesText =
@@ -65,11 +96,11 @@ export const buildContractVariables = (contract) => {
       ? `${utilities.water ? 'El servicio de agua será pagado al arrendador. ' : ''}${
           utilities.electricity ? 'Luz y otros servicios corren por cuenta del Arrendatario. ' : ''
         }${utilities.gas ? 'Gas por cuenta del Arrendatario.' : ''}`
-      : 'Los servicios de energía eléctrica, gas y demás consumos serán cubiertos por EL ARRENDATARIO, quien deberá acreditar su pago al término del contrato. El servicio de agua corre por cuenta de EL ARRENDADOR.';
+      : `${waterText} Los servicios de energía eléctrica, gas y demás consumos serán cubiertos por EL ARRENDATARIO, quien deberá acreditar su pago al término del contrato.`;
 
   // Build convivance rules (default if not provided)
   const convivanceRulesText = contract.convivanceRules
-    ? `<p class="clause">${contract.convivanceRules}</p>`
+    ? `<p class="clause">${escapeHtml(contract.convivanceRules).replace(/\n/g, '<br>')}</p>`
     : `<p class="clause">
         EL ARRENDATARIO se obliga a mantener una convivencia respetuosa con los demás ocupantes y vecinos,
         absteniéndose de generar ruidos que excedan un nivel moderado, en especial durante el horario de
@@ -88,11 +119,11 @@ export const buildContractVariables = (contract) => {
           partes lo suscribieron libremente y en su presencia:
         </p>
         <p class="clause">
-          <strong>Nombre:</strong> ${witness.name} &nbsp;·&nbsp; <strong>Teléfono:</strong> ${witness.phone || 'N/A'}
+          <strong>Nombre:</strong> ${escapeHtml(witness.name)} &nbsp;·&nbsp; <strong>Teléfono:</strong> ${escapeHtml(witness.phone || 'N/A')}
         </p>
         <div style="margin-top: 34px; width: 45%; text-align: center;">
           <div style="border-top: 1px solid #0f172a; padding-top: 5px; font-size: 11px;">
-            ${witness.name}<br>Testigo
+            ${escapeHtml(witness.name)}<br>Testigo
           </div>
         </div>
       </div>`
@@ -100,45 +131,43 @@ export const buildContractVariables = (contract) => {
 
   return {
     logo_src: getIconDataUri(),
-    landlord_name: landlord.name || contract.representative?.fullName || 'No asignado',
-    landlord_phone: landlord.phone || contract.representative?.phone || 'N/A',
-    representative_name: contract.representative?.fullName || 'No asignado',
-    representative_position: contract.representative?.position || '',
+    landlord_name: escapeHtml(landlord.name || landlordName),
+    landlord_phone: escapeHtml(landlord.phone || contract.representative?.phone || 'N/A'),
+    representative_name: escapeHtml(landlordName),
+    representative_position: escapeHtml(contract.representative?.position),
     // Fragmento que se intercala en el proemio, entre el nombre y la coma que ya trae la
     // plantilla: "<nombre>, en su carácter de Administrador, a quien...". Sin él, queda
     // "<nombre>, a quien...", que también es gramatical.
     representative_position_text: contract.representative?.position
-      ? `, en su carácter de ${contract.representative.position}`
+      ? `, en su carácter de ${escapeHtml(contract.representative.position)}`
       : '',
-    representative_id_document: contract.representative?.idDocument || '',
-    tenant_name: contract.tenant.fullName,
-    tenant_id_document: contract.tenant.idDocument || 'N/A',
+    representative_id_document: escapeHtml(contract.representative?.idDocument),
+    tenant_name: escapeHtml(contract.tenant.fullName),
+    tenant_id_document: escapeHtml(contract.tenant.idDocument || 'N/A'),
     // La CURP se intercala tras la clave de elector en la misma declaración ("identificarse
     // con {{tenant_id_document}}{{tenant_curp_text}}"); condicional porque no todo tenant
     // pasó por el escaneo del INE (alta manual) y la plantilla no puede quedar con ", CURP ,".
-    tenant_curp_text: contract.tenant.curp ? `, CURP ${contract.tenant.curp}` : '',
+    tenant_curp_text: contract.tenant.curp ? `, CURP ${escapeHtml(contract.tenant.curp)}` : '',
     // Domicilio previo del arrendatario (el que traía en el INE al momento de firmar, no el
     // del inmueble arrendado) — se intercala en el proemio tras el nombre: "{{tenant_name}}
     // {{tenant_address_text}}, a quien...".
-    tenant_address_text: contract.tenant.address ? `, con domicilio en ${contract.tenant.address}` : '',
+    tenant_address_text: contract.tenant.address ? `, con domicilio en ${escapeHtml(contract.tenant.address)}` : '',
     property_type: contract.property.propertyType === 'HOUSE' ? 'casa habitación' : 'local comercial',
-    property_name: contract.property.name,
-    property_address: contract.property.address,
-    property_city: contract.property.city,
-    property_postal_code: contract.property.postalCode,
+    property_name: escapeHtml(contract.property.name),
+    property_address: escapeHtml(contract.property.address),
+    property_city: escapeHtml(contract.property.city),
+    property_postal_code: escapeHtml(contract.property.postalCode),
     start_date: formatDate(contract.startDate),
     end_date: formatDate(contract.endDate),
     duration_months: contract.durationMonths.toString(),
     payment_day: contract.paymentDay?.toString() ?? '5',
-    monthly_rent: formatCurrency(contract.monthlyRent),
-    deposit_amount: formatCurrency(contract.depositAmount),
+    monthly_rent: formatCurrency(amounts.houseRent),
+    deposit_amount: formatCurrency(amounts.houseDeposit),
     property_condition: 'buenas condiciones de habitabilidad y funcionamiento',
     additional_conditions: inventoryText,
     inventory_text: inventoryText,
     utilities_text: utilitiesText,
-    water_included_text: contract.waterIncluded
-      ? 'El servicio de agua se encuentra comprendido en la renta mensual pactada.'
-      : 'El servicio de agua corre por cuenta de EL ARRENDATARIO, en adición e independientemente de la renta pactada.',
+    water_included_text: waterText,
     convivance_rules: convivanceRulesText,
     additional_prohibitions: '',
     // Declara explícitamente si hay o no cajón asignado — silenciar la cláusula cuando no
@@ -148,22 +177,36 @@ export const buildContractVariables = (contract) => {
       ? 'EL ARRENDADOR otorga a EL ARRENDATARIO el uso de UN (1) cajón de estacionamiento dentro de EL INMUEBLE, en carácter accesorio y gratuito al arrendamiento. EL ARRENDATARIO se obliga a mantener libre y sin obstrucciones el acceso al cajón de estacionamiento en todo momento, de forma que no impida el tránsito o maniobra de otros vehículos dentro de EL INMUEBLE. EL ARRENDADOR no asume el carácter de depositario ni se hace responsable por daños, robos, pérdidas o afectaciones a vehículos, sus accesorios o los objetos que en ellos se dejen.'
       : 'EL INMUEBLE no cuenta con cajón de estacionamiento asignado a EL ARRENDATARIO en los términos de este contrato.',
     penalty_text: penalty.latePaymentPercentage
-      ? `Las partes convienen, como pena convencional por el retraso en el pago de la renta, un recargo del ${penalty.latePaymentPercentage}% mensual sobre el monto adeudado, calculado por cada mes o fracción de retraso.${
+      ? `Las partes convienen, como pena convencional por el retraso en el pago de la renta, un recargo del ${penalty.latePaymentPercentage}% mensual sobre el monto adeudado, calculado por cada mes o fracción de retraso, sin que el total de los recargos exceda el importe de la renta adeudada.${
           penalty.maxDamageCharge
             ? ` El cargo por daños ocasionados al inmueble se cuantificará conforme al costo real de reparación, hasta un máximo de ${formatCurrency(penalty.maxDamageCharge)}.`
             : ''
         }`
       : 'Las partes no pactan pena convencional adicional por mora, sin perjuicio del derecho de EL ARRENDADOR de exigir el pago de la renta vencida, los daños y perjuicios causados y la rescisión del contrato en términos de la cláusula respectiva.',
     deposit_return_text:
-      depositPolicy.description ||
+      escapeHtml(depositPolicy.description) ||
       `El depósito será devuelto a EL ARRENDATARIO dentro de los 30 días naturales siguientes a la entrega de ${subject}, previa verificación de su estado y de que se encuentre al corriente en el pago de servicios, descontándose en su caso el costo de las reparaciones por daños imputables a EL ARRENDATARIO, los adeudos pendientes y las penas convencionales devengadas, debiendo EL ARRENDADOR entregar el desglose correspondiente.`,
-    auto_renewal_text: contract.autoRenewal
-      ? 'Concluida la vigencia, el contrato se prorrogará automáticamente por periodos iguales en las mismas condiciones, salvo que cualquiera de las partes notifique a la otra por escrito su voluntad de no prorrogarlo, con al menos 30 días naturales de anticipación al vencimiento.'
-      : 'Este contrato no se prorroga de forma automática; para continuar la relación arrendaticia deberá celebrarse un nuevo contrato por escrito, de mutuo acuerdo entre las partes.',
-    signature_date: formatDate(new Date()),
+    auto_renewal_text: autoRenewalText({ autoRenewal: contract.autoRenewal, jurisdiction, subject }),
+    rent_increase_text: rentIncreaseText({ jurisdiction, tenancyLaw }),
+    rescission_text: rescissionText({ jurisdiction, tenancyLaw, subject }),
+    renewal_preference_text: renewalPreferenceText({ tenancyLaw, subject }),
+    property_description_text: propertyDescription(contract.property, subject),
+    general_rules_clause: generalRulesClause(),
+    personal_data_clause: personalDataClause(legalProfile),
+    ...buildFurnitureTexts({
+      contract,
+      jurisdiction,
+      landlord: landlordName,
+      formatCurrency,
+      formatDate,
+      signatureDate,
+    }),
+    signature_date: signatureDate,
     witness_section: witnessSection,
     jurisdiction_text: buildJurisdictionText(jurisdiction, contract.property.propertyType),
-    legal_basis_text: buildLegalBasisText(jurisdiction, contract.property.propertyType),
+    legal_basis_text: buildLegalBasisText(jurisdiction, contract.property.propertyType, {
+      isFurnished: contract.isFurnished,
+    }),
 
     // Bajo la Ley Inquilinaria de Michoacán (art. 14) el plazo es forzoso sólo para el
     // arrendador; pactarlo forzoso para ambos sería renunciar a un beneficio irrenunciable.
@@ -182,13 +225,12 @@ export const buildContractVariables = (contract) => {
       ? `<p class="clause"><span class="clause-number">Derechos irrenunciables.</span> Las partes reconocen
          que a este contrato le resulta aplicable la ${tenancyLaw.name}, cuyas disposiciones son de orden
          público y sus beneficios irrenunciables. En particular: el depósito en garantía no podrá exceder de
-         ${tenancyLaw.maxDepositMonths} mes de renta (art. 15); no se exige fiador (art. 16);
-         ${tenancyLaw.rentIncreaseCapNote} (art. 4); EL ARRENDATARIO tiene derecho de preferencia para el
-         nuevo arrendamiento si está al corriente (art. 8) y derecho al tanto si EL ARRENDADOR vende el
-         inmueble (art. 17); y en caso de fallecimiento de EL ARRENDATARIO se subrogarán en sus derechos
-         quienes hayan habitado el inmueble en los términos del art. 7. EL ARRENDADOR se obliga a presentar
-         este contrato para su registro ante la Oficina Rentística dentro de los
-         ${tenancyLaw.registrationDeadlineDays} días siguientes a su firma (arts. 3 y 26).</p>`
+         ${tenancyLaw.maxDepositMonths} mes de renta (art. 15); la renta sólo podrá incrementarse una vez al año y
+         hasta en un ${jurisdiction.rentIncreaseCap.percent}% (art. 4); EL ARRENDATARIO al corriente tiene
+         preferencia para el nuevo arrendamiento (art. 8) y derecho al tanto si EL ARRENDADOR vende el inmueble
+         (art. 17); y, si EL ARRENDATARIO fallece, se subrogarán en sus derechos los familiares que habiten el
+         inmueble, en los términos del art. 7. Cualquiera de las partes podrá registrar este contrato ante la
+         Oficina Rentística (arts. 3 y 26).</p>`
       : '',
 
     // Terminación anticipada VOLUNTARIA por EL ARRENDATARIO — distinta de la rescisión por
@@ -201,8 +243,8 @@ export const buildContractVariables = (contract) => {
     early_termination_clause: tenancyLaw?.tenantMayTerminate
       ? `<p class="clause"><span class="clause-number">Terminación anticipada por EL ARRENDATARIO.</span>
          EL ARRENDATARIO podrá dar por terminado este contrato antes de su vencimiento dando aviso por
-         escrito a EL ARRENDADOR con ${tenancyLaw.tenantNoticeMonths} (dos) meses de anticipación, en
-         términos del artículo 14 de la ${tenancyLaw.name}, plazo que las partes no pueden acortar por
+         escrito a EL ARRENDADOR con ${tenancyLaw.tenantNoticeMonths} (dos) meses de anticipación, ante dos testigos,
+         fedatario público o en jurisdicción voluntaria, en términos del artículo 14 de la ${tenancyLaw.name}, plazo que las partes no pueden acortar por
          tratarse de un derecho irrenunciable (art. 2). De no darse el aviso con la anticipación señalada,
          EL ARRENDATARIO resarcirá a EL ARRENDADOR con el importe de las rentas correspondientes al plazo
          de aviso omitido, quedando para ello el depósito en garantía a disposición de EL ARRENDADOR,
@@ -309,19 +351,19 @@ export const buildReceiptHtml = (payment) => {
     </div>
     <div class="meta">
       Folio ${payment.id.slice(-8).toUpperCase()}<br>
-      Emitido el ${formatDate(new Date())}
+      Emitido el ${formatDate(mexicoToday())}
     </div>
   </div>
 
   <div class="card">
-    <div class="row"><span class="label">Inquilino</span><span class="value">${payment.tenant.fullName}</span></div>
-    <div class="row"><span class="label">Propiedad</span><span class="value">${payment.property.name}</span></div>
-    <div class="row"><span class="label">Dirección</span><span class="value">${payment.property.address}, ${payment.property.city}</span></div>
+    <div class="row"><span class="label">Inquilino</span><span class="value">${escapeHtml(payment.tenant.fullName)}</span></div>
+    <div class="row"><span class="label">Propiedad</span><span class="value">${escapeHtml(payment.property.name)}</span></div>
+    <div class="row"><span class="label">Dirección</span><span class="value">${escapeHtml(payment.property.address)}, ${escapeHtml(payment.property.city)}</span></div>
     <div class="row"><span class="label">Concepto</span><span class="value">${conceptLabel} — ${formatDate(payment.dueDate)}</span></div>
     <div class="row"><span class="label">Vencimiento</span><span class="value">${formatDate(payment.dueDate)}</span></div>
     <div class="row"><span class="label">Fecha de pago</span><span class="value">${payment.paidDate ? formatDate(payment.paidDate) : 'Pendiente'}</span></div>
     <div class="row"><span class="label">Método de pago</span><span class="value">${methodLabels[payment.paymentMethod] ?? payment.paymentMethod}</span></div>
-    ${payment.notes ? `<div class="row"><span class="label">Notas</span><span class="value">${payment.notes}</span></div>` : ''}
+    ${payment.notes ? `<div class="row"><span class="label">Notas</span><span class="value">${escapeHtml(payment.notes)}</span></div>` : ''}
   </div>
 
   ${transactionRows ? `<div class="card">${transactionRows}</div>` : ''}

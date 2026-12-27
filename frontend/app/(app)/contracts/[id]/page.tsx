@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useState, FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { Modal } from '@/components/Modal';
-import { ChoiceRow, FormError, FormSection, MoneyField, SelectField, SwitchField, TextAreaField, TextField, ValueRow, useFormId } from '@/components/ios/Form';
+import { ContractEditModal } from '@/components/contracts/ContractEditModal';
+import { LegalWarnings } from '@/components/contracts/LegalWarnings';
+import { ChoiceRow, Form, FormSection, SwitchField, TextAreaField, ValueRow, useFormId } from '@/components/ios/Form';
 import { ListSkeleton } from '@/components/ios/Controls';
 import { btnDestructive, btnNeutral, btnPrimary } from '@/components/ios/buttons';
 import { useAuth } from '@/hooks/useAuth';
@@ -15,11 +17,7 @@ import {
   contractsApi,
   rentPaymentsApi,
   RentPayment,
-  representativesApi,
-  contractTemplatesApi,
   Contract,
-  Representative,
-  ContractTemplateSummary,
 } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
@@ -49,172 +47,6 @@ const statusLabels: Record<Contract['status'], string> = {
   CANCELLED: 'Cancelado',
 };
 
-interface EditFormState {
-  representativeId: string;
-  templateId: string;
-  startDate: string;
-  endDate: string;
-  monthlyRent: string;
-  depositAmount: string;
-  waterIncluded: boolean;
-  hasParking: boolean;
-  autoRenewal: boolean;
-  latePaymentPercentage: string;
-  maxDamageCharge: string;
-  depositReturnDescription: string;
-}
-
-function ContractEditModal({
-  contract,
-  isOpen,
-  onClose,
-  onSaved,
-}: {
-  contract: Contract;
-  isOpen: boolean;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const { token } = useAuth();
-  const { showToast } = useToast();
-  const formId = useFormId();
-  const [representatives, setRepresentatives] = useState<Representative[]>([]);
-  const [templates, setTemplates] = useState<ContractTemplateSummary[]>([]);
-  const [form, setForm] = useState<EditFormState | null>(null);
-  const [error, setError] = useState('');
-  const [isSaving, setIsSaving] = useState(false);
-
-  useEffect(() => {
-    if (!isOpen || !token) return;
-    setError('');
-    setForm({
-      representativeId: contract.representativeId ?? '',
-      templateId: contract.templateUsed ?? '',
-      startDate: contract.startDate.slice(0, 10),
-      endDate: contract.endDate?.slice(0, 10) ?? '',
-      monthlyRent: contract.monthlyRent,
-      depositAmount: contract.depositAmount,
-      waterIncluded: contract.waterIncluded,
-      hasParking: contract.hasParking,
-      autoRenewal: contract.autoRenewal,
-      latePaymentPercentage: contract.penaltyRules?.latePaymentPercentage?.toString() ?? '',
-      maxDamageCharge: contract.penaltyRules?.maxDamageCharge?.toString() ?? '',
-      depositReturnDescription: contract.depositReturnPolicy?.description ?? '',
-    });
-    Promise.all([representativesApi.list(token), contractTemplatesApi.list(token)]).then(([reps, tpls]) => {
-      setRepresentatives(reps.filter((r) => r.isActive));
-      setTemplates(tpls);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, token, contract.id]);
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!token || !form) return;
-    setError('');
-    setIsSaving(true);
-    try {
-      const payload = {
-        representativeId: form.representativeId || undefined,
-        templateId: form.templateId || undefined,
-        startDate: form.startDate,
-        endDate: form.endDate,
-        monthlyRent: Number(form.monthlyRent),
-        depositAmount: Number(form.depositAmount),
-        waterIncluded: form.waterIncluded,
-        hasParking: form.hasParking,
-        autoRenewal: form.autoRenewal,
-        penaltyRules: {
-          latePaymentPercentage: form.latePaymentPercentage ? Number(form.latePaymentPercentage) : undefined,
-          maxDamageCharge: form.maxDamageCharge ? Number(form.maxDamageCharge) : undefined,
-        },
-        depositReturnPolicy: { description: form.depositReturnDescription || undefined },
-      };
-      await contractsApi.update(contract.id, payload, token);
-      showToast('Contrato actualizado.', 'success');
-      onSaved();
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al guardar');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title="Editar contrato"
-      action={{ label: isSaving ? 'Guardando…' : 'Guardar', formId, disabled: isSaving || !form }}
-    >
-      {form && (
-        <form id={formId} onSubmit={handleSubmit} className="space-y-6">
-          <FormError>{error}</FormError>
-
-          <FormSection title="Firma">
-            <SelectField
-              label="Representante"
-              value={form.representativeId}
-              onChange={(representativeId) => setForm({ ...form, representativeId })}
-              placeholder="Sin asignar"
-              options={representatives.map((r) => ({ value: r.id, label: r.position ? `${r.fullName} — ${r.position}` : r.fullName }))}
-            />
-            <SelectField
-              label="Plantilla"
-              value={form.templateId}
-              onChange={(templateId) => setForm({ ...form, templateId })}
-              placeholder="Sin plantilla"
-              options={templates.map((t) => ({ value: t.id, label: t.name }))}
-            />
-          </FormSection>
-
-          <FormSection
-            title="Vigencia"
-            footer="Cambiar las fechas no regenera el calendario de pagos ya creado; si hace falta, ajusta los pagos a mano."
-          >
-            <TextField label="Inicio" type="date" value={form.startDate} onChange={(startDate) => setForm({ ...form, startDate })} required />
-            <TextField label="Fin" type="date" value={form.endDate} onChange={(endDate) => setForm({ ...form, endDate })} required />
-          </FormSection>
-
-          <FormSection title="Montos">
-            <MoneyField label="Renta mensual" value={form.monthlyRent} onChange={(monthlyRent) => setForm({ ...form, monthlyRent })} required />
-            <MoneyField label="Depósito" value={form.depositAmount} onChange={(depositAmount) => setForm({ ...form, depositAmount })} required />
-          </FormSection>
-
-          <FormSection title="Condiciones">
-            <SwitchField label="Agua incluida" checked={form.waterIncluded} onChange={(waterIncluded) => setForm({ ...form, waterIncluded })} />
-            {contract.property?.propertyType === 'HOUSE' && (
-              <SwitchField label="Estacionamiento" checked={form.hasParking} onChange={(hasParking) => setForm({ ...form, hasParking })} />
-            )}
-            <SwitchField label="Renovación automática" checked={form.autoRenewal} onChange={(autoRenewal) => setForm({ ...form, autoRenewal })} />
-          </FormSection>
-
-          <FormSection title="Penalizaciones">
-            <TextField
-              label="Por retraso"
-              type="number"
-              inputMode="decimal"
-              min="0"
-              step="0.1"
-              placeholder="0"
-              suffix="%"
-              value={form.latePaymentPercentage}
-              onChange={(latePaymentPercentage) => setForm({ ...form, latePaymentPercentage })}
-            />
-            <MoneyField label="Máximo por daños" value={form.maxDamageCharge} onChange={(maxDamageCharge) => setForm({ ...form, maxDamageCharge })} />
-            <TextAreaField
-              label="Devolución del depósito"
-              value={form.depositReturnDescription}
-              onChange={(depositReturnDescription) => setForm({ ...form, depositReturnDescription })}
-            />
-          </FormSection>
-        </form>
-      )}
-    </Modal>
-  );
-}
-
 function ContractCancelModal({
   contract,
   isOpen,
@@ -230,28 +62,20 @@ function ContractCancelModal({
   const { showToast } = useToast();
   const formId = useFormId();
   const [reason, setReason] = useState('');
-  const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    if (isOpen) {
-      setReason('');
-      setError('');
-    }
+    if (isOpen) setReason('');
   }, [isOpen]);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!token || !reason.trim()) return;
-    setError('');
+  const handleSubmit = async () => {
+    if (!token) return;
     setIsSaving(true);
     try {
       await contractsApi.cancel(contract.id, reason.trim(), token);
       showToast('Contrato cancelado.', 'success');
       onCancelled();
       onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al cancelar el contrato');
     } finally {
       setIsSaving(false);
     }
@@ -263,10 +87,9 @@ function ContractCancelModal({
       onClose={onClose}
       title="Cancelar contrato"
       subtitle={contractFolio(contract)}
-      action={{ label: isSaving ? 'Cancelando…' : 'Cancelar', formId, disabled: isSaving || !reason.trim(), destructive: true }}
+      action={{ label: isSaving ? 'Cancelando…' : 'Cancelar', formId, disabled: isSaving, destructive: true }}
     >
-      <form id={formId} onSubmit={handleSubmit} className="space-y-6">
-        <FormError>{error}</FormError>
+      <Form id={formId} onSubmit={handleSubmit}>
         <p className="flex items-start gap-2.5 rounded-xl bg-danger/10 px-4 py-3 text-[15px] leading-5 text-danger">
           <span className="material-symbols-outlined text-[20px]">warning</span>
           Se eliminarán los pagos pendientes futuros y la propiedad quedará libre. Los pagos ya registrados se conservan.
@@ -275,6 +98,8 @@ function ContractCancelModal({
           <TextAreaField
             label="Motivo de la cancelación"
             hideLabel
+            name="reason"
+            required
             rows={4}
             maxLength={1000}
             value={reason}
@@ -289,7 +114,7 @@ function ContractCancelModal({
           <ValueRow label="Por retraso">{contract.penaltyRules?.latePaymentPercentage ? `${contract.penaltyRules.latePaymentPercentage}%` : 'Sin definir'}</ValueRow>
           <ValueRow label="Máximo por daños">{contract.penaltyRules?.maxDamageCharge ? money(contract.penaltyRules.maxDamageCharge) : 'Sin definir'}</ValueRow>
         </FormSection>
-      </form>
+      </Form>
     </Modal>
   );
 }
@@ -538,22 +363,7 @@ export default function ContractDetailPage() {
             </article>
           )}
 
-          {/* Aviso Legal Ámbar */}
-          {contract.legalWarnings && contract.legalWarnings.length > 0 && (
-            <article className="bg-warning/12 border border-warning/30 rounded-lg p-3.5 shadow-card flex items-start gap-3">
-              <span className="material-symbols-outlined text-warning text-[22px] flex-shrink-0 mt-0.5 fill">warning</span>
-              <div className="flex-1">
-                <h2 className="text-label-lg font-sans text-warning font-bold">
-                  {contract.legalWarnings.length === 1 ? 'Observación Jurídica Detectada' : `${contract.legalWarnings.length} Observaciones Jurídicas`}
-                </h2>
-                {contract.legalWarnings.map((w) => (
-                  <p key={w} className="text-body-sm font-sans text-warning mt-0.5 leading-snug">
-                    {w}
-                  </p>
-                ))}
-              </div>
-            </article>
-          )}
+          <LegalWarnings warnings={contract.legalWarnings ?? []} />
 
           {/* Partes del Contrato */}
           <article className={card}>
@@ -660,7 +470,7 @@ export default function ContractDetailPage() {
                 ['event_available', 'Fecha de inicio', formatDate(contract.startDate)],
                 ['event_busy', 'Fecha de término', contract.endDate ? formatDate(contract.endDate) : '—'],
                 ['today', 'Día de corte y pago', `Día ${String(contract.paymentDay).padStart(2, '0')} de cada mes`],
-                ['badge', 'Plantilla', contract.templateUsed],
+                ['badge', 'Plantilla', contract.templateName ?? '—'],
                 ['history_edu', 'Firma', contract.signedAt ? `${formatDate(contract.signedAt)} · ${contract.signedDigitallyPhone ? 'Digital' : 'Física'}` : 'Pendiente'],
               ].map(([icon, label, value]) => (
                 <div key={label} className="flex justify-between py-1 border-b border-line gap-3">
@@ -716,6 +526,19 @@ export default function ContractDetailPage() {
               )}
             </div>
           </article>
+
+          {contract.inventory && contract.inventory.length > 0 && (
+            <FormSection
+              title={contract.isFurnished ? 'Mobiliario' : 'Equipo incluido'}
+              footer={contract.furnitureRent ? `${money(contract.furnitureRent)} de la renta corresponden a los muebles.` : undefined}
+            >
+              {contract.inventory.map((item, i) => (
+                <ValueRow key={i} label={item.quantity && item.quantity > 1 ? `${item.name} (${item.quantity})` : item.name}>
+                  {[item.condition, item.value && money(item.value)].filter(Boolean).join(' · ')}
+                </ValueRow>
+              ))}
+            </FormSection>
+          )}
 
           {/* Calendario de Pagos */}
           {rentPayments.length > 0 && (
@@ -804,7 +627,7 @@ export default function ContractDetailPage() {
                 WhatsApp
               </button>
             </div>
-            {contract.documentUrl && (
+            {contract.documentUrl && !contract.signedAt && (
               <button type="button" onClick={handleGeneratePdf} disabled={isGeneratingPdf} className={btnNeutral}>
                 Regenerar PDF
               </button>
@@ -825,7 +648,7 @@ export default function ContractDetailPage() {
         </main>
       </div>
 
-      <ContractEditModal contract={contract} isOpen={isEditOpen} onClose={() => setIsEditOpen(false)} onSaved={() => loadContract({ silent: true })} />
+      {isEditOpen && <ContractEditModal contract={contract} onClose={() => setIsEditOpen(false)} onSaved={() => loadContract({ silent: true })} />}
       <ContractCancelModal
         contract={contract}
         isOpen={isCancelOpen}

@@ -7,26 +7,39 @@ const termValidators = [
   // están vigentes en el mundo físico (renta cobrada desde antes de usar el sistema).
   // buildPaymentSchedule() ya marca OVERDUE los pagos cuya dueDate cae en el pasado,
   // así que no hay inconsistencia en generar el calendario de un contrato retroactivo.
-  body('startDate').isISO8601().withMessage('Valid start date required'),
-  body('durationMonths').isInt({ min: 1, max: 360 }).withMessage('Duration must be between 1 and 360 months'),
-  body('paymentDay').isInt({ min: 1, max: 31 }).withMessage('Payment day must be between 1 and 31'),
-  body('monthlyRent').isFloat({ min: 0.01 }).withMessage('Monthly rent must be greater than 0'),
-  body('depositAmount').isFloat({ min: 0 }).withMessage('Deposit amount cannot be negative'),
+  body('startDate').isISO8601().withMessage('Elige una fecha de inicio válida'),
+  body('durationMonths').isInt({ min: 1, max: 180 }).withMessage('La duración debe ser de 1 a 180 meses'),
+  body('paymentDay').isInt({ min: 1, max: 31 }).withMessage('El día de pago debe ser del 1 al 31'),
+  body('monthlyRent').isFloat({ min: 0.01 }).withMessage('La renta debe ser mayor a 0'),
+  body('depositAmount').isFloat({ min: 0 }).withMessage('El depósito no puede ser negativo'),
   body('waterIncluded').optional().isBoolean(),
   body('hasParking').optional().isBoolean(),
   body('autoRenewal').optional().isBoolean(),
+  body('isFurnished').optional().isBoolean().toBoolean(),
+  body('furnitureRent')
+    .optional({ values: 'null' })
+    .isFloat({ min: 0 })
+    .withMessage('La renta de los muebles no puede ser negativa'),
+  body('inventory').optional({ values: 'null' }).isArray({ max: 200 }).withMessage('El inventario admite hasta 200 artículos'),
+  body('inventory.*.name').trim().notEmpty().withMessage('Escribe el nombre del artículo').isLength({ max: 120 }),
+  body('inventory.*.quantity').optional().isInt({ min: 1, max: 999 }).withMessage('La cantidad debe ser de 1 a 999').toInt(),
+  body('inventory.*.condition').optional().isIn(['Nuevo', 'Bueno', 'Regular']).withMessage('Elige el estado del artículo'),
+  body('inventory.*.value').optional({ values: 'null' }).isFloat({ min: 0 }).withMessage('El valor no puede ser negativo'),
+  body('inventory.*.notes').optional().isString().trim().isLength({ max: 200 }).withMessage('Las observaciones no pueden pasar de 200 caracteres'),
+  body('convivanceRules').optional().isString().isLength({ max: 4000 }).withMessage('Las reglas no pueden pasar de 4000 caracteres'),
+  body('witnessInfo.name').optional().isString().isLength({ max: 120 }).withMessage('El nombre no puede pasar de 120 caracteres'),
 ];
 
 // tenantId/propertyId are only set at creation — the auto-generated payment
 // schedule is tied to them, so they aren't editable afterwards.
 const createValidators = [
-  body('tenantId').notEmpty().withMessage('Tenant is required'),
-  body('propertyId').notEmpty().withMessage('Property is required'),
+  body('tenantId').notEmpty().withMessage('Elige un inquilino'),
+  body('propertyId').notEmpty().withMessage('Elige una propiedad'),
   ...termValidators,
 ];
 
 const cancelValidators = [
-  body('reason').trim().notEmpty().withMessage('Cancellation reason is required').isLength({ max: 1000 }),
+  body('reason').trim().notEmpty().withMessage('Escribe el motivo de la cancelación').isLength({ max: 1000 }).withMessage('El motivo no puede pasar de 1000 caracteres'),
 ];
 
 const runValidators = async (req, validators) => {
@@ -44,7 +57,35 @@ export const list = async (req, res, next) => {
 
 export const getOne = async (req, res, next) => {
   try {
-    res.json(await contractService.getContract(req.params.id));
+    res.json(await contractService.getContractWithTemplate(req.params.id));
+  } catch (error) {
+    next(error);
+  }
+};
+
+const legalCheckValidators = [
+  body('propertyId').notEmpty().withMessage('Elige una propiedad'),
+  body('durationMonths').isInt({ min: 1 }).withMessage('Indica la duración'),
+  body('monthlyRent').isFloat({ min: 0.01 }).withMessage('La renta debe ser mayor a 0'),
+  body('depositAmount').isFloat({ min: 0 }).withMessage('El depósito no puede ser negativo'),
+];
+
+export const legalCheck = async (req, res, next) => {
+  try {
+    const errors = await runValidators(req, legalCheckValidators);
+    if (!errors.isEmpty()) {
+      return res.status(422).json({ errors: errors.array() });
+    }
+    const { propertyId, durationMonths, monthlyRent, depositAmount, isFurnished, furnitureRent } = req.body;
+    const legalWarnings = await contractService.previewLegalWarnings({
+      propertyId,
+      durationMonths: Number(durationMonths),
+      monthlyRent,
+      depositAmount,
+      isFurnished,
+      furnitureRent,
+    });
+    res.json({ legalWarnings });
   } catch (error) {
     next(error);
   }
@@ -89,8 +130,7 @@ export const remove = async (req, res, next) => {
 
 export const generatePdf = async (req, res, next) => {
   try {
-    const contract = await contractService.generateContractPdf(req.params.id);
-    res.json(contract);
+    res.json(await contractService.generateContractPdf(req.params.id));
   } catch (error) {
     next(error);
   }
@@ -147,8 +187,8 @@ export const getRenewalAlerts = async (req, res, next) => {
 export const initiateRenewal = async (req, res, next) => {
   try {
     const renewalValidators = [
-      body('monthlyRent').isFloat({ min: 0.01 }).withMessage('Monthly rent must be greater than 0'),
-      body('durationMonths').isInt({ min: 1, max: 360 }).withMessage('Duration must be between 1 and 360 months'),
+      body('monthlyRent').isFloat({ min: 0.01 }).withMessage('La renta debe ser mayor a 0'),
+      body('durationMonths').isInt({ min: 1, max: 180 }).withMessage('La duración debe ser de 1 a 180 meses'),
       body('representativeId').optional().isString(),
     ];
 

@@ -209,10 +209,14 @@ model Contract {
   // Dispara la cláusula de estacionamiento (1 cajón) en las plantillas de casa
   // habitación — ver buildContractVariables en pdfService.js.
   hasParking           Boolean        @default(false)
+  // Casa amueblada: `furnitureRent` es la parte de `monthlyRent` que corresponde a los
+  // muebles, no un cobro adicional. El mobiliario se detalla en `inventory`.
+  isFurnished          Boolean        @default(false)
+  furnitureRent        Decimal?       @db.Decimal(12, 2)
   depositReturnPolicy  Json? // JSON for flexibility: {condition: "perfect/minor/major", percentage: 100}
   penaltyRules         Json? // JSON: {latePaymentPenalty: 2, maxDamageCharge: 5000}
   terms                Json? // JSON: array of custom clauses
-  inventory            Json? // JSON: array of items included {name, condition, notes}
+  inventory            Json? // JSON: [{name, quantity, condition, value, notes}]
   utilities            Json? // JSON: {water, electricity, gas, etc} - who pays (tenant/landlord/included)
   convivanceRules      String? // Convivencia, ruidos, horarios permitidos
   witnessInfo          Json? // JSON: {name, phone, signature} - referencia de testigo
@@ -275,6 +279,8 @@ model ContractTemplate {
   // Evita emparejar un local comercial con el contrato de casa habitación, cuyo clausulado
   // declara un destino distinto.
   propertyType    PropertyType?
+  // Un contrato amueblado sólo usa plantillas amuebladas, y al revés.
+  isFurnished     Boolean       @default(false)
   isDefault       Boolean       @default(false)
   createdBy       String
   createdAt       DateTime      @default(now())
@@ -625,4 +631,15 @@ model WhatsAppSession {
   workerId     String? // arrendamiento: un solo worker por número
   heartbeatAt  DateTime?
   updatedAt    DateTime              @updatedAt
+}
+
+// Responsable del tratamiento de datos personales: lo publica /legal/privacidad y lo cita el
+// contrato. Una sola fila; se captura en Ajustes porque el repositorio es público.
+model LegalProfile {
+  id              String   @id @default("default")
+  responsibleName String
+  address         String
+  email           String
+  phone           String?
+  updatedAt       DateTime @updatedAt
 }

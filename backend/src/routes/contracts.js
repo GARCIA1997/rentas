@@ -12,6 +12,7 @@ router.get('/renewal-alerts', contractController.getRenewalAlerts);
 router.get('/', contractController.list);
 router.get('/:id', contractController.getOne);
 router.post('/', contractController.create);
+router.post('/legal-check', contractController.legalCheck);
 router.put('/:id', contractController.update);
 router.delete('/:id', contractController.remove);
 router.post('/:id/generate-pdf', contractController.generatePdf);

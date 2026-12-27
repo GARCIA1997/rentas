@@ -1,5 +1,6 @@
 'use client';
 
+import { LegalLinks } from '@/components/legal/LegalLinks';
 import { BrandLogo } from '@/components/BrandLogo';
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -156,6 +157,7 @@ function RegisterContent() {
         <button type="submit" disabled={isSubmitting} className={`${btnPrimary} w-full`}>
           {isSubmitting ? 'Creando cuenta…' : 'Activar mi cuenta'}
         </button>
+        <LegalLinks prefix="Al activar tu cuenta aceptas" />
       </Form>
 
       <p className="text-center text-[15px] text-muted">
