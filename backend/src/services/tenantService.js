@@ -1,9 +1,8 @@
 import fs from 'fs';
 import path from 'path';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db/prisma.js';
 import { normalizeIneImageForStorage } from './imagePreprocessor.js';
 
-const prisma = new PrismaClient();
 const UPLOADS_DIR = path.join(process.cwd(), 'uploads', 'tenants');
 
 // Tenants no longer carry a direct property FK — their current property (if
@@ -61,6 +60,8 @@ export const createTenant = async (data) => {
       address: data.address,
       curp: data.curp,
       birthDate: data.birthDate ? new Date(data.birthDate) : undefined,
+      ineExpiryDate: data.ineExpiryDate ? new Date(data.ineExpiryDate) : undefined,
+      ineCic: data.ineCic,
     },
   });
 };
@@ -84,6 +85,8 @@ export const updateTenant = async (id, data) => {
       address: data.address,
       curp: data.curp,
       birthDate: data.birthDate ? new Date(data.birthDate) : undefined,
+      ineExpiryDate: data.ineExpiryDate ? new Date(data.ineExpiryDate) : undefined,
+      ineCic: data.ineCic,
     },
   });
 };

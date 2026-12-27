@@ -262,10 +262,6 @@ const receiptStyles = `
 `;
 
 export const buildReceiptHtml = (payment) => {
-  const isLate = payment.paidDate && new Date(payment.paidDate) > new Date(payment.dueDate);
-  const latePercentage = payment.contract?.penaltyRules?.latePaymentPercentage;
-  const lateFeeAmount = isLate && latePercentage ? (Number(payment.amountDue) * latePercentage) / 100 : null;
-
   const methodLabels = {
     MANUAL: 'Manual',
     TRANSFERENCIA: 'Transferencia',
@@ -281,7 +277,19 @@ export const buildReceiptHtml = (payment) => {
     DEPOSIT: 'Depósito en garantía',
     EXTRA: 'Cargo extra',
   };
-  const conceptLabel = conceptLabels[payment.paymentType] ?? 'Renta';
+  const conceptLabel = payment.lateFeeForId
+    ? 'Recargo por mora'
+    : conceptLabels[payment.paymentType] ?? 'Renta';
+  const transactions = payment.transactions ?? [];
+  const transactionRows =
+    transactions.length > 1
+      ? transactions
+          .map(
+            ({ paidAt, method, amount }) =>
+              `<div class="row"><span class="label">Abono del ${formatDate(paidAt)}</span><span class="value">${formatCurrency(amount)} · ${methodLabels[method] ?? method}</span></div>`
+          )
+          .join('')
+      : '';
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -316,9 +324,11 @@ export const buildReceiptHtml = (payment) => {
     ${payment.notes ? `<div class="row"><span class="label">Notas</span><span class="value">${payment.notes}</span></div>` : ''}
   </div>
 
+  ${transactionRows ? `<div class="card">${transactionRows}</div>` : ''}
+
   ${
-    lateFeeAmount
-      ? `<div class="late-fee">Este pago se realizó después de la fecha de vencimiento. Conforme al contrato, aplica un recargo del ${latePercentage}% (${formatCurrency(lateFeeAmount)}) sobre el monto adeudado.</div>`
+    payment.lateFee
+      ? `<div class="late-fee">Esta renta se pagó con retraso y generó un recargo por mora de ${formatCurrency(payment.lateFee.amountDue)}, que se cobra por separado.</div>`
       : ''
   }
 

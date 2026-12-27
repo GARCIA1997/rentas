@@ -1,7 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db/prisma.js';
 import { sendPushToUsers } from './pushService.js';
-
-const prisma = new PrismaClient();
 
 const STATUS_LABELS = {
   REPORTED: 'Reportado',

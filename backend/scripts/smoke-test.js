@@ -6,7 +6,9 @@
 //
 // A diferencia de las pruebas unitarias, esto sí toca Postgres: verifica que el esquema,
 // las migraciones, el seed y las rutas encajen entre sí.
-import { app } from '../src/index.js';
+import { app, prisma } from '../src/index.js';
+import { expireFinishedContracts } from '../src/services/contractService.js';
+import { addDays, mexicoToday } from '../src/utils/mexicoDate.js';
 
 const PORT = Number(process.env.SMOKE_PORT || 4599);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -48,6 +50,125 @@ const api = async (path, { token, method = 'GET', body } = {}) => {
     /* respuesta no-JSON: se reporta con el status */
   }
   return { status: res.status, body: json, raw: text };
+};
+
+const isoDay = (date) => date.toISOString().slice(0, 10);
+
+// Cobranza completa sobre datos propios, que se borran al final aunque algo falle.
+const checkCollections = async (token) => {
+  const today = mexicoToday();
+  const suffix = String(Date.now()).slice(-8);
+  const phone = `99${suffix}`;
+  const created = {};
+
+  try {
+    const property = await api('/api/properties', {
+      token,
+      method: 'POST',
+      body: { name: `Smoke ${suffix}`, address: 'Calle 1', city: 'Villa de Álvarez, Colima', postalCode: '28970', propertyType: 'HOUSE', rentalPrice: 5000 },
+    });
+    created.propertyId = property.body?.id;
+    const tenant = await api('/api/tenants', { token, method: 'POST', body: { fullName: 'Inquilino Smoke', phone } });
+    created.tenantId = tenant.body?.id;
+
+    const invite = await api('/api/invites', { token, method: 'POST', body: { role: 'INQUILINO', tenantId: created.tenantId } });
+    const account = await api(`/api/invites/${invite.body?.token}/accept`, { method: 'POST', body: { password: 'smoke-test-1' } });
+    created.userId = account.body?.user?.id;
+    const tenantToken = account.body?.accessToken;
+    check('el inquilino acepta su invitación', Boolean(tenantToken), account.raw?.slice(0, 200));
+
+    const startDate = addDays(today, -40);
+    const contract = await api('/api/contracts', {
+      token,
+      method: 'POST',
+      body: {
+        tenantId: created.tenantId,
+        propertyId: created.propertyId,
+        startDate: isoDay(startDate),
+        durationMonths: 12,
+        paymentDay: 1,
+        monthlyRent: 5000,
+        depositAmount: 5000,
+        penaltyRules: { latePaymentPercentage: 5 },
+      },
+    });
+    const contractId = contract.body?.id;
+    const signed = await api(`/api/contracts/${contractId}/mark-signed`, { token, method: 'POST', body: {} });
+    check('firmar genera el calendario de pagos', signed.status === 200, signed.raw?.slice(0, 200));
+
+    const mine = async () => (await api('/api/me/payments', { token: tenantToken })).body ?? [];
+    const rent = (await mine()).find((p) => p.paymentNumber === 1);
+    const path = `/api/rent-payments/${rent?.id}`;
+
+    console.log('\n▶ abonos');
+    const partial = await api(`${path}/transactions`, { token, method: 'POST', body: { amount: 2000, method: 'EFECTIVO' } });
+    check('un abono parcial no liquida', partial.body?.status === 'OVERDUE' && partial.body?.paidDate === null, partial.raw?.slice(0, 200));
+    const over = await api(`${path}/transactions`, { token, method: 'POST', body: { amount: 3000.01, method: 'EFECTIVO' } });
+    check('rechaza un abono mayor al saldo', over.status === 400, `status ${over.status}`);
+    const legacy = await api(path, { token, method: 'PUT', body: { amountPaid: 5000 } });
+    check('no se puede escribir amountPaid directo', legacy.status === 422, `status ${legacy.status}`);
+
+    const race = await Promise.all(
+      [1, 2].map(() => api(`${path}/transactions`, { token, method: 'POST', body: { amount: 2000, method: 'EFECTIVO' } }))
+    );
+    check('dos abonos simultáneos no rebasan el saldo', race.filter((r) => r.status === 201).length === 1);
+
+    console.log('\n▶ comprobantes');
+    const sendProof = async (content, type) => {
+      const form = new FormData();
+      form.append('amount', '1000');
+      form.append('paidAt', isoDay(today));
+      form.append('file', new Blob([content], { type }), 'comprobante');
+      const res = await fetch(`${BASE}/api/me/payments/${rent.id}/proofs`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tenantToken}` },
+        body: form,
+      });
+      return { status: res.status, body: await res.json().catch(() => null) };
+    };
+    const fake = await sendProof('<script>alert(1)</script>', 'image/png');
+    check('rechaza un archivo que no es imagen ni PDF', fake.status === 400, `status ${fake.status}`);
+    const proof = await sendProof('%PDF-1.4 smoke', 'application/pdf');
+    check('el inquilino envía su comprobante', proof.status === 201, JSON.stringify(proof.body));
+    check('no admite dos comprobantes en revisión', (await sendProof('%PDF-1.4 smoke', 'application/pdf')).status === 400);
+    const forbidden = await api(`/api/payment-proofs/${proof.body?.id}/approve`, { token: tenantToken, method: 'POST' });
+    check('el inquilino no puede aprobarse', forbidden.status === 403, `status ${forbidden.status}`);
+    const approved = await api(`/api/payment-proofs/${proof.body?.id}/approve`, { token, method: 'POST' });
+    check('aprobar liquida el saldo', approved.body?.status === 'PAID' && Number(approved.body?.amountPaid) === 5000, approved.raw?.slice(0, 200));
+    const again = await api(`/api/payment-proofs/${proof.body?.id}/approve`, { token, method: 'POST' });
+    check('un comprobante no se aprueba dos veces', again.status === 400, `status ${again.status}`);
+
+    console.log('\n▶ recargo por mora');
+    const detail = await api(path, { token });
+    check('sugiere el recargo por el retraso', Number(detail.body?.suggestedLateFee?.amount) === 500, JSON.stringify(detail.body?.suggestedLateFee));
+    const fee = await api(`${path}/late-fee`, { token, method: 'POST', body: {} });
+    check('genera el cobro aparte', fee.status === 201 && fee.body?.paymentType === 'EXTRA', fee.raw?.slice(0, 200));
+    check('no cobra el recargo dos veces', (await api(`${path}/late-fee`, { token, method: 'POST', body: {} })).status === 400);
+
+    console.log('\n▶ gastos');
+    const expense = await api('/api/expenses', {
+      token,
+      method: 'POST',
+      body: { propertyId: created.propertyId, category: 'MANTENIMIENTO', amount: 850.5, date: isoDay(today) },
+    });
+    check('registra un gasto', expense.status === 201, expense.raw?.slice(0, 200));
+    const expenses = await api(`/api/expenses?propertyId=${created.propertyId}`, { token });
+    check('lista los gastos de la propiedad', expenses.body?.length === 1 && Number(expenses.body[0].amount) === 850.5);
+    check('el inquilino no ve los gastos', (await api('/api/expenses', { token: tenantToken })).status === 403);
+
+    console.log('\n▶ contratos vencidos');
+    await prisma.contract.update({ where: { id: contractId }, data: { endDate: today } });
+    await expireFinishedContracts();
+    const lastDay = await api(`/api/contracts/${contractId}`, { token });
+    check('sigue activo su último día', lastDay.body?.status === 'ACTIVE', lastDay.body?.status);
+    await expireFinishedContracts(addDays(today, 1));
+    const ended = await api(`/api/contracts/${contractId}`, { token });
+    check('expira al día siguiente', ended.body?.status === 'EXPIRED', ended.body?.status);
+  } finally {
+    if (created.tenantId) await prisma.tenant.delete({ where: { id: created.tenantId } });
+    if (created.propertyId) await prisma.property.delete({ where: { id: created.propertyId } });
+    if (created.userId) await prisma.user.delete({ where: { id: created.userId } });
+  }
 };
 
 const main = async () => {
@@ -105,6 +226,16 @@ const main = async () => {
       alerts.status === 200 && Array.isArray(alerts.body),
       `status ${alerts.status}`
     );
+
+    await checkCollections(token);
+
+    console.log('\n▶ límite de intentos de acceso');
+    const attempts = [];
+    for (let i = 0; i < 6; i += 1) {
+      const res = await api('/api/auth/login', { method: 'POST', body: { phone: '9000000000', password: 'incorrecta' } });
+      attempts.push(res.status);
+    }
+    check('bloquea tras cinco fallos', attempts[4] === 401 && attempts[5] === 429, attempts.join(','));
   } finally {
     server.close();
   }

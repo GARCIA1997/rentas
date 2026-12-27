@@ -1,11 +1,12 @@
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db/prisma.js';
 import fs from 'fs';
 import path from 'path';
 import { renderTemplate, buildContractVariables, generatePdfBuffer } from './pdfService.js';
 import { calculateSuggestedRent, isContractRenewalEligible } from '../utils/rentCalculation.js';
 import { checkStatutoryCompliance } from '../db/legalFramework.js';
+import { mexicoToday } from '../utils/mexicoDate.js';
+import { notifyAdmins } from './notificationService.js';
 
-const prisma = new PrismaClient();
 const UPLOADS_DIR = path.join(process.cwd(), 'uploads', 'contracts');
 
 const ensureUploadsDir = () => {
@@ -93,7 +94,7 @@ const resolveTemplateForProperty = async (templateId, property) => {
 // porque las renovaciones reutilizan el depósito del contrato anterior.
 const buildPaymentSchedule = (contract) => {
   const start = new Date(contract.startDate);
-  const now = new Date();
+  const today = mexicoToday();
 
   return Array.from({ length: contract.durationMonths }, (_, i) => {
     let dueDate;
@@ -104,9 +105,11 @@ const buildPaymentSchedule = (contract) => {
     } else {
       // Subsequent payments: i months after start, on the specified paymentDay
       dueDate = new Date(
-        start.getUTCFullYear(),
-        start.getUTCMonth() + i,
-        Math.min(contract.paymentDay, 28) // cap at 28 to avoid month-end issues
+        Date.UTC(
+          start.getUTCFullYear(),
+          start.getUTCMonth() + i,
+          Math.min(contract.paymentDay, 28) // cap at 28 to avoid month-end issues
+        )
       );
     }
 
@@ -121,7 +124,7 @@ const buildPaymentSchedule = (contract) => {
       amountPaid: 0,
       dueDate,
       paymentMethod: 'MANUAL',
-      status: dueDate < now ? 'OVERDUE' : 'PENDING',
+      status: dueDate < today ? 'OVERDUE' : 'PENDING',
     };
   });
 };
@@ -235,7 +238,7 @@ export const deleteContract = async (id) => {
 };
 
 // Cancelling ends the contract early: it stops billing (future PENDING/OVERDUE
-// payments are voided — anything already PAID stays as history) and frees up
+// payments are voided — anything with money received, even partial, stays as history) and frees up
 // the property. The reason and any penalty terms already on the contract are
 // kept on the record for reference; this doesn't invent a new penalty amount,
 // it just surfaces what the contract already says.
@@ -248,7 +251,7 @@ export const cancelContract = async (id, reason) => {
 
   return prisma.$transaction(async (tx) => {
     await tx.rentPayment.deleteMany({
-      where: { contractId: id, status: { in: ['PENDING', 'OVERDUE'] } },
+      where: { contractId: id, status: { in: ['PENDING', 'OVERDUE'] }, amountPaid: 0 },
     });
 
     const cancelled = await tx.contract.update({
@@ -348,6 +351,40 @@ export const markAsSigned = async (id, signedDigitallyPhone, includeDeposit = tr
 
     return signed;
   });
+};
+
+// Cierra los contratos cuya vigencia terminó. Los de renovación automática se quedan
+// activos porque su cláusula los prorroga. La propiedad no se libera sola: que el contrato
+// termine no significa que el inquilino ya entregó, así que se avisa al administrador.
+export const expireFinishedContracts = async (today = mexicoToday()) => {
+  const finished = await prisma.contract.findMany({
+    where: { status: 'ACTIVE', autoRenewal: false, endDate: { lt: today } },
+    select: {
+      id: true,
+      tenant: { select: { fullName: true } },
+      property: { select: { name: true, contracts: { where: { status: 'ACTIVE' }, select: { id: true } } } },
+    },
+  });
+
+  let expired = 0;
+  for (const contract of finished) {
+    const { count } = await prisma.contract.updateMany({
+      where: { id: contract.id, status: 'ACTIVE' },
+      data: { status: 'EXPIRED' },
+    });
+    if (count === 0) continue;
+    expired += 1;
+
+    const wasRenewed = contract.property.contracts.some((other) => other.id !== contract.id);
+    if (!wasRenewed) {
+      await notifyAdmins(
+        'CONTRACT_EXPIRED',
+        `Terminó el contrato de ${contract.tenant.fullName} en ${contract.property.name}. Haz uno nuevo o libera la propiedad.`,
+        `/contracts/${contract.id}`
+      );
+    }
+  }
+  return expired;
 };
 
 // Get contracts that need renewal: ACTIVE and endDate within 2 months

@@ -1,22 +1,110 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
+import { prisma } from '../db/prisma.js';
 import { buildReceiptHtml, generatePdfBuffer } from './pdfService.js';
-
-const prisma = new PrismaClient();
+import { addDays, mexicoToday } from '../utils/mexicoDate.js';
+import { calculateLateFee } from '../utils/lateFee.js';
 
 const includeRelations = {
   tenant: { select: { id: true, fullName: true, phone: true } },
   property: { select: { id: true, name: true, address: true, city: true } },
   contract: { select: { id: true, penaltyRules: true, status: true } },
+  lateFee: { select: { id: true, amountDue: true, status: true } },
+  proofs: {
+    where: { status: 'PENDING' },
+    select: { id: true, amount: true, paidAt: true, mimeType: true, createdAt: true },
+  },
 };
 
-const computeStatus = (amountDue, amountPaid, dueDate, paidDate) => {
-  if (paidDate && Number(amountPaid) >= Number(amountDue)) {
-    return 'PAID';
+const includeDetail = {
+  ...includeRelations,
+  transactions: { orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }] },
+};
+
+const computeStatus = (isSettled, dueDate) => {
+  if (isSettled) return 'PAID';
+  return new Date(dueDate) < mexicoToday() ? 'OVERDUE' : 'PENDING';
+};
+
+// Bloquea la fila mientras dura la transacción: dos abonos simultáneos no pueden sumar más
+// que el saldo.
+const lockPayment = async (tx, id) => {
+  await tx.$queryRaw`SELECT "id" FROM "RentPayment" WHERE "id" = ${id} FOR UPDATE`;
+  const payment = await tx.rentPayment.findUnique({ where: { id }, include: includeDetail });
+  if (!payment) {
+    throw { status: 404, message: 'Payment not found' };
   }
-  if (new Date(dueDate) < new Date()) {
-    return 'OVERDUE';
+  return payment;
+};
+
+// Único lugar que escribe amountPaid, paidDate y status: los deriva de los abonos.
+// paidDate sólo existe cuando el pago quedó liquidado.
+const syncPayment = async (tx, id) => {
+  const { transactions, amountDue, dueDate, paymentMethod } = await tx.rentPayment.findUnique({
+    where: { id },
+    include: { transactions: { orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }] } },
+  });
+  const amountPaid = transactions.reduce((sum, { amount }) => sum.plus(amount), new Prisma.Decimal(0));
+  const isSettled = transactions.length > 0 && amountPaid.gte(amountDue);
+  const last = transactions.at(-1);
+
+  return tx.rentPayment.update({
+    where: { id },
+    data: {
+      amountPaid,
+      paidDate: isSettled ? last.paidAt : null,
+      paymentMethod: last?.method ?? paymentMethod,
+      status: computeStatus(isSettled, dueDate),
+    },
+    include: includeDetail,
+  });
+};
+
+const toPaidAt = (value) => {
+  const today = mexicoToday();
+  if (!value) return today;
+  const paidAt = new Date(`${String(value).slice(0, 10)}T00:00:00.000Z`);
+  if (paidAt > today) {
+    throw { status: 400, message: 'La fecha del pago no puede ser futura' };
   }
-  return 'PENDING';
+  return paidAt;
+};
+
+/** Registra un abono dentro de una transacción ya abierta. Sin `amount`, cubre todo el saldo. */
+export const recordTransaction = async (tx, paymentId, { amount, method, paidAt, notes, createdBy, proofId }) => {
+  const payment = await lockPayment(tx, paymentId);
+  const balance = payment.amountDue.minus(payment.amountPaid);
+  const received = amount === undefined ? balance : new Prisma.Decimal(amount).toDecimalPlaces(2);
+
+  if (balance.lte(0)) {
+    throw { status: 400, message: 'Este pago ya está liquidado' };
+  }
+  if (received.lte(0) || received.gt(balance)) {
+    throw { status: 400, message: `El monto debe ser mayor a cero y no superar el saldo de $${balance.toFixed(2)}` };
+  }
+
+  await tx.paymentTransaction.create({
+    data: {
+      paymentId,
+      amount: received,
+      method: method ?? payment.paymentMethod,
+      paidAt: toPaidAt(paidAt),
+      notes,
+      createdBy,
+      proofId,
+    },
+  });
+  return syncPayment(tx, paymentId);
+};
+
+const suggestLateFee = (payment) => {
+  if (payment.paymentType !== 'RENT' || payment.lateFee) return null;
+  return calculateLateFee({
+    amountDue: payment.amountDue,
+    dueDate: payment.dueDate,
+    transactions: payment.transactions,
+    percentage: payment.contract.penaltyRules?.latePaymentPercentage,
+    until: payment.paidDate ?? mexicoToday(),
+  });
 };
 
 export const listPayments = async () => {
@@ -24,11 +112,11 @@ export const listPayments = async () => {
 };
 
 export const getPayment = async (id) => {
-  const payment = await prisma.rentPayment.findUnique({ where: { id }, include: includeRelations });
+  const payment = await prisma.rentPayment.findUnique({ where: { id }, include: includeDetail });
   if (!payment) {
     throw { status: 404, message: 'Payment not found' };
   }
-  return payment;
+  return { ...payment, suggestedLateFee: suggestLateFee(payment) };
 };
 
 export const createPayment = async (data) => {
@@ -37,73 +125,102 @@ export const createPayment = async (data) => {
     throw { status: 400, message: 'Contract not found' };
   }
 
-  const amountPaid = data.amountPaid ?? 0;
-  const paidDate = data.paidDate ? new Date(data.paidDate) : null;
-
   return prisma.rentPayment.create({
     data: {
       contractId: data.contractId,
       tenantId: contract.tenantId,
       propertyId: contract.propertyId,
       amountDue: data.amountDue,
-      amountPaid,
       dueDate: new Date(data.dueDate),
-      paidDate,
       paymentMethod: data.paymentMethod ?? 'MANUAL',
       paymentType: data.paymentType ?? 'RENT',
       paymentNumber: data.paymentNumber,
       totalPaymentsInContract: data.totalPaymentsInContract,
       notes: data.notes,
-      status: computeStatus(data.amountDue, amountPaid, data.dueDate, paidDate),
+      status: computeStatus(false, data.dueDate),
     },
     include: includeRelations,
   });
 };
 
-export const updatePayment = async (id, data) => {
-  const existing = await getPayment(id);
+export const updatePayment = async (id, data) =>
+  prisma.$transaction(async (tx) => {
+    const existing = await lockPayment(tx, id);
+    if (data.amountDue !== undefined && existing.amountPaid.gt(data.amountDue)) {
+      throw { status: 400, message: 'El monto no puede ser menor a lo ya abonado' };
+    }
 
-  const amountDue = data.amountDue ?? existing.amountDue;
-  const amountPaid = data.amountPaid ?? existing.amountPaid;
-  const dueDate = data.dueDate ?? existing.dueDate;
-  const paidDate = data.paidDate !== undefined ? (data.paidDate ? new Date(data.paidDate) : null) : existing.paidDate;
-
-  return prisma.rentPayment.update({
-    where: { id },
-    data: {
-      amountDue,
-      amountPaid,
-      dueDate: new Date(dueDate),
-      paidDate,
-      paymentMethod: data.paymentMethod,
-      paymentType: data.paymentType,
-      notes: data.notes,
-      status: computeStatus(amountDue, amountPaid, dueDate, paidDate),
-    },
-    include: includeRelations,
+    await tx.rentPayment.update({
+      where: { id },
+      data: {
+        amountDue: data.amountDue,
+        dueDate: data.dueDate ? new Date(data.dueDate) : undefined,
+        paymentMethod: data.paymentMethod,
+        paymentType: data.paymentType,
+        notes: data.notes,
+      },
+    });
+    return syncPayment(tx, id);
   });
-};
 
 export const deletePayment = async (id) => {
-  await getPayment(id);
+  const payment = await getPayment(id);
+  if (payment.transactions.length > 0) {
+    throw { status: 400, message: 'Este pago tiene abonos registrados. Reviértelos antes de eliminarlo.' };
+  }
   await prisma.rentPayment.delete({ where: { id } });
 };
 
-export const markAsPaid = async (id, paymentMethod) => {
-  const existing = await getPayment(id);
-  const paidDate = new Date();
+export const addTransaction = async (id, data, userId) =>
+  prisma.$transaction((tx) => recordTransaction(tx, id, { ...data, createdBy: userId }));
 
-  return prisma.rentPayment.update({
-    where: { id },
-    data: {
-      amountPaid: existing.amountDue,
-      paidDate,
-      paymentMethod: paymentMethod ?? existing.paymentMethod,
-      status: 'PAID',
-    },
-    include: includeRelations,
+export const markAsPaid = async (id, paymentMethod, userId) =>
+  prisma.$transaction((tx) => recordTransaction(tx, id, { method: paymentMethod, createdBy: userId }));
+
+/** Quita un abono, o todos si no se indica cuál. */
+export const removeTransactions = async (id, transactionId) =>
+  prisma.$transaction(async (tx) => {
+    await lockPayment(tx, id);
+    const { count } = await tx.paymentTransaction.deleteMany({
+      where: { paymentId: id, ...(transactionId && { id: transactionId }) },
+    });
+    if (transactionId && count === 0) {
+      throw { status: 404, message: 'Transaction not found' };
+    }
+    return syncPayment(tx, id);
   });
-};
+
+// El recargo es un cobro aparte y lo decide el administrador: la renta original conserva su
+// monto y su recibo, y condonarlo es simplemente eliminar ese cobro.
+export const chargeLateFee = async (id, amount) =>
+  prisma.$transaction(async (tx) => {
+    const payment = await lockPayment(tx, id);
+    if (payment.paymentType !== 'RENT') {
+      throw { status: 400, message: 'El recargo por mora sólo aplica a rentas' };
+    }
+    if (payment.lateFee) {
+      throw { status: 400, message: 'Esta renta ya tiene un recargo' };
+    }
+    const suggested = suggestLateFee(payment);
+    if (!suggested) {
+      throw { status: 400, message: 'Esta renta no tiene mora, o su contrato no pactó un recargo' };
+    }
+
+    return tx.rentPayment.create({
+      data: {
+        contractId: payment.contractId,
+        tenantId: payment.tenantId,
+        propertyId: payment.propertyId,
+        amountDue: amount ?? suggested.amount,
+        dueDate: mexicoToday(),
+        paymentMethod: 'MANUAL',
+        paymentType: 'EXTRA',
+        notes: `Recargo por mora (${suggested.percentage}% mensual, ${suggested.months} ${suggested.months === 1 ? 'mes' : 'meses'})`,
+        lateFeeForId: id,
+      },
+      include: includeRelations,
+    });
+  });
 
 export const generateReceiptPdf = async (id) => {
   const payment = await getPayment(id);
@@ -120,10 +237,9 @@ export const generateReceiptPdf = async (id) => {
 // porque status sólo se recalcula al escribir el registro (ver computeStatus) y un pago sin
 // tocar sigue en PENDING después de vencer.
 export const getOverduePayments = async () => {
-  const now = new Date();
   return prisma.rentPayment.findMany({
     where: {
-      dueDate: { lt: now },
+      dueDate: { lt: mexicoToday() },
       status: { not: 'PAID' }
     },
     include: includeRelations,
@@ -133,13 +249,12 @@ export const getOverduePayments = async () => {
 
 // Get payments due within N days (default: 7 days)
 export const getUpcomingPayments = async (daysAhead = 7) => {
-  const now = new Date();
-  const futureDate = new Date(now.getTime() + daysAhead * 24 * 60 * 60 * 1000);
+  const today = mexicoToday();
 
   return prisma.rentPayment.findMany({
     where: {
       AND: [
-        { dueDate: { gte: now, lte: futureDate } },
+        { dueDate: { gte: today, lte: addDays(today, daysAhead) } },
         { status: { not: 'PAID' } }
       ]
     },
@@ -148,21 +263,24 @@ export const getUpcomingPayments = async (daysAhead = 7) => {
   });
 };
 
+const formatDay = (date) => new Date(date).toLocaleDateString('es-MX', { timeZone: 'UTC' });
+
 export const generatePaymentsCSV = async () => {
   const payments = await prisma.rentPayment.findMany({
     include: includeRelations,
     orderBy: { dueDate: 'asc' }
   });
 
-  const headers = ['Inquilino', 'Propiedad', 'Tipo de Pago', 'Monto', 'Fecha de Vencimiento', 'Fecha de Pago', 'Método de Pago', 'Estado'];
+  const headers = ['Inquilino', 'Propiedad', 'Tipo de Pago', 'Monto', 'Abonado', 'Fecha de Vencimiento', 'Fecha de Pago', 'Método de Pago', 'Estado'];
 
   const rows = payments.map(p => [
     p.tenant?.fullName || '',
     p.property?.name || '',
     p.paymentType || 'RENT',
     p.amountDue,
-    new Date(p.dueDate).toLocaleDateString('es-MX'),
-    p.paidDate ? new Date(p.paidDate).toLocaleDateString('es-MX') : '',
+    p.amountPaid,
+    formatDay(p.dueDate),
+    p.paidDate ? formatDay(p.paidDate) : '',
     p.paymentMethod || '',
     p.status
   ]);

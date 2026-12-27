@@ -52,6 +52,8 @@ const validators = [
     .matches(CURP_REGEX)
     .withMessage('CURP must be a valid 18-character CURP'),
   body('birthDate').optional({ values: 'falsy' }).isISO8601().withMessage('Valid birth date required'),
+  body('ineExpiryDate').optional({ values: 'falsy' }).isISO8601().withMessage('Valid INE expiry date required'),
+  body('ineCic').optional({ values: 'falsy' }).matches(/^\d{9}$/).withMessage('CIC must be 9 digits'),
 ];
 
 const runValidators = async (req) => {

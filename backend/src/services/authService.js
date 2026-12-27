@@ -1,8 +1,6 @@
 import bcryptjs from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { PrismaClient } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { prisma } from '../db/prisma.js';
 
 export const loginUser = async (phone, password) => {
   const user = await prisma.user.findUnique({ where: { phone } });

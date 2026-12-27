@@ -3,7 +3,7 @@ import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import dotenv from 'dotenv';
 import { pathToFileURL } from 'url';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from './db/prisma.js';
 import authRoutes from './routes/auth.js';
 import propertyRoutes from './routes/properties.js';
 import tenantRoutes from './routes/tenants.js';
@@ -15,14 +15,18 @@ import rentPaymentRoutes from './routes/rentPayments.js';
 import meRoutes from './routes/me.js';
 import inviteRoutes from './routes/invites.js';
 import reportRoutes from './routes/reports.js';
+import paymentProofRoutes from './routes/paymentProofs.js';
+import expenseRoutes from './routes/expenses.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { startScheduler } from './scheduler.js';
 
 dotenv.config();
 
 const app = express();
-const prisma = new PrismaClient();
 const PORT = process.env.API_PORT || 4000;
+
+// nginx es el único salto delante del backend: sin esto req.ip sería siempre la del proxy.
+app.set('trust proxy', 1);
 
 // Middleware
 app.use(express.json());
@@ -49,6 +53,8 @@ app.use('/api/rent-payments', rentPaymentRoutes);
 app.use('/api/me', meRoutes);
 app.use('/api/invites', inviteRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/payment-proofs', paymentProofRoutes);
+app.use('/api/expenses', expenseRoutes);
 
 // 404 handler
 app.use((req, res) => {

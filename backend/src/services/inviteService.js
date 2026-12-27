@@ -1,9 +1,7 @@
 import crypto from 'crypto';
 import bcryptjs from 'bcryptjs';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db/prisma.js';
 import { issueTokens } from './authService.js';
-
-const prisma = new PrismaClient();
 
 const INVITE_TTL_DAYS = 7;
 

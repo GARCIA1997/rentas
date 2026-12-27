@@ -1,7 +1,5 @@
 import webpush from 'web-push';
-import { PrismaClient } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { prisma } from '../db/prisma.js';
 
 // Sin las tres variables configuradas, Web Push queda deshabilitado en silencio en vez
 // de tronar en cada notificación — así un entorno sin VAPID (p. ej. CI, o un desarrollador

@@ -1,8 +1,7 @@
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db/prisma.js';
 import path from 'path';
 import { buildReceiptHtml, generatePdfBuffer } from './pdfService.js';
 
-const prisma = new PrismaClient();
 const CONTRACTS_DIR = path.join(process.cwd(), 'uploads', 'contracts');
 
 export const getMyTenant = async (userId) => {
@@ -46,6 +45,15 @@ export const getMyPayments = async (userId) => {
     where: { tenantId: tenant.id },
     include: {
       property: { select: { id: true, name: true } },
+      contract: { select: { id: true, status: true } },
+      transactions: {
+        select: { id: true, amount: true, method: true, paidAt: true },
+        orderBy: { paidAt: 'asc' },
+      },
+      proofs: {
+        select: { id: true, amount: true, paidAt: true, status: true, rejectionReason: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+      },
     },
     orderBy: { dueDate: 'desc' },
   });
@@ -72,7 +80,8 @@ export const getMyReceiptPdf = async (userId, paymentId) => {
     include: {
       tenant: { select: { id: true, fullName: true, idDocument: true } },
       property: { select: { id: true, name: true, address: true, city: true } },
-      contract: { select: { id: true, penaltyRules: true } },
+      lateFee: { select: { id: true, amountDue: true } },
+      transactions: { orderBy: { paidAt: 'asc' } },
     },
   });
 
