@@ -334,7 +334,7 @@ const lockForSigning = async (tx, { id, propertyId }) => {
 
 const assertPropertyAvailable = async (tx, contract) => {
   const activeContracts = await tx.contract.findMany({
-    where: { propertyId: contract.propertyId, status: 'ACTIVE' },
+    where: { propertyId: contract.propertyId, status: 'ACTIVE', id: { not: contract.id } },
     include: { tenant: { select: { fullName: true } } },
   });
   const conflict = activeContracts.find((active) => contractsOverlap(active, contract));
