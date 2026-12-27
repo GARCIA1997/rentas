@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import { prisma } from '../db/prisma.js';
 import { generateReceiptPdf } from '../services/rentPaymentService.js';
 import { generateContractPdf, getContractPdfPath } from '../services/contractService.js';
+import { receiptFolio } from '../utils/paymentConcept.js';
 import * as outbox from './outbox.js';
 import { isExpired } from './policy.js';
 
@@ -50,7 +51,10 @@ const contractPdf = async (contractId) => {
 export const buildDocument = async (message) => {
   if (!message.hasDocument) return null;
   if (message.kind === 'PAYMENT_RECEIPT') {
-    return { content: Buffer.from(await generateReceiptPdf(message.referenceId)), fileName: 'recibo.pdf' };
+    return {
+      content: Buffer.from(await generateReceiptPdf(message.referenceId)),
+      fileName: `recibo-${receiptFolio(message.referenceId)}.pdf`,
+    };
   }
   return { content: await contractPdf(message.referenceId), fileName: 'contrato.pdf' };
 };

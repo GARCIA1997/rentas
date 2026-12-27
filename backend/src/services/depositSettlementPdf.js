@@ -1,8 +1,6 @@
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { documentRow, documentStyles } from './handoverPdf.js';
+import { documentFooter, documentHeader, documentRow, documentStyles, methodLabels } from './pdfDocument.js';
 import { formatCurrency, formatDate } from './pdfService.js';
-
-const METHODS = { TRANSFERENCIA: 'Transferencia', EFECTIVO: 'Efectivo', CHEQUE: 'Cheque', MANUAL: 'Otro' };
 
 const chargesTable = (lines) => {
   if (lines.length === 0) return '<p>No hubo adeudos ni descuentos.</p>';
@@ -17,10 +15,9 @@ export const buildSettlementHtml = ({ settlement, contract, returnDate }) => {
   const { tenant, property, representative } = contract;
   return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><style>
     ${documentStyles}
-    .amount { text-align: right; white-space: nowrap; }
     .total th, .total td { font-size: 13pt; font-weight: 700; color: #173a5f; }
   </style></head><body>
-  <h1>Liquidación del depósito en garantía</h1>
+  ${documentHeader('Liquidación del depósito en garantía')}
   <table class="data">
     ${documentRow('Inmueble', `${property.name}, ${property.address}, ${property.city}`)}
     ${documentRow('Arrendatario', tenant.fullName)}
@@ -44,7 +41,7 @@ export const buildSettlementHtml = ({ settlement, contract, returnDate }) => {
     settlement.refundedAt
       ? `<h2>Devolución del dinero</h2><table class="data">
       ${documentRow('Fecha', formatDate(settlement.refundedAt))}
-      ${documentRow('Forma de entrega', METHODS[settlement.refundMethod])}
+      ${documentRow('Forma de entrega', methodLabels[settlement.refundMethod])}
       ${documentRow('Referencia', settlement.refundNotes)}</table>`
       : ''
   }
@@ -52,5 +49,6 @@ export const buildSettlementHtml = ({ settlement, contract, returnDate }) => {
     <div>${escapeHtml(representative?.fullName ?? 'Arrendador')}<br>Por el arrendador</div>
     <div>${escapeHtml(tenant.fullName)}<br>Arrendatario</div>
   </div>
+  ${documentFooter()}
   </body></html>`;
 };

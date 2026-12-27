@@ -3,6 +3,8 @@
 import type { User } from './authContext';
 import { ApiError } from './apiError';
 import { daysUntil } from './formatDate';
+import { legalUrl } from './legal/url';
+import { receiptText, reminderText } from './whatsappMessages';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
@@ -985,13 +987,8 @@ export const expensesApi = {
 
 export function buildWhatsAppReminderUrl(payment: RentPayment): string {
   const phone = payment.tenant?.phone?.replace(/\D/g, '') ?? '';
-  const dueDate = new Date(payment.dueDate).toLocaleDateString('es-MX', { timeZone: 'UTC' });
-  const isOverdue = payment.status === 'OVERDUE';
-  const amount = getBalance(payment).toLocaleString('es-MX');
-  const concept = payment.lateFeeForId ? 'recargo por mora' : payment.paymentType === 'DEPOSIT' ? 'depósito' : 'renta';
-  const message = isOverdue
-    ? `Hola ${payment.tenant?.fullName}, te recordamos que tu pago de ${concept} de $${amount} correspondiente a ${payment.property?.name} venció el ${dueDate}. Por favor realiza tu pago a la brevedad. ¡Gracias!`
-    : `Hola ${payment.tenant?.fullName}, te recordamos que tu pago de ${concept} de $${amount} correspondiente a ${payment.property?.name} vence el ${dueDate}. ¡Gracias!`;
+  // `status` sólo se recalcula al guardar el pago: la fecha es la que dice si ya venció.
+  const message = reminderText(payment, { isOverdue: daysUntil(payment.dueDate) < 0, legalUrl: legalUrl() });
   return `https://wa.me/52${phone}?text=${encodeURIComponent(message)}`;
 }
 
@@ -1005,10 +1002,9 @@ export function buildWhatsAppReminderUrl(payment: RentPayment): string {
 // window.open rely on that) — the admin then attaches the PDF manually.
 export async function shareReceiptOnWhatsApp(payment: RentPayment, token: string): Promise<'shared' | 'cancelled' | 'fallback'> {
   const blob = await rentPaymentsApi.getReceiptBlob(payment.id, token);
-  const fileName = `recibo-${payment.id}.pdf`;
+  const fileName = `recibo-${payment.id.slice(-8).toUpperCase()}.pdf`;
   const file = new File([blob], fileName, { type: 'application/pdf' });
-  const dueDate = new Date(payment.dueDate).toLocaleDateString('es-MX', { timeZone: 'UTC' });
-  const text = `Hola ${payment.tenant?.fullName}, aquí está tu recibo de pago de $${Number(payment.amountPaid).toLocaleString('es-MX')} correspondiente a ${payment.property?.name} (vencimiento ${dueDate}). ¡Gracias!`;
+  const text = receiptText(payment, legalUrl());
 
   if (typeof navigator !== 'undefined' && navigator.canShare?.({ files: [file] })) {
     try {
@@ -1037,7 +1033,7 @@ export async function shareReceiptOnWhatsApp(payment: RentPayment, token: string
 
   const phone = payment.tenant?.phone?.replace(/\D/g, '') ?? '';
   const waLink = document.createElement('a');
-  waLink.href = `https://wa.me/52${phone}?text=${encodeURIComponent(text + ' (adjunta el PDF que se acaba de descargar)')}`;
+  waLink.href = `https://wa.me/52${phone}?text=${encodeURIComponent(text)}`;
   waLink.target = '_blank';
   waLink.rel = 'noopener';
   waLink.click();

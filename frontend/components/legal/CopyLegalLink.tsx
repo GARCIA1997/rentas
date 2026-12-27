@@ -2,9 +2,7 @@
 
 import { ListRow } from '@/components/ios/Form';
 import { useToast } from '@/components/ToastProvider';
-
-/** Página pública que reúne todo lo legal. Los contratos citan esta misma dirección. */
-export const legalUrl = () => `${window.location.origin}/legal`;
+import { legalUrl } from '@/lib/legal/url';
 
 export function CopyLegalLink() {
   const { showToast } = useToast();
