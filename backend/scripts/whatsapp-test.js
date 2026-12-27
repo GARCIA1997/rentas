@@ -120,9 +120,16 @@ const main = async () => {
   });
   await step('vincular deja una orden que se consume una vez', async () => {
     assert.equal((await api('/whatsapp/link', { method: 'POST', body: { phone: '3121112233' } })).status, 202);
+    assert.equal((await api('/whatsapp/link', { method: 'POST', body: { phone: '3129998877' } })).status, 409);
     assert.deepEqual(await takeCommand(), { command: 'LINK', phone: '3121112233' });
     assert.equal(await takeCommand(), null);
     assert.equal((await api('/whatsapp/link', { method: 'POST', body: { phone: '12' } })).status, 400);
+  });
+  await step('con un número ya vinculado no se puede ligar otro', async () => {
+    await updateSession({ status: 'CONNECTED' });
+    assert.equal((await api('/whatsapp/link', { method: 'POST', body: {} })).status, 409);
+    assert.equal(await takeCommand(), null);
+    await updateSession({ status: 'UNLINKED' });
   });
 
   console.log('\n▶ candados antes de enviar');
