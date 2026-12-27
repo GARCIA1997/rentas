@@ -13,6 +13,7 @@ import { processContractTerms } from '../src/services/contractLifecycleService.j
 import { addDays, mexicoToday } from '../src/utils/mexicoDate.js';
 import { checkAccessAndTerms } from './access-and-terms.js';
 import { deleteTestData } from './clean-up.js';
+import { checkDepositSettlement } from './deposit-settlement.js';
 import { checkHistoryProtection } from './history-protection.js';
 
 const PORT = Number(process.env.SMOKE_PORT || 4599);
@@ -397,6 +398,7 @@ const main = async () => {
     );
 
     await checkCollections(token);
+    await checkDepositSettlement({ api, check, token, base: BASE });
     await checkFurnishedContract(token);
     await checkLegalProfile(token);
 

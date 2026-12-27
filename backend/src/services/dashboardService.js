@@ -34,6 +34,9 @@ const MONTH_LABELS = [
   'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic',
 ];
 
+// Lo cubierto con el depósito no es dinero nuevo: ya se contó cuando se recibió el depósito.
+const receivedMoney = { method: { not: 'DEPOSITO' } };
+
 // Monthly income for the last 6 months (including the current one), based on
 // when money was actually received (each installment), not when it was due.
 export const getMonthlyIncome = async () => {
@@ -41,7 +44,7 @@ export const getMonthlyIncome = async () => {
   const rangeStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1));
 
   const transactions = await prisma.paymentTransaction.findMany({
-    where: { paidAt: { gte: rangeStart } },
+    where: { paidAt: { gte: rangeStart }, ...receivedMoney },
     select: { amount: true, paidAt: true },
   });
 
@@ -101,7 +104,7 @@ export const getPaymentStats = async () => {
       _sum: { amountDue: true, amountPaid: true },
     }),
     prisma.paymentTransaction.aggregate({
-      where: { paidAt: { gte: monthStart } },
+      where: { paidAt: { gte: monthStart }, ...receivedMoney },
       _sum: { amount: true },
     }),
     prisma.rentPayment.groupBy({

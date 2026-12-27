@@ -93,7 +93,7 @@ function ContractCancelModal({
       <Form id={formId} onSubmit={handleSubmit}>
         <p className="flex items-start gap-2.5 rounded-xl bg-danger/10 px-4 py-3 text-[15px] leading-5 text-danger">
           <span className="material-symbols-outlined text-[20px]">warning</span>
-          Se eliminarán los pagos pendientes futuros y la propiedad quedará libre. Los pagos ya registrados se conservan.
+          Se eliminarán las rentas sin pagar, también las vencidas, y la propiedad quedará libre. Los pagos ya registrados se conservan.
         </p>
         <FormSection title="Motivo" footer={`${reason.length} de 1000 caracteres`}>
           <TextAreaField
@@ -108,7 +108,7 @@ function ContractCancelModal({
             placeholder="Acuerdo mutuo, entrega del inmueble, incumplimiento…"
           />
         </FormSection>
-        <FormSection title="Contrato" footer="Las penalizaciones se aplican a mano al liquidar el depósito; el sistema no las cobra.">
+        <FormSection title="Contrato" footer="Si el inquilino ya entregó el inmueble, mejor cierra el acta de devolución y liquida el depósito: así sus rentas vencidas y penalizaciones se descuentan.">
           <ValueRow label="Inquilino">{contract.tenant?.fullName ?? '—'}</ValueRow>
           <ValueRow label="Propiedad">{contract.property?.name ?? '—'}</ValueRow>
           <ValueRow label="Vigente hasta">{contract.endDate ? formatDate(contract.endDate) : '—'}</ValueRow>
@@ -319,7 +319,7 @@ export default function ContractDetailPage() {
   const canRenew = isRenewable(contract);
 
   const rentPayments = payments
-    .filter((p) => p.paymentType !== 'DEPOSIT' && !p.lateFeeForId)
+    .filter((p) => p.paymentType !== 'DEPOSIT' && !p.lateFeeForId && !p.settlementId)
     .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
   const paidCount = rentPayments.filter((p) => p.status === 'PAID').length;
   const totalDue = rentPayments.reduce((sum, p) => sum + Number(p.amountDue), 0);

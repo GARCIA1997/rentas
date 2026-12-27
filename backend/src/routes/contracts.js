@@ -1,5 +1,6 @@
 import express from 'express';
 import * as contractController from '../controllers/contractController.js';
+import * as settlementController from '../controllers/depositSettlementController.js';
 import * as handoverController from '../controllers/handoverController.js';
 import * as signedCopyController from '../controllers/signedCopyController.js';
 import { authenticateJWT, requireAdmin } from '../middleware/auth.js';
@@ -23,6 +24,12 @@ router.post('/:id/stop-renewal', contractController.stopRenewal);
 router.post('/:id/renew', contractController.initiateRenewal);
 router.get('/:id/records', handoverController.getRecords);
 router.post('/:id/handovers', handoverController.create);
+router.get('/:id/deposit-settlement', settlementController.getOne);
+router.post('/:id/deposit-settlement', settlementController.create);
+router.delete('/:id/deposit-settlement', settlementController.remove);
+router.post('/:id/deposit-settlement/refund', settlementController.addRefund);
+router.delete('/:id/deposit-settlement/refund', settlementController.removeRefund);
+router.get('/:id/deposit-settlement/pdf', settlementController.getPdf);
 router.get('/:id/signed-copy', signedCopyController.getFile);
 router.post('/:id/signed-copy', signedCopyController.uploadPages, signedCopyController.save);
 

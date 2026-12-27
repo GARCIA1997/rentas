@@ -46,7 +46,7 @@ const lockPayment = async (tx, id) => {
 // Único lugar que escribe amountPaid, paidDate y status: los deriva de los abonos.
 // paidDate sólo existe cuando el pago quedó liquidado; en ese momento se encola su recibo en la
 // misma transacción, y `whatsappQueued` le dice a la app que ya no hace falta enviarlo a mano.
-const syncPayment = async (tx, id) => {
+export const syncPayment = async (tx, id, { sendsReceipt = true } = {}) => {
   const { transactions, amountDue, dueDate, paymentMethod, status: previousStatus } = await tx.rentPayment.findUnique({
     where: { id },
     include: { transactions: { orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }] } },
@@ -67,9 +67,17 @@ const syncPayment = async (tx, id) => {
   });
 
   const justSettled = isSettled && previousStatus !== 'PAID';
-  if (!justSettled || isBackfilled(payment.dueDate, payment.createdAt)) return payment;
+  if (!sendsReceipt || !justSettled || isBackfilled(payment.dueDate, payment.createdAt)) return payment;
   const queued = await enqueue([receiptMessage(payment)], tx);
   return { ...payment, whatsappQueued: queued > 0 };
+};
+
+// La liquidación del depósito es una foto de estos importes: se corrige deshaciéndola, no por partes.
+const assertNotSettled = ({ paymentType, settlementId, transactions }) => {
+  const isSettledDeposit = paymentType === 'DEPOSIT' && settlementId;
+  if (isSettledDeposit || transactions.some((item) => item.settlementId)) {
+    throw { status: 409, message: 'Este pago es parte de la liquidación del depósito. Deshazla desde el contrato para cambiarlo.' };
+  }
 };
 
 const toPaidAt = (value) => {
@@ -82,8 +90,15 @@ const toPaidAt = (value) => {
   return paidAt;
 };
 
-/** Registra un abono dentro de una transacción ya abierta. Sin `amount`, cubre todo el saldo. */
-export const recordTransaction = async (tx, paymentId, { amount, method, paidAt, notes, createdBy, proofId }) => {
+/**
+ * Registra un abono dentro de una transacción ya abierta. Sin `amount`, cubre todo el saldo.
+ * Con `settlementId` lo cubre el depósito: no se envía recibo, porque no se recibió dinero.
+ */
+export const recordTransaction = async (
+  tx,
+  paymentId,
+  { amount, method, paidAt, notes, createdBy, proofId, settlementId }
+) => {
   const payment = await lockPayment(tx, paymentId);
   const balance = payment.amountDue.minus(payment.amountPaid);
   const received = amount === undefined ? balance : new Prisma.Decimal(amount).toDecimalPlaces(2);
@@ -104,9 +119,10 @@ export const recordTransaction = async (tx, paymentId, { amount, method, paidAt,
       notes,
       createdBy,
       proofId,
+      settlementId,
     },
   });
-  return syncPayment(tx, paymentId);
+  return syncPayment(tx, paymentId, { sendsReceipt: !settlementId });
 };
 
 const suggestLateFee = (payment) => {
@@ -159,6 +175,7 @@ export const createPayment = async (data) => {
 export const updatePayment = async (id, data) =>
   prisma.$transaction(async (tx) => {
     const existing = await lockPayment(tx, id);
+    assertNotSettled(existing);
     if (data.amountDue !== undefined && existing.amountPaid.gt(data.amountDue)) {
       throw { status: 400, message: 'El monto no puede ser menor a lo ya abonado' };
     }
@@ -218,6 +235,7 @@ export const removeTransactions = async (id, transactionId) =>
   prisma.$transaction(async (tx) => {
     const payment = await lockPayment(tx, id);
     const removed = payment.transactions.filter((item) => !transactionId || item.id === transactionId);
+    assertNotSettled({ ...payment, transactions: removed });
     const { count } = await tx.paymentTransaction.deleteMany({
       where: { paymentId: id, ...(transactionId && { id: transactionId }) },
     });

@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import { prisma } from '../db/prisma.js';
 import { mexicoToday } from '../utils/mexicoDate.js';
+import { contractChain } from './contractChain.js';
 import { buildHandoverHtml } from './handoverPdf.js';
 import { getMyTenant } from './meService.js';
 import { generatePdfBuffer } from './pdfService.js';
@@ -21,16 +22,8 @@ const notFound = { status: 404, message: 'Esa acta ya no existe' };
 // Una renovación no vuelve a entregar el inmueble: su acta de entrega es la del primer
 // contrato de la cadena.
 const findDelivery = async (contractId, select) => {
-  const visited = new Set();
-  let id = contractId;
-  while (id && !visited.has(id)) {
-    visited.add(id);
-    const contract = await prisma.contract.findUnique({
-      where: { id },
-      select: { previousContractId: true, handovers: { where: { type: 'ENTREGA' }, select } },
-    });
-    if (contract?.handovers[0]) return contract.handovers[0];
-    id = contract?.previousContractId;
+  for await (const contract of contractChain(prisma, contractId, { handovers: { where: { type: 'ENTREGA' }, select } })) {
+    if (contract.handovers[0]) return contract.handovers[0];
   }
   return null;
 };
@@ -41,6 +34,7 @@ export const getContractRecords = async (contractId) => {
     where: { id: contractId },
     select: {
       signedCopy: { select: { id: true, createdAt: true } },
+      settlement: { select: { refundAmount: true, refundedAt: true } },
       handovers: { where: { type: 'DEVOLUCION' }, select: summary },
     },
   });
@@ -49,6 +43,7 @@ export const getContractRecords = async (contractId) => {
     signedCopy: contract.signedCopy,
     delivery: await findDelivery(contractId, summary),
     return: contract.handovers[0] ?? null,
+    settlement: contract.settlement,
   };
 };
 

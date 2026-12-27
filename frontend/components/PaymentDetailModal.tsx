@@ -7,7 +7,7 @@ import { useToast } from './ToastProvider';
 import { ListSkeleton } from './ios/Controls';
 import { FormError, FormSection, ListRow, ValueRow } from './ios/Form';
 import { useAuth } from '@/hooks/useAuth';
-import { getBalance, getPaymentLabel, paymentMethodLabels, rentPaymentsApi, PaymentTransaction, RentPayment } from '@/lib/api';
+import { getBalance, getPaymentLabel, rentPaymentsApi, transactionMethodLabels, PaymentTransaction, RentPayment } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
 import { formatMoney } from '@/lib/formatMoney';
 
@@ -119,7 +119,7 @@ export function PaymentDetailModal({ paymentId, onClose, onChanged }: { paymentI
                   <ListRow
                     key={t.id}
                     label={formatMoney(t.amount)}
-                    detail={`${formatDate(t.paidAt)} · ${paymentMethodLabels[t.method]}`}
+                    detail={`${formatDate(t.paidAt)} · ${transactionMethodLabels[t.method]}`}
                     onClick={() => handleRemove(t)}
                     disabled={isSaving}
                     trailingIcon="delete"

@@ -3,6 +3,7 @@ import * as meController from '../controllers/meController.js';
 import * as passwordController from '../controllers/passwordController.js';
 import { getMyPdf as downloadHandoverPdf } from '../controllers/handoverController.js';
 import { getMyFile as downloadSignedCopy } from '../controllers/signedCopyController.js';
+import { getMyPdf as downloadSettlementPdf } from '../controllers/depositSettlementController.js';
 import { submit as submitProof, uploadProof } from '../controllers/paymentProofController.js';
 import { authenticateJWT } from '../middleware/auth.js';
 
@@ -15,6 +16,7 @@ router.get('/contracts', meController.getContracts);
 router.get('/payments', meController.getPayments);
 router.get('/contracts/:id/pdf', meController.downloadContractPdf);
 router.get('/contracts/:id/signed-copy', downloadSignedCopy);
+router.get('/contracts/:id/deposit-settlement/pdf', downloadSettlementPdf);
 router.get('/handovers/:id/pdf', downloadHandoverPdf);
 router.get('/payments/:id/receipt', meController.downloadReceipt);
 router.post('/payments/:id/proofs', uploadProof, submitProof);
