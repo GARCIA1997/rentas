@@ -433,6 +433,8 @@ El preprocesamiento que sí determina si se lee algo vive en el frontend:
 | `lib/imagePreprocess.ts` | Pipeline en canvas: recorte ROI → giro → escalado → gris → contraste → umbral adaptativo |
 | `lib/ineOcr.ts` | `IneReader`: sesión del worker de Tesseract y las pasadas (frente, reverso, MRZ) |
 | `lib/frameQuality.ts` | Luz, reflejo, movimiento y nitidez del encuadre en vivo (puro) |
+| `lib/cardBounds.ts` | Contorno de la credencial para la copia que se guarda (puro) |
+| `lib/archiveIne.ts` | Copia del expediente: recortada, derecha y reducida |
 | `lib/mrzParser.ts` | MRZ del reverso, formato **TD1** (3 líneas × 30) con dígitos verificadores ICAO |
 | `lib/ineParser.ts` | Regex del frente + fusión de fuentes por campo |
 | `components/IneCamera.tsx` | Cámara a pantalla completa, marco vertical, linterna |
@@ -451,6 +453,10 @@ Decisiones que no son obvias:
 - **La cámara dispara sola** tras cuatro cuadros buenos seguidos; al repetir una foto queda en
   manual. La nitidez se mide a 1280 px de alto, para que el umbral no dependa de la cámara. Los
   umbrales de `frameQuality.ts` se calibraron con imágenes sintéticas, no con credenciales reales.
+- **La copia que se guarda se recorta aparte de la lectura.** El OCR usa la captura original;
+  `archiveIne` busca después las cuatro orillas y gira la imagen según el giro que se leyó. Si hay
+  duda no recorta: guarda lo que se vio en pantalla, o la foto completa si es de galería. No
+  relajar los umbrales de `cardBounds.ts` sin probar que no se corten datos.
 - **El recorte a la ROI es la mejora más grande.** Sin él Tesseract intenta segmentar toda
   la escena (mesa, mano, sombra) y acaba leyendo el fondo. Junto con `PSM.SINGLE_BLOCK` y
   `user_defined_dpi=300` es la diferencia entre "no lee nada" y leer los campos.

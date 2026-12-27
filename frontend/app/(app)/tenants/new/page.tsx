@@ -1,14 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { IneCamera, type IneCaptureResult } from '@/components/IneCamera';
 import { useAuth } from '@/hooks/useAuth';
 import { tenantsApi, TenantInput } from '@/lib/api';
 import { emptyIneResult, parseIneData, type FieldName, type FieldStatus, type ParsedIneResult } from '@/lib/ineParser';
 import { checkCurpFormat, checkIdDocument, isValidCurp } from '@/lib/curp';
-import { IneReader } from '@/lib/ineOcr';
-import { compressPhoto } from '@/lib/compressPhoto';
+import { IneReader, type Rotation } from '@/lib/ineOcr';
+import { archiveIne } from '@/lib/archiveIne';
 import type { Roi } from '@/lib/imagePreprocess';
 import {
   CheckCircleIcon,
@@ -40,8 +40,11 @@ type Stage =
 interface Capture {
   blob: Blob;
   roi?: Roi;
-  rotateDeg: 0 | 90 | -90 | 180;
+  view?: Roi;
+  rotateDeg: Rotation;
   previewUrl: string;
+  /** Copia recortada a la credencial, que es la que se guarda. */
+  archive?: File;
 }
 
 const emptyForm: TenantInput = {
@@ -61,6 +64,7 @@ const emptyForm: TenantInput = {
 const toCapture = (result: IneCaptureResult): Capture => ({
   blob: result.blob,
   roi: result.roi,
+  view: result.view,
   rotateDeg: result.rotateDeg,
   previewUrl: URL.createObjectURL(result.blob),
 });
@@ -72,11 +76,6 @@ const fileToCapture = (file: File): Capture => ({
   rotateDeg: 0,
   previewUrl: URL.createObjectURL(file),
 });
-
-// El servidor la guarda a 2000 px: enviarla más grande sólo gasta datos. Si el navegador no
-// puede reducirla, va el original.
-const archiveCopy = (blob: Blob, name: string) =>
-  compressPhoto(blob, 2000, name).catch(() => new File([blob], name, { type: 'image/jpeg' }));
 
 export default function NewTenantWizardPage() {
   const { token } = useAuth();
@@ -122,17 +121,25 @@ export default function NewTenantWizardPage() {
     return capture;
   };
 
-  const runOcr = useCallback(async (frontCapture: Capture, backCapture: Capture | null) => {
+  const archive = async (capture: Capture, rotation: Rotation | null, name: string): Promise<Capture> => {
+    const file = await archiveIne(capture, rotation ?? capture.rotateDeg, name);
+    return trackPreview({ ...capture, archive: file, previewUrl: URL.createObjectURL(file) });
+  };
+
+  const runOcr = async (frontCapture: Capture, backCapture: Capture | null) => {
     setStage('processing');
     setOcrProgress(0);
     setOcrMessage('Preparando...');
 
+    let frontRotation: Rotation | null = null;
+    let backRotation: Rotation | null = null;
     try {
       const result = await getReader().read(frontCapture, backCapture, (message, progress) => {
         setOcrMessage(message);
         setOcrProgress(progress);
       });
 
+      ({ frontRotation, backRotation } = result);
       const data = parseIneData(result);
       setParsed(data);
       setForm((previous) => ({
@@ -151,10 +158,12 @@ export default function NewTenantWizardPage() {
     } finally {
       readerRef.current?.dispose();
       readerRef.current = null;
+      setFront(await archive(frontCapture, frontRotation, 'ine-front.jpg'));
+      if (backCapture) setBack(await archive(backCapture, backRotation, 'ine-back.jpg'));
       setOcrProgress(1);
       setStage('review');
     }
-  }, []);
+  };
 
   const cancelReview = async () => {
     const hasData = front || Object.entries(form).some(([field, value]) => value && field !== 'status');
@@ -179,8 +188,9 @@ export default function NewTenantWizardPage() {
     if (!token) return;
     setIsSaving(true);
     try {
-      const frontFile = front ? await archiveCopy(front.blob, 'ine-front.jpg') : null;
-      const backFile = back ? await archiveCopy(back.blob, 'ine-back.jpg') : null;
+      // Sin lectura (captura a mano tras tomar una foto) aún no hay copia recortada.
+      const frontFile = front && (front.archive ?? (await archiveIne(front, front.rotateDeg, 'ine-front.jpg')));
+      const backFile = back && (back.archive ?? (await archiveIne(back, back.rotateDeg, 'ine-back.jpg')));
       const created = await tenantsApi.createWithIne(form, { front: frontFile, back: backFile }, token);
       finishTo(`/tenants/${created.id}/profile`);
     } finally {

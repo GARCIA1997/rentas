@@ -11,6 +11,8 @@ export interface IneCaptureResult {
   blob: Blob;
   /** Recorte del marco guía, normalizado al frame de video. Lo consume el OCR. */
   roi: Roi;
+  /** Parte del frame que se vio en pantalla; el resto lo recorta `object-fit: cover`. */
+  view: Roi;
   /** El marco es vertical y el texto del INE horizontal: hay que deshacer el giro. */
   rotateDeg: -90;
 }
@@ -187,12 +189,14 @@ export function IneCamera({ side, stepLabel, isAutomatic, onCapture, onCancel, o
       const { width: containerW, height: containerH } = container.getBoundingClientRect();
       const roi = frameRectToRoi(frame, containerW, containerH, videoW, videoH);
 
+      const view = frameRectToRoi({ left: 0, top: 0, width: containerW, height: containerH }, containerW, containerH, videoW, videoH);
+
       const blob = await new Promise<Blob | null>((resolve) =>
         // Calidad alta: cada artefacto de compresión sobre un carácter de 2 mm es
         // un carácter que el OCR ya no va a acertar.
         canvas.toBlob((result) => resolve(result), 'image/jpeg', 0.95),
       );
-      if (blob) onCapture({ blob, roi, rotateDeg: -90 });
+      if (blob) onCapture({ blob, roi, view, rotateDeg: -90 });
     } finally {
       setIsCapturing(false);
     }

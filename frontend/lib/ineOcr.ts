@@ -17,7 +17,7 @@ import { cropBand, decodeImage, preprocessForOcr, type Roi } from './imagePrepro
 import { findCurp, type CurpReading } from './curp';
 import { extractMrzData, type MrzResult } from './mrzParser';
 
-type Rotation = 0 | 90 | -90 | 180;
+export type Rotation = 0 | 90 | -90 | 180;
 
 export interface IneCapture {
   blob: Blob;
@@ -34,6 +34,9 @@ export interface IneOcrResult {
   mrz: MrzResult | null;
   curp: CurpReading | null;
   meanConfidence: number;
+  /** Giro con el que se leyó cada lado; null si no se leyó lo suficiente para saberlo. */
+  frontRotation: Rotation | null;
+  backRotation: Rotation | null;
 }
 
 export type OcrProgressHandler = (message: string, progress: number) => void;
@@ -119,6 +122,7 @@ interface BackReading {
   mrzText: string;
   mrz: MrzResult | null;
   confidence: number;
+  rotation: Rotation;
 }
 
 const byScore = (a: PassResult, b: PassResult) => b.score - a.score || b.confidence - a.confidence;
@@ -205,7 +209,7 @@ async function readBackSide(
       ? null
       : await tryPass('reverso/completo', worker, canvas, { ...COMMON_PARAMS, tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
     const text = fullPass?.text ?? '';
-    const reading = { text, mrzText, mrz: mrz ?? extractMrzData(text), confidence: (fullPass ?? mrzPass)?.confidence ?? 0 };
+    const reading = { text, mrzText, mrz: mrz ?? extractMrzData(text), confidence: (fullPass ?? mrzPass)?.confidence ?? 0, rotation };
     if (reading.mrz) return reading;
     readings.push(reading);
   }
@@ -280,6 +284,8 @@ export class IneReader {
       mrzText,
       mrz: backReading?.mrz ?? null,
       curp,
+      frontRotation: (frontReading.best?.score ?? 0) >= ROTATION_RETRY_SCORE ? frontReading.rotation : null,
+      backRotation: backReading?.mrz ? backReading.rotation : null,
       meanConfidence: confidences.length ? confidences.reduce((sum, value) => sum + value, 0) / confidences.length : 0,
     };
   }
