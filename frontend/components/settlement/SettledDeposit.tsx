@@ -76,6 +76,9 @@ export function SettledDeposit({
         <ValueRow label="Inquilino">{tenant}</ValueRow>
         <ValueRow label="Depósito recibido">{formatMoney(settlement.depositHeld)}</ValueRow>
         <ValueRow label="Descontado">{formatMoney(settlement.appliedAmount)}</ValueRow>
+        {Number(settlement.transferredAmount) > 0 && (
+          <ValueRow label="Pasó al nuevo depósito">{formatMoney(settlement.transferredAmount)}</ValueRow>
+        )}
         <ValueRow label={settlement.refundedAt ? 'Devuelto' : 'Por devolver'}>
           <span className="font-semibold text-heading tabular-nums">{formatMoney(settlement.refundAmount)}</span>
         </ValueRow>

@@ -207,6 +207,9 @@ model Contract {
   propertyId           String
   representativeId     String?
   previousContractId   String? // FK to previous contract if this is a renewal
+  // Contrato que deja el inquilino al cambiarse a otra propiedad. Aparte de previousContractId:
+  // una renovación comparte entrega, depósito y tope de aumento; un cambio de inmueble, no.
+  transferredFromId    String?
   startDate            DateTime
   durationMonths       Int // Reemplaza endDate - duración en meses (ej: 12 para un año)
   paymentDay           Int // Día del mes para pagos (1-31, ej: 7 = pagos el 7 de cada mes)
@@ -250,6 +253,8 @@ model Contract {
   representative   Representative?    @relation(fields: [representativeId], references: [id], onDelete: SetNull)
   previousContract Contract?          @relation("ContractRenewal", fields: [previousContractId], references: [id], onDelete: SetNull)
   renewedContracts Contract[]         @relation("ContractRenewal")
+  transferredFrom  Contract?          @relation("ContractTransfer", fields: [transferredFromId], references: [id], onDelete: SetNull)
+  transferredTo    Contract[]         @relation("ContractTransfer")
   rentPayments     RentPayment[]
   signedCopy       SignedCopy?
   handovers        Handover[]
@@ -260,6 +265,7 @@ model Contract {
   @@index([representativeId])
   @@index([status])
   @@index([previousContractId])
+  @@index([transferredFromId])
 }
 
 model Representative {
@@ -435,17 +441,18 @@ model HandoverPhoto {
 // cuánto se devuelve. Los descuentos son RentPayment EXTRA y lo cubierto son abonos DEPOSITO;
 // aquí queda la foto de ese día, que es lo que imprime el PDF.
 model DepositSettlement {
-  id            String         @id @default(cuid())
-  contractId    String         @unique
-  depositHeld   Decimal        @db.Decimal(12, 2) // Lo que se recibió de depósito
-  appliedAmount Decimal        @db.Decimal(12, 2)
-  refundAmount  Decimal        @db.Decimal(12, 2)
-  lines         Json // [{concept, amount, applied}]
-  refundedAt    DateTime? // Día en que se entregó el dinero; null = falta devolverlo
-  refundMethod  PaymentMethod?
-  refundNotes   String?
-  createdBy     String?
-  createdAt     DateTime       @default(now())
+  id                String         @id @default(cuid())
+  contractId        String         @unique
+  depositHeld       Decimal        @db.Decimal(12, 2) // Lo que se recibió de depósito
+  appliedAmount     Decimal        @db.Decimal(12, 2)
+  transferredAmount Decimal        @default(0) @db.Decimal(12, 2) // Lo que pasó al contrato de la nueva propiedad
+  refundAmount      Decimal        @db.Decimal(12, 2)
+  lines             Json // [{concept, amount, applied}]
+  refundedAt        DateTime? // Día en que se entregó el dinero; null = falta devolverlo
+  refundMethod      PaymentMethod?
+  refundNotes       String?
+  createdBy         String?
+  createdAt         DateTime       @default(now())
 
   contract     Contract             @relation(fields: [contractId], references: [id], onDelete: Restrict)
   payments     RentPayment[]

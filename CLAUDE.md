@@ -253,6 +253,8 @@ POST   /contracts/:id/mark-signed
 POST   /contracts/:id/cancel
 POST   /contracts/:id/renew
 
+GET    /contracts/:id/transfer           ← cambio de propiedad sin firmar: qué pasa con el anterior
+
 GET    /contracts/:id/records            ← copia firmada y actas (la renovación hereda la entrega)
 GET    /contracts/:id/signed-copy        POST /contracts/:id/signed-copy   ← un PDF o fotos de hojas
 POST   /contracts/:id/handovers          ← { type: ENTREGA | DEVOLUCION }
@@ -772,6 +774,27 @@ Se hace desde el expediente, con el acta de devolución cerrada (`depositSettlem
   contrato sigue terminado.
 - Cancelar un contrato borra sus rentas vencidas sin pagar; si el inquilino ya salió, se liquida en
   vez de cancelar.
+
+## Cambio de propiedad
+
+Un inquilino pasa de una propiedad a otra con un contrato nuevo ligado por `transferredFromId`
+(`contractTransferService.js`). Se inicia en el contrato actual, "Cambiar de propiedad", que abre el
+asistente con `?from=<id>`.
+
+- **No usa `previousContractId`.** Esa relación significa "misma propiedad": comparte entrega, depósito
+  y tope de aumento.
+- **Nada cambia hasta firmar el nuevo.** `closePreviousContract()` termina entonces el anterior el día
+  previo al cambio, apaga su prórroga y elimina sus rentas posteriores. Si alguna tiene dinero, no firma.
+- **La renta no se cobra dos veces**: los días ya cobrados en la anterior (`unusedRent`) se descuentan
+  de las primeras rentas (`applyRentCredit`). El administrador puede cambiar el importe al firmar.
+- **La propiedad anterior se libera al liquidar su depósito**, no al firmar.
+- **El depósito se traspasa en la liquidación**, después de adeudos y daños: es un abono `DEPOSITO` al
+  depósito del contrato nuevo, que se genera ahí. Lo que falte queda por cobrar y lo que sobre se
+  devuelve. Deshacer la liquidación quita el traspaso, no el cobro.
+- Entre la firma y el cambio hay dos contratos activos. Para saber dónde vive el inquilino se usa
+  `currentContract()`, con copia en `frontend/lib/contractTerm.ts`, no el más reciente.
+- `lockProperties()` bloquea ambas propiedades en orden.
+- Cancelar el contrato nuevo no reactiva el anterior.
 
 ## WhatsApp: cola en Postgres + worker de Baileys
 

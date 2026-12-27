@@ -1,4 +1,5 @@
 import { prisma } from '../db/prisma.js';
+import { currentContract } from '../utils/currentContract.js';
 import { sendPushToUsers } from './pushService.js';
 import { enqueue } from '../whatsapp/outbox.js';
 import { reportUpdateMessage } from '../whatsapp/messages.js';
@@ -57,9 +58,7 @@ export const createReport = async (userId, { description }) => {
     include: {
       contracts: {
         where: { status: 'ACTIVE' },
-        select: { propertyId: true },
-        orderBy: { startDate: 'desc' },
-        take: 1,
+        select: { propertyId: true, startDate: true },
       },
     },
   });
@@ -71,7 +70,7 @@ export const createReport = async (userId, { description }) => {
   const report = await prisma.maintenanceReport.create({
     data: {
       tenantId: tenant.id,
-      propertyId: tenant.contracts[0]?.propertyId ?? null,
+      propertyId: currentContract(tenant.contracts)?.propertyId ?? null,
       description: description.trim(),
     },
   });

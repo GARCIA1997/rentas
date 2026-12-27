@@ -10,7 +10,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { DepositAccount, depositSettlementApi, DepositStatement } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
 import { formatMoney } from '@/lib/formatMoney';
-import { settleDeposit } from '@/lib/settleDeposit';
+import { settleDeposit, splitRefund } from '@/lib/settleDeposit';
 import { ChargeRow } from './ChargeRow';
 
 interface Deduction {
@@ -41,6 +41,7 @@ export function SettlementForm({
   const formId = useFormId();
   const [depositHeld, setDepositHeld] = useState('');
   const [waivesBalance, setWaivesBalance] = useState(false);
+  const [transfersDeposit, setTransfersDeposit] = useState(true);
   const [deductions, setDeductions] = useState<Deduction[]>(() =>
     statement.suggestedDeductions.map(({ concept, amount }, key) => ({ key, concept, amount: String(amount) }))
   );
@@ -48,7 +49,11 @@ export function SettlementForm({
 
   const needsDeposit = statement.depositHeld === null;
   const held = statement.depositHeld ?? depositHeld;
-  const { refund, remainingDebt } = settleDeposit(held, [...statement.debts, ...deductions]);
+  const { refund: surplus, remainingDebt } = settleDeposit(held, [...statement.debts, ...deductions]);
+  const { transfer } = statement;
+  const canTransfer = transfer !== null && transfer.pending > 0;
+  const { transferred, refund } = splitRefund(surplus, canTransfer && transfersDeposit ? transfer.pending : 0);
+  const nextDepositDue = transfer ? transfer.pending - transferred : 0;
   const isBlocked = statement.blockers.length > 0 || (statement.depositBalance > 0 && !waivesBalance);
 
   const change = (next: Deduction[]) => {
@@ -63,7 +68,7 @@ export function SettlementForm({
     if (!token) return;
     const accepted = await confirm({
       title: 'Liquidar depósito',
-      message: `${refund > 0 ? `Quedarán ${formatMoney(refund)} por devolver a ${tenant}.` : `No habrá dinero que devolver a ${tenant}.`} El contrato termina y la propiedad queda libre.`,
+      message: `${transferred > 0 ? `Pasarán ${formatMoney(transferred)} al depósito de ${transfer?.property}. ` : ''}${refund > 0 ? `Quedarán ${formatMoney(refund)} por devolver a ${tenant}.` : `No habrá dinero que devolver a ${tenant}.`} El contrato termina y la propiedad queda libre.`,
       confirmLabel: 'Liquidar',
     });
     if (!accepted) return;
@@ -76,6 +81,7 @@ export function SettlementForm({
           deductions: deductions.map(({ concept, amount }) => ({ concept: concept.trim(), amount: Number(amount) })),
           expectedRefund: refund,
           waivesDepositBalance: waivesBalance,
+          transfersDeposit: canTransfer && transfersDeposit,
         },
         token
       );
@@ -94,6 +100,7 @@ export function SettlementForm({
     'Al liquidar, el contrato termina y la propiedad queda libre.',
     statement.voidedRents > 0 &&
       `Se ${statement.voidedRents === 1 ? 'elimina la renta' : `eliminan las ${statement.voidedRents} rentas`} sin pagar posteriores a la salida.`,
+    transfer && nextDepositDue > 0 && `Quedan ${formatMoney(nextDepositDue)} por cobrar del depósito de ${transfer.property}.`,
     remainingDebt > 0 && 'Lo que el depósito no cubre queda en Pagos para cobrarse.',
   ].filter(Boolean);
 
@@ -196,7 +203,26 @@ export function SettlementForm({
             <ListRow icon="add" label="Agregar descuento" trailingIcon="" onClick={add} />
           </FormSection>
 
+          {canTransfer && (
+            <FormSection title="Cambio de propiedad" footer={`A ${transfer.property} le faltan ${formatMoney(transfer.pending)} de depósito.`}>
+              <SwitchField
+                label="Pasar el depósito"
+                detail={`Lo que sobre se abona al de ${transfer.property}`}
+                checked={transfersDeposit}
+                onChange={(value) => {
+                  setTransfersDeposit(value);
+                  onDirty();
+                }}
+              />
+            </FormSection>
+          )}
+
           <FormSection title="Resultado" footer={consequences.join(' ')}>
+            {transferred > 0 && (
+              <ValueRow label="Pasa al nuevo depósito">
+                <span className="font-semibold text-heading tabular-nums">{formatMoney(transferred)}</span>
+              </ValueRow>
+            )}
             <ValueRow label="Por devolver">
               <span className="font-semibold text-heading tabular-nums">{formatMoney(refund)}</span>
             </ValueRow>

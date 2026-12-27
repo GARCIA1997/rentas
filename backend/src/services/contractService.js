@@ -6,12 +6,15 @@ import { renderTemplate, buildContractVariables, generatePdfBuffer } from './pdf
 import { calculateSuggestedRent, isContractRenewalEligible, RENEWAL_WINDOW_MONTHS } from '../utils/rentCalculation.js';
 import { checkStatutoryCompliance } from '../db/legalFramework.js';
 import { contractsOverlap } from '../utils/contractOverlap.js';
+import { applyRentCredit } from '../utils/rentCredit.js';
 import { addDays, mexicoToday } from '../utils/mexicoDate.js';
 import { addMonths, termEnd } from '../utils/contractTerm.js';
 import { recordAudit } from './auditService.js';
 import { enqueue } from '../whatsapp/outbox.js';
 import { contractSignedMessage, isBackfilled } from '../whatsapp/messages.js';
 import { getLegalProfile } from './legalProfileService.js';
+import { lockProperties } from './contractLock.js';
+import { assertTransferable, closePreviousContract, notTransferred } from './contractTransferService.js';
 
 const UPLOADS_DIR = path.join(process.cwd(), 'uploads', 'contracts');
 
@@ -43,7 +46,13 @@ const includeRelations = {
   },
   // Contra esta renta se revisa el tope de incremento.
   previousContract: { select: { id: true, monthlyRent: true } },
+  transferredFrom: { select: { id: true, property: { select: { name: true } } } },
+  transferredTo: {
+    where: { status: { not: 'CANCELLED' } },
+    select: { id: true, startDate: true, signedAt: true, property: { select: { name: true } } },
+  },
   representative: { select: { id: true, fullName: true, position: true, idDocument: true } },
+  settlement: { select: { id: true, createdAt: true } },
 };
 
 const describeContract = ({ tenant, property }) => `${tenant.fullName} en ${property.name}`;
@@ -230,8 +239,13 @@ export const createContract = async (data) => {
   const startDate = new Date(data.startDate);
 
   return prisma.$transaction(async (tx) => {
+    if (data.transferredFromId) {
+      await lockProperties(tx, data.transferredFromId);
+      await assertTransferable(tx, { ...data, startDate });
+    }
     const contract = await tx.contract.create({
       data: {
+        transferredFromId: data.transferredFromId || null,
         tenantId: data.tenantId,
         propertyId: data.propertyId,
         representativeId: data.representativeId || null,
@@ -322,7 +336,7 @@ export const updateContract = async (id, data) => {
   // Con el candado de la firma: si se firma mientras se edita, la edición se rechaza en vez de
   // cambiar un contrato que ya generó sus pagos.
   return prisma.$transaction(async (tx) => {
-    await lockForSigning(tx, contract);
+    await lockForSigning(tx, id);
     return tx.contract.update({ where: { id }, data: updateData, include: includeRelations });
   });
 };
@@ -441,8 +455,8 @@ export const getContractPdfPath = async (id) => {
 
 // Serializa las firmas de una misma propiedad y relee el contrato ya con el candado: la
 // segunda de dos peticiones simultáneas ve lo que dejó la primera.
-const lockForSigning = async (tx, { id, propertyId }) => {
-  await tx.$queryRaw`SELECT "id" FROM "Property" WHERE "id" = ${propertyId} FOR UPDATE`;
+const lockForSigning = async (tx, id) => {
+  await lockProperties(tx, id);
   await tx.$queryRaw`SELECT "id" FROM "Contract" WHERE "id" = ${id} FOR UPDATE`;
   const contract = await tx.contract.findUnique({ where: { id }, include: includeRelations });
 
@@ -470,19 +484,22 @@ const assertPropertyAvailable = async (tx, contract) => {
   }
 };
 
-export const markAsSigned = async (id, signedDigitallyPhone, includeDeposit = true) => {
-  const { propertyId } = await getContract(id);
-
+/**
+ * En un cambio de propiedad termina también el contrato anterior. Ahí el depósito no se cobra
+ * salvo que se pida: se define al liquidar el anterior, cuando ya se sabe si hubo daños.
+ */
+export const markAsSigned = async (id, { signedDigitallyPhone, includeDeposit, rentCredit }) => {
   return prisma.$transaction(async (tx) => {
-    const contract = await lockForSigning(tx, { id, propertyId });
+    const contract = await lockForSigning(tx, id);
     await assertPropertyAvailable(tx, contract);
+    const isTransfer = Boolean(contract.transferredFromId);
+    const credit = isTransfer ? await closePreviousContract(tx, contract, rentCredit) : 0;
 
     // Generar el plan de pagos de renta
-    const rentPayments = buildPaymentSchedule(contract);
+    const rentPayments = applyRentCredit(buildPaymentSchedule(contract), credit);
     await tx.rentPayment.createMany({ data: rentPayments });
 
-    // Generar pago de depósito si existe e includeDeposit es true
-    if (includeDeposit && contract.depositAmount && Number(contract.depositAmount) > 0) {
+    if ((includeDeposit ?? !isTransfer) && contract.depositAmount && Number(contract.depositAmount) > 0) {
       await tx.rentPayment.create({
         data: {
           contractId: contract.id,
@@ -537,6 +554,7 @@ export const getContractsNeedingRenewal = async () => {
         gte: today,
         lte: addMonths(today, RENEWAL_WINDOW_MONTHS),
       },
+      ...notTransferred,
     },
     include: {
       tenant: { select: { id: true, fullName: true } },
@@ -563,6 +581,10 @@ export const renewContract = async (previousContractId, data) => {
       status: 400,
       message: 'Sólo se puede renovar un contrato vigente al que le falten 2 meses o menos para terminar.',
     };
+  }
+
+  if (previousContract.transferredTo.length > 0) {
+    throw { status: 409, message: 'Este inquilino se cambia de propiedad. Elimina el borrador del cambio si prefieres renovar.' };
   }
 
   // Validate that required fields are present before renewal

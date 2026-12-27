@@ -20,3 +20,9 @@ export const settleDeposit = (depositHeld, charges) => {
     remainingDebt: (sumCents(lines, 'amount') - applied) / 100,
   };
 };
+
+/** De lo que sobra del depósito, cuánto pasa al de la nueva propiedad y cuánto se devuelve. */
+export const splitRefund = (refund, pendingDeposit) => {
+  const transferred = Math.min(toCents(refund), toCents(pendingDeposit));
+  return { transferred: transferred / 100, refund: (toCents(refund) - transferred) / 100 };
+};

@@ -1,5 +1,6 @@
 import { prisma } from '../db/prisma.js';
 import { addDays, mexicoToday } from '../utils/mexicoDate.js';
+import { notTransferred } from '../services/contractTransferService.js';
 import { enqueue } from '../whatsapp/outbox.js';
 import { contractExpiringMessage, overduePaymentMessage, upcomingPaymentMessage } from '../whatsapp/messages.js';
 
@@ -31,6 +32,7 @@ const contractMessages = async (today) => {
       endDate: { gte: today, lte: addDays(today, Math.max(...CONTRACT_NOTICE_DAYS)) },
       tenant: reachableTenant,
       renewedContracts: { none: { status: { not: 'CANCELLED' } } },
+      ...notTransferred,
     },
     include: { tenant: { select: { fullName: true } }, property: { select: { name: true } } },
   });

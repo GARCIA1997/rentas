@@ -33,6 +33,11 @@ export const buildSettlementHtml = ({ settlement, contract, returnDate }) => {
   <table>
     <tr><th>Depósito recibido</th><td class="amount">${formatCurrency(settlement.depositHeld)}</td></tr>
     <tr><th>Cubierto con el depósito</th><td class="amount">− ${formatCurrency(settlement.appliedAmount)}</td></tr>
+    ${
+      Number(settlement.transferredAmount) > 0
+        ? `<tr><th>Traspasado al depósito de ${escapeHtml(contract.transferredTo[0]?.property.name ?? 'la nueva propiedad')}</th><td class="amount">− ${formatCurrency(settlement.transferredAmount)}</td></tr>`
+        : ''
+    }
     <tr class="total"><th>Por devolver al arrendatario</th><td class="amount">${formatCurrency(settlement.refundAmount)}</td></tr>
     ${
       settlement.remainingDebt > 0

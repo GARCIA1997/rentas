@@ -27,6 +27,7 @@ import {
   RentPayment,
   MaintenanceReport,
 } from '@/lib/api';
+import { currentContract } from '@/lib/contractTerm';
 import { daysUntil, formatDate } from '@/lib/formatDate';
 import { formatMoney as money } from '@/lib/formatMoney';
 import { useToast } from '@/components/ToastProvider';
@@ -256,7 +257,7 @@ export default function TenantProfilePage() {
     );
   }
 
-  const activeContract = contracts.find((c) => c.status === 'ACTIVE');
+  const activeContract = currentContract(contracts);
 
   const paidPayments = payments.filter((p) => p.status === 'PAID');
   const punctualPayments = paidPayments.filter((p) => p.paidDate && p.paidDate.slice(0, 10) <= p.dueDate.slice(0, 10));

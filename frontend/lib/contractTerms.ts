@@ -1,4 +1,4 @@
-import type { Contract, ContractInput, ContractTemplateSummary, FurnitureCondition, InventoryItem, Property } from './api';
+import type { Contract, ContractInput, ContractTemplateSummary, FurnitureCondition, InventoryItem, Property, Representative } from './api';
 
 export interface InventoryRow {
   id: string;
@@ -86,6 +86,25 @@ export const termsFromContract = (contract: Contract): ContractTerms => ({
   witnessName: contract.witnessInfo?.name ?? '',
   witnessPhone: contract.witnessInfo?.phone ?? '',
 });
+
+/**
+ * Condiciones para el contrato de la nueva propiedad. Se conserva lo pactado con el inquilino; lo
+ * que depende del inmueble (renta, muebles, plantilla) se captura de nuevo.
+ */
+export const termsForTransfer = (previous: Contract, representatives: Representative[]): ContractTerms => {
+  const terms = termsFromContract(previous);
+  const keepsRepresentative = representatives.some(({ id }) => id === terms.representativeId);
+  return {
+    ...emptyTerms,
+    representativeId: keepsRepresentative ? terms.representativeId : representatives.length === 1 ? representatives[0].id : '',
+    durationMonths: terms.durationMonths,
+    paymentDay: terms.paymentDay,
+    autoRenewal: terms.autoRenewal,
+    latePaymentPercentage: terms.latePaymentPercentage,
+    maxDamageCharge: terms.maxDamageCharge,
+    depositReturnDescription: terms.depositReturnDescription,
+  };
+};
 
 const optionalNumber = (value: string) => (value ? Number(value) : undefined);
 

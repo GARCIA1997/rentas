@@ -405,13 +405,28 @@ export interface Contract {
   // Incumplimientos de normas de orden público detectados por el backend (p. ej. depósito
   // mayor al tope de la ley inquilinaria). Informativos: no impiden guardar el contrato.
   legalWarnings?: string[];
+  settlement?: { id: string; createdAt: string } | null;
   // Sólo en el portal del inquilino (/me/contracts).
   signedCopy?: SignedCopy | null;
   handovers?: { id: string; type: HandoverType; date: string }[];
-  settlement?: { id: string; createdAt: string } | null;
+  /** Contrato de la propiedad que deja el inquilino, si éste viene de un cambio. */
+  transferredFrom?: { id: string; property: { name: string } } | null;
+  /** Contratos de la propiedad a la que se cambia; a lo mucho uno. */
+  transferredTo?: { id: string; startDate: string; signedAt: string | null; property: { name: string } }[];
+}
+
+/** Lo que pasará con el contrato anterior al firmar un cambio de propiedad. */
+export interface TransferPreview {
+  property: string;
+  endDate: string;
+  voidedRents: number;
+  /** Renta ya cobrada en la propiedad anterior por días posteriores al cambio. */
+  suggestedCredit: number;
+  blockers: string[];
 }
 
 export interface ContractInput {
+  transferredFromId?: string;
   tenantId: string;
   propertyId: string;
   representativeId?: string;
@@ -472,10 +487,11 @@ export const contractsApi = {
   remove: (id: string, token: string) => apiCall(`/api/contracts/${id}`, { method: 'DELETE', token }),
   generatePdf: (id: string, token: string) =>
     apiCall(`/api/contracts/${id}/generate-pdf`, { method: 'POST', token }) as Promise<Contract>,
-  markSigned: (id: string, signedDigitallyPhone: boolean, token: string, includeDeposit = true) =>
+  getTransfer: (id: string, token: string) => apiCall(`/api/contracts/${id}/transfer`, { token }) as Promise<TransferPreview>,
+  markSigned: (id: string, data: { signedDigitallyPhone: boolean; includeDeposit: boolean; rentCredit?: number }, token: string) =>
     apiCall(`/api/contracts/${id}/mark-signed`, {
       method: 'POST',
-      body: JSON.stringify({ signedDigitallyPhone, includeDeposit }),
+      body: JSON.stringify(data),
       token,
     }) as Promise<Contract>,
   cancel: (id: string, reason: string, token: string) =>
@@ -663,12 +679,16 @@ export interface DepositStatement {
   prepaidRent: number;
   voidedRents: number;
   blockers: string[];
+  /** Contrato de la nueva propiedad, si el inquilino se cambió. `pending` es lo que falta de su depósito. */
+  transfer: { contractId: string; property: string; pending: number } | null;
 }
 
 export interface DepositSettlement {
   id: string;
   depositHeld: string;
   appliedAmount: string;
+  /** Lo que pasó al depósito de la nueva propiedad. */
+  transferredAmount: string;
   refundAmount: string;
   remainingDebt: number;
   lines: { concept: string; amount: number; applied: number }[];
@@ -692,7 +712,7 @@ export const depositSettlementApi = {
   get: (contractId: string, token: string) => apiCall(settlementPath(contractId), { token }) as Promise<DepositAccount>,
   create: (
     contractId: string,
-    data: { depositHeld?: number; deductions: SettlementDeduction[]; expectedRefund: number; waivesDepositBalance: boolean },
+    data: { depositHeld?: number; deductions: SettlementDeduction[]; expectedRefund: number; waivesDepositBalance: boolean; transfersDeposit: boolean },
     token: string
   ) => apiCall(settlementPath(contractId), { method: 'POST', body: JSON.stringify(data), token }) as Promise<DepositAccount>,
   undo: (contractId: string, token: string) => apiCall(settlementPath(contractId), { method: 'DELETE', token }),

@@ -2,6 +2,7 @@ import { prisma } from '../db/prisma.js';
 import { addMonths, paymentDateIn, termEnd } from '../utils/contractTerm.js';
 import { addDays, mexicoToday } from '../utils/mexicoDate.js';
 import { recordAudit } from './auditService.js';
+import { signedTransfer } from './contractTransferService.js';
 import { notifyAdmins } from './notificationService.js';
 
 // En la prórroga mes a mes, la renta se genera con esta anticipación para que alcancen a
@@ -25,6 +26,7 @@ const lifecycleSelect = {
   tenant: { select: { fullName: true } },
   property: { select: { name: true } },
   renewedContracts: { where: { status: 'DRAFT' }, select: { id: true } },
+  transferredTo: { where: signedTransfer, select: { id: true } },
 };
 
 const describe = (contract) => `${contract.tenant.fullName} en ${contract.property.name}`;
@@ -137,7 +139,9 @@ const expireContract = async (contract, isReplaced) => {
   if (count > 0 && !isReplaced) {
     await notifyAdmins(
       'CONTRACT_EXPIRED',
-      `Terminó el contrato de ${describe(contract)}. Haz uno nuevo o libera la propiedad.`,
+      contract.transferredTo.length > 0
+        ? `Terminó el contrato de ${describe(contract)} por cambio de propiedad. Levanta el acta de devolución y liquida el depósito.`
+        : `Terminó el contrato de ${describe(contract)}. Haz uno nuevo o libera la propiedad.`,
       `/contracts/${contract.id}`
     );
   }

@@ -7,6 +7,7 @@ const createValidators = [
   body('depositHeld').optional({ values: 'null' }).isFloat({ min: 0, max: MAX_AMOUNT }).withMessage('El depósito no puede ser negativo').toFloat(),
   body('expectedRefund').isFloat({ min: 0 }).withMessage('Falta el importe por devolver').toFloat(),
   body('waivesDepositBalance').optional().isBoolean({ strict: true }).withMessage('Valor inválido'),
+  body('transfersDeposit').optional().isBoolean({ strict: true }).withMessage('Valor inválido'),
   body('deductions').isArray({ max: 30 }).withMessage('Se admiten hasta 30 descuentos'),
   body('deductions.*.concept').isString().trim().isLength({ min: 1, max: 1000 }).withMessage('Cada descuento necesita un concepto'),
   body('deductions.*.amount').isFloat({ min: 0.01, max: MAX_AMOUNT }).withMessage('El monto debe ser mayor a cero').toFloat(),
@@ -37,9 +38,9 @@ export const getOne = async (req, res, next) => {
 export const create = async (req, res, next) => {
   try {
     if (await hasErrors(req, res, createValidators)) return;
-    const { depositHeld, expectedRefund, waivesDepositBalance } = req.body;
+    const { depositHeld, expectedRefund, waivesDepositBalance, transfersDeposit } = req.body;
     const deductions = req.body.deductions.map(({ concept, amount }) => ({ concept, amount }));
-    const data = { depositHeld: depositHeld ?? undefined, expectedRefund, waivesDepositBalance, deductions };
+    const data = { depositHeld: depositHeld ?? undefined, expectedRefund, waivesDepositBalance, transfersDeposit, deductions };
     res.status(201).json(await settlementService.createSettlement(req.params.id, data, req.user.id));
   } catch (error) {
     next(error);

@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { useAuth } from '@/hooks/useAuth';
 import {
@@ -10,13 +11,14 @@ import {
   contractTemplatesApi,
   contractsApi,
   legalApi,
+  Contract,
   Tenant,
   TenantInput,
   Property,
   Representative,
   ContractTemplateSummary,
 } from '@/lib/api';
-import { emptyTerms, fittingTemplates, isDetailedTemplate, resolveTemplate, termsToPayload } from '@/lib/contractTerms';
+import { emptyTerms, fittingTemplates, isDetailedTemplate, resolveTemplate, termsForTransfer, termsToPayload } from '@/lib/contractTerms';
 import { useToast } from '@/components/ToastProvider';
 import { useAppNavigation } from '@/hooks/useAppNavigation';
 import { NavigationBar } from '@/components/ios/NavigationBar';
@@ -43,13 +45,24 @@ type Step = keyof typeof STEP_TITLES;
 
 const emptyTenantForm: TenantInput = { fullName: '', phone: '', email: '', idDocument: '', status: 'ACTIVE' };
 
-export default function NewContractWizardPage() {
+export default function NewContractPage() {
+  return (
+    <Suspense>
+      <NewContractWizard />
+    </Suspense>
+  );
+}
+
+function NewContractWizard() {
+  // En un cambio de propiedad el inquilino ya se conoce y las condiciones parten de su contrato.
+  const previousId = useSearchParams().get('from');
   const { token } = useAuth();
   const { goBack, finishTo } = useAppNavigation();
   const { showToast } = useToast();
   const formId = useFormId();
 
-  const [step, setStep] = useState<Step>('tenant');
+  const [step, setStep] = useState<Step>(previousId ? 'property' : 'tenant');
+  const [previous, setPrevious] = useState<Contract | null>(null);
   const [tenantId, setTenantId] = useState('');
   const [propertyId, setPropertyId] = useState('');
   const [terms, setTerms] = useState(emptyTerms);
@@ -76,18 +89,25 @@ export default function NewContractWizardPage() {
       propertiesApi.list(token),
       representativesApi.list(token),
       contractTemplatesApi.list(token),
+      previousId ? contractsApi.get(previousId, token) : null,
     ])
-      .then(([tenantsData, propertiesData, representativesData, templatesData]) => {
+      .then(([tenantsData, propertiesData, representativesData, templatesData, previousData]) => {
         const active = representativesData.filter((r) => r.isActive);
         setTenants(tenantsData);
         setProperties(propertiesData);
         setRepresentatives(active);
         setTemplates(templatesData);
-        if (active.length === 1) setTerms((prev) => ({ ...prev, representativeId: active[0].id }));
+        if (previousData) {
+          setPrevious(previousData);
+          setTenantId(previousData.tenantId);
+          setTerms(termsForTransfer(previousData, active));
+        } else if (active.length === 1) {
+          setTerms((prev) => ({ ...prev, representativeId: active[0].id }));
+        }
       })
       .catch((err: Error) => setLoadError(err.message))
       .finally(() => setIsLoadingData(false));
-  }, [token]);
+  }, [token, previousId]);
 
   const tenant = tenants.find((t) => t.id === tenantId);
   const property = properties.find((p) => p.id === propertyId);
@@ -96,10 +116,10 @@ export default function NewContractWizardPage() {
   const template = resolveTemplate(fitting, terms.templateId);
   const isDetailed = isDetailedTemplate(template);
   const fields = { terms: { ...terms, templateId: template?.id ?? '' }, setTerms };
-  const payload = { tenantId, propertyId, ...termsToPayload(fields.terms) };
+  const payload = { tenantId, propertyId, transferredFromId: previous?.id, ...termsToPayload(fields.terms) };
 
   const steps: Step[] = [
-    'tenant',
+    ...(previousId ? [] : (['tenant'] as const)),
     'property',
     ...(terms.isFurnished || isDetailed ? (['inventory'] as const) : []),
     'amounts',
@@ -193,7 +213,7 @@ export default function NewContractWizardPage() {
   const handleBack = () => {
     if (isCreatingTenant) setShowNewTenantForm(false);
     else if (position > 0) goTo(steps[position - 1]);
-    else goBack('/contracts');
+    else goBack(previousId ? `/contracts/${previousId}` : '/contracts');
   };
 
   if (createdContractId) {
@@ -202,7 +222,11 @@ export default function NewContractWizardPage() {
         <main className="flex min-h-[100dvh] flex-col items-center justify-center px-4 text-center">
           <span className="material-symbols-outlined fill text-accent text-[72px]">check_circle</span>
           <h1 className="mt-4 text-[28px] leading-[34px] font-bold text-heading">Contrato creado</h1>
-          <p className="mt-2 max-w-sm text-[17px] leading-[22px] text-muted">Genera el PDF para imprimirlo y firmarlo.</p>
+          <p className="mt-2 max-w-sm text-[17px] leading-[22px] text-muted">
+            {previous
+              ? `Genera el PDF para firmarlo. El contrato de ${previous.property?.name} sigue igual hasta que marques éste como firmado.`
+              : 'Genera el PDF para imprimirlo y firmarlo.'}
+          </p>
           <div className="mt-8 flex w-full max-w-sm flex-col gap-3">
             <button type="button" onClick={handleGeneratePdfNow} disabled={isBusy} className={btnPrimary}>
               {isBusy ? 'Generando…' : 'Generar PDF'}
@@ -229,7 +253,7 @@ export default function NewContractWizardPage() {
   return (
     <ProtectedRoute requiredRole="ADMIN">
       <div className="min-h-[100dvh] flex flex-col">
-        <NavigationBar title="Nuevo contrato" subtitle={`Paso ${position + 1} de ${steps.length}`} onBack={handleBack} />
+        <NavigationBar title={previousId ? 'Cambio de propiedad' : 'Nuevo contrato'} subtitle={`Paso ${position + 1} de ${steps.length}`} onBack={handleBack} />
         <div
           role="progressbar"
           aria-label="Progreso del contrato"
@@ -275,6 +299,12 @@ export default function NewContractWizardPage() {
       case 'property':
         return (
           <>
+            {previous && (
+              <FormSection>
+                <ValueRow label="Inquilino">{tenant?.fullName}</ValueRow>
+                <ValueRow label="Deja">{previous.property?.name}</ValueRow>
+              </FormSection>
+            )}
             <FormSection
               footer={
                 property?.status === 'OCUPADA' ? (
@@ -283,12 +313,12 @@ export default function NewContractWizardPage() {
               }
             >
               <SelectField
-                label="Propiedad"
+                label={previous ? 'Se cambia a' : 'Propiedad'}
                 name="propertyId"
                 value={propertyId}
                 onChange={handleSelectProperty}
                 placeholder="Elegir"
-                options={properties.map((p) => ({ value: p.id, label: p.status === 'OCUPADA' ? `${p.name} (ocupada)` : p.name }))}
+                options={properties.filter(({ id }) => id !== previous?.propertyId).map((p) => ({ value: p.id, label: p.status === 'OCUPADA' ? `${p.name} (ocupada)` : p.name }))}
                 required
               />
             </FormSection>
@@ -380,7 +410,8 @@ export default function NewContractWizardPage() {
         <LegalWarnings warnings={legalWarnings} />
         <FormSection>
           <ValueRow label="Inquilino">{tenant?.fullName}</ValueRow>
-          <ValueRow label="Propiedad">{property?.name}</ValueRow>
+          {previous && <ValueRow label="Deja">{previous.property?.name}</ValueRow>}
+          <ValueRow label={previous ? 'Se cambia a' : 'Propiedad'}>{property?.name}</ValueRow>
           <ValueRow label="Contrato">{template?.name}</ValueRow>
           <ValueRow label="Representante">{representative?.fullName ?? 'Sin asignar'}</ValueRow>
         </FormSection>
