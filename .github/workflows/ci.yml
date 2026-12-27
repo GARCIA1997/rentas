@@ -166,8 +166,21 @@ jobs:
         with:
           context: ./backend
           push: false
+          load: true
+          tags: ksared-backend:ci
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
+
+      # El PDF depende del Chromium de Alpine: sólo dentro de la imagen se sabe si funciona.
+      - name: Generar un PDF dentro de la imagen
+        run: |
+          docker run --rm ksared-backend:ci node --input-type=module -e "
+            import { generatePdfBuffer, closeBrowser } from './src/services/pdfService.js';
+            const pdf = Buffer.from(await generatePdfBuffer('<h1>Recibo de prueba</h1>'));
+            await closeBrowser();
+            if (pdf.subarray(0, 5).toString() !== '%PDF-') throw new Error('La salida no es un PDF');
+            console.log('PDF de', pdf.length, 'bytes');
+          "
 
       - name: Construir imagen del frontend
         uses: docker/build-push-action@v6
