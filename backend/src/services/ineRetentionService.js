@@ -6,6 +6,13 @@ import { removeIneFiles } from './tenantService.js';
 
 const endedAt = ({ status, cancelledAt, endDate }) => (status === 'CANCELLED' ? cancelledAt : endDate);
 
+/** Sin fecha de término no se sabe si ya pasó el plazo, así que las fotos se conservan. */
+export const endedBefore = (contracts, limit) =>
+  contracts.every((contract) => {
+    const end = endedAt(contract);
+    return end !== null && end < limit;
+  });
+
 /**
  * Borra las fotos del INE de quien ya no renta: su último contrato terminó hace más de
  * `months` y no debe nada. Sin plazo configurado no borra, porque no se puede deshacer.
@@ -25,7 +32,7 @@ export const purgeExpiredInePhotos = async (
     },
     select: { id: true, fullName: true, contracts: { select: { status: true, cancelledAt: true, endDate: true } } },
   });
-  const expired = candidates.filter(({ contracts }) => contracts.every((contract) => endedAt(contract) < limit));
+  const expired = candidates.filter(({ contracts }) => endedBefore(contracts, limit));
 
   for (const { id, fullName } of expired) {
     await prisma.$transaction(async (tx) => {
