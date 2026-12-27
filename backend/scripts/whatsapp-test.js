@@ -269,6 +269,11 @@ main()
   })
   .finally(async () => {
     server.close();
+    // Los pagos y contratos primero: la base ya no los elimina en cascada.
+    if (created.propertyId) {
+      await prisma.rentPayment.deleteMany({ where: { propertyId: created.propertyId } });
+      await prisma.contract.deleteMany({ where: { propertyId: created.propertyId } });
+    }
     if (created.tenantId) await prisma.tenant.delete({ where: { id: created.tenantId } });
     if (created.propertyId) await prisma.property.delete({ where: { id: created.propertyId } });
     await prisma.whatsAppMessage.deleteMany({});
