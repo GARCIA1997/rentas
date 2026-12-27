@@ -1,25 +1,16 @@
 import type { Metadata } from 'next';
-import { LegalPage, Section } from '@/components/legal/LegalText';
+import { LegalPage, List, Section } from '@/components/legal/LegalText';
 import { ResponsibleDetails } from '@/components/legal/ResponsibleDetails';
+import { PRIVACY_DATE } from '@/lib/legal/version';
 
 export const metadata: Metadata = { title: 'Aviso de privacidad - KsaRed' };
 
 // Contenido que pide el art. 15 de la Ley Federal de Protección de Datos Personales en
 // Posesión de los Particulares (DOF 20-mar-2025, reforma del 14-nov-2025). Si la app empieza a
 // guardar o compartir otro dato, este texto cambia en el mismo PR.
-const DATE = '2026-12-27';
-
-const List = ({ items }: { items: string[] }) => (
-  <ul className="list-disc space-y-1.5 pl-5 marker:text-muted">
-    {items.map((item) => (
-      <li key={item}>{item}</li>
-    ))}
-  </ul>
-);
-
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Aviso de privacidad" date={DATE}>
+    <LegalPage title="Aviso de privacidad" date={PRIVACY_DATE}>
       <Section title="Quién es responsable de tus datos">
         <ResponsibleDetails />
       </Section>
@@ -32,6 +23,7 @@ export default function PrivacyPage() {
             'Renta: contratos, incluido el firmado y escaneado, pagos, saldos, recibos y los comprobantes que subes, que pueden mostrar datos de tu cuenta bancaria.',
             'Uso del inmueble: reportes, mensajes y fotos del estado de la vivienda y sus muebles.',
             'Tu cuenta: contraseña cifrada y, si activas las notificaciones, el identificador que asigna tu navegador.',
+            'Bitácora: quién hizo cada operación delicada, como registrar un pago o cancelar un contrato, y cuándo.',
           ]}
         />
         <p>

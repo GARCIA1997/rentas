@@ -2,7 +2,7 @@
 // ya resueltos por buildContractVariables y devuelven HTML; los datos capturados se escapan aquí.
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { requiresSeparateFurnitureContract } from '../db/legalFramework.js';
-import { RULES_VERSION, privacyUrl, rulesUrl } from '../db/legalPages.js';
+import { RULES_VERSION, legalUrl } from '../db/legalPages.js';
 
 const named = (title, text) => `<p class="clause"><span class="clause-number">${title}</span> ${text}</p>`;
 
@@ -107,10 +107,15 @@ export const renewalPreferenceText = ({ tenancyLaw, subject }) =>
        frente a terceros, siempre que lo manifieste con al menos 30 días naturales de anticipación al vencimiento y
        que ambas partes convengan los nuevos términos.`;
 
+const legalLink = () => {
+  const url = escapeHtml(legalUrl());
+  return `<a href="${url}" style="color:inherit">${url}</a>`;
+};
+
 export const generalRulesClause = () =>
   named(
     'Reglas generales.',
-    `Las Reglas Generales de Arrendamiento, versión ${RULES_VERSION}, publicadas en ${escapeHtml(rulesUrl())}, forman
+    `Las Reglas Generales de Arrendamiento, versión ${RULES_VERSION}, publicadas en ${legalLink()}, forman
      parte de este contrato, y EL ARRENDATARIO manifiesta haberlas leído antes de firmar. Si difieren de este
      contrato o de la ley, prevalecen el contrato y la ley. Las versiones posteriores no modifican este contrato.`
   );
@@ -128,7 +133,7 @@ export const personalDataClause = (legalProfile) => {
     'Datos personales.',
     `${responsible} para verificar su identidad, celebrar y cumplir este contrato, cobrar la renta y atender
      reportes. El aviso de privacidad integral, con los medios para ejercer los derechos de acceso, rectificación,
-     cancelación y oposición, está en ${escapeHtml(privacyUrl())}.`
+     cancelación y oposición, está en ${legalLink()}.`
   )}
   <p class="clause">Avisos por WhatsApp (recibos, recordatorios de pago, contrato y reportes):
     <strong>(&nbsp;&nbsp;&nbsp;) Sí autorizo &nbsp;&nbsp; (&nbsp;&nbsp;&nbsp;) No autorizo.</strong>

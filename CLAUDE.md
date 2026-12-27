@@ -400,10 +400,13 @@ con dos meses (`autoRenewalText`). La cláusula y lo que hace la app se cambian 
 
 ### Páginas legales públicas (`/legal`)
 
-Términos de uso, aviso de privacidad y Reglas Generales, sin sesión. El contrato cita las reglas por
-versión (`/legal/reglas/2026-12-27`): **una versión publicada no se edita**, se agrega otra en
-`frontend/lib/legal/rules.ts` y se cambia `RULES_VERSION` en `lib/legal/version.ts` y en
-`backend/src/db/legalPages.js` (una prueba compara las dos). El responsable de los datos vive en
+Reglas Generales, aviso de privacidad, términos de uso y leyes aplicables, sin sesión. **`/legal` es el
+único enlace que se comparte y que cita el contrato**, junto con la versión de las reglas; la portada
+enlaza también las versiones anteriores. No quitar `/legal/reglas/<versión>` ni `/legal/privacidad`: los
+citan contratos ya generados. `lib/legal/laws.ts` y `legalFramework.js` se cambian juntos.
+**Una versión publicada de las reglas no se edita**, se agrega otra en `frontend/lib/legal/rules.ts` y
+se cambia `RULES_VERSION` en `lib/legal/version.ts` y en `backend/src/db/legalPages.js` (una prueba
+compara las dos). El responsable de los datos vive en
 `LegalProfile` y se captura en Ajustes › Datos legales, nunca en el repo, que es público.
 **Si la app empieza a guardar o compartir otro dato, el aviso de privacidad cambia en el mismo PR.**
 

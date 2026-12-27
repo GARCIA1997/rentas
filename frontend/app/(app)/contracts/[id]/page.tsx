@@ -9,6 +9,7 @@ import { ContractEditModal } from '@/components/contracts/ContractEditModal';
 import { LegalWarnings } from '@/components/contracts/LegalWarnings';
 import { ChoiceRow, Form, FormError, FormSection, SwitchField, TextAreaField, ValueRow, useFormId } from '@/components/ios/Form';
 import { ListSkeleton } from '@/components/ios/Controls';
+import { CopyLegalLink, legalUrl } from '@/components/legal/CopyLegalLink';
 import { btnDestructive, btnNeutral, btnPrimary } from '@/components/ios/buttons';
 import { useAuth } from '@/hooks/useAuth';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
@@ -344,7 +345,9 @@ export default function ContractDetailPage() {
 
   const shareWhatsApp = () => {
     const phone = contract.tenant?.phone;
-    const text = `Hola ${contract.tenant?.fullName ?? ''}, te comparto la información de tu contrato ${contractFolio(contract)} de ${contract.property?.name ?? ''}. Puedes descargarlo desde tu portal de KsaRed.`;
+    const text = `Hola ${contract.tenant?.fullName ?? ''}, te comparto la información de tu contrato ${contractFolio(contract)} de ${contract.property?.name ?? ''}. Puedes descargarlo desde tu portal de KsaRed.${
+      contract.signedAt ? '' : ` Antes de firmar, lee las reglas generales y el aviso de privacidad: ${legalUrl()}`
+    }`;
     const url = phone ? `${waLink(phone)}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   };
@@ -626,6 +629,12 @@ export default function ContractDetailPage() {
           )}
 
           {contract.signedAt && <ContractRecordsSection contractId={contract.id} />}
+
+          {!contract.signedAt && contract.status !== 'CANCELLED' && (
+            <FormSection title="Antes de firmar" footer="El contrato dice que el inquilino ya leyó las reglas generales. Envíaselas antes de que firme.">
+              <CopyLegalLink />
+            </FormSection>
+          )}
 
           <section aria-label="Acciones" className="flex flex-col gap-3">
             {!contract.signedAt && contract.status !== 'CANCELLED' && (

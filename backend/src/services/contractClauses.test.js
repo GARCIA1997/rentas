@@ -74,6 +74,14 @@ describe('plantillas', () => {
     assert.match(html, /&lt;img src=x&gt; &amp; Hijos/);
   });
 
+  test('las reglas y el aviso de privacidad se citan con un solo enlace', () => {
+    for (const template of [CASA_TEMPLATE, LOCAL_TEMPLATE]) {
+      const links = render(template, contract()).match(/href="[^"]*"/g);
+      assert.equal(links.length, 2);
+      assert.ok(links.every((link) => link.endsWith('/legal"')));
+    }
+  });
+
   test('el responsable de los datos sale del perfil legal', () => {
     const profile = { responsibleName: 'Responsable de Prueba', address: 'Domicilio de Prueba' };
     assert.match(render(CASA_TEMPLATE, contract(), profile), /Responsable de Prueba.*Domicilio de Prueba/);
