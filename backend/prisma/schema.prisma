@@ -102,6 +102,8 @@ model User {
   role                 UserRole   @default(INQUILINO)
   status               UserStatus @default(ACTIVE)
   notificationsEnabled Boolean    @default(true)
+  // Viaja en cada token. Subirlo cierra todas las sesiones abiertas del usuario.
+  sessionVersion       Int        @default(0)
   createdBy            String? // FK to User for audit trail
   createdAt            DateTime   @default(now())
   updatedAt            DateTime   @updatedAt
@@ -117,6 +119,7 @@ model User {
   createdUsers      User[]               @relation("UserCreatedBy")
   creatorUser       User?                @relation("UserCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
   createdInvites    RegistrationInvite[] @relation("InviteCreator")
+  passwordResets    PasswordReset[]
   usedInvites       RegistrationInvite[] @relation("InviteUsedBy")
 
   @@index([phone])
@@ -137,6 +140,8 @@ model Property {
   bedrooms         Int?
   bathrooms        Int?
   maintenanceNotes String?
+  // Archivado: sale de las listas y selectores, pero conserva su historial.
+  archivedAt       DateTime?
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
 
@@ -178,6 +183,8 @@ model Tenant {
   ineBackUrl      String?
   // Consentimiento para recibir avisos por WhatsApp. null = no autorizó, no se le envía nada.
   whatsappOptInAt DateTime?
+  // Archivado: sale de las listas y selectores, pero conserva su historial.
+  archivedAt      DateTime?
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
 
@@ -227,6 +234,9 @@ model Contract {
   documentUrl          String?
   status               ContractStatus @default(DRAFT)
   autoRenewal          Boolean        @default(false)
+  // Meses que dura cada prórroga automática. Los contratos ya firmados al agregar este campo pactaron
+  // "periodos iguales" al plazo original; los nuevos siguen mes a mes.
+  renewalPeriodMonths  Int            @default(1)
   cancellationReason   String?
   cancelledAt          DateTime?
   createdAt            DateTime       @default(now())
@@ -350,7 +360,7 @@ model PaymentTransaction {
   proofId   String?       @unique
   createdAt DateTime      @default(now())
 
-  payment RentPayment   @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  payment RentPayment   @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   proof   PaymentProof? @relation(fields: [proofId], references: [id], onDelete: SetNull)
 
   @@index([paymentId])
@@ -443,7 +453,7 @@ model Expense {
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
 
-  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Restrict)
 
   @@index([propertyId])
   @@index([date])
@@ -631,6 +641,36 @@ model WhatsAppSession {
   workerId     String? // arrendamiento: un solo worker por número
   heartbeatAt  DateTime?
   updatedAt    DateTime              @updatedAt
+}
+
+// Enlace de un solo uso para elegir una contraseña nueva. Sólo se guarda el hash del token:
+// quien lea la base no puede usar los enlaces vigentes.
+model PasswordReset {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// Bitácora de operaciones delicadas. Sin llaves foráneas y con el nombre copiado, para que
+// el renglón sobreviva a lo que describe.
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String? // null = tarea automática
+  actorName  String
+  action     String
+  entityType String
+  entityId   String
+  summary    String   @db.Text
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
 }
 
 // Responsable del tratamiento de datos personales: lo publica /legal/privacidad y lo cita el

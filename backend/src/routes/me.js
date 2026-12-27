@@ -1,5 +1,6 @@
 import express from 'express';
 import * as meController from '../controllers/meController.js';
+import * as passwordController from '../controllers/passwordController.js';
 import { getMyPdf as downloadHandoverPdf } from '../controllers/handoverController.js';
 import { getMyFile as downloadSignedCopy } from '../controllers/signedCopyController.js';
 import { submit as submitProof, uploadProof } from '../controllers/paymentProofController.js';
@@ -19,6 +20,7 @@ router.get('/payments/:id/receipt', meController.downloadReceipt);
 router.post('/payments/:id/proofs', uploadProof, submitProof);
 router.get('/settings', meController.getSettings);
 router.put('/settings', meController.updateSettings);
+router.put('/password', passwordController.validateChange, passwordController.change);
 
 router.post('/reports', meController.createReport);
 router.get('/reports', meController.getMyReports);

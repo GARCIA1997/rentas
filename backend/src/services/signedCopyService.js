@@ -1,4 +1,5 @@
 import { prisma } from '../db/prisma.js';
+import { recordAudit } from './auditService.js';
 import { getMyTenant } from './meService.js';
 import { generatePdfBuffer } from './pdfService.js';
 import { isPdf, normalizePhoto, removeUpload, saveUpload, uploadPath } from './uploadStorage.js';
@@ -21,7 +22,10 @@ const pagesToPdf = async (buffers) => {
 };
 
 export const saveSignedCopy = async (contractId, files, adminId) => {
-  const contract = await prisma.contract.findUnique({ where: { id: contractId }, select: { signedAt: true } });
+  const contract = await prisma.contract.findUnique({
+    where: { id: contractId },
+    select: { signedAt: true, tenant: { select: { fullName: true } }, property: { select: { name: true } } },
+  });
   if (!contract) throw { status: 404, message: 'Ese contrato ya no existe' };
   if (!contract.signedAt) {
     throw { status: 400, message: 'Marca el contrato como firmado antes de guardar la copia con firmas' };
@@ -48,6 +52,15 @@ export const saveSignedCopy = async (contractId, files, adminId) => {
         create: { contractId, ...data },
         select: { id: true, createdAt: true },
       });
+      // Reemplazarla borra la evidencia anterior.
+      if (current) {
+        await recordAudit(tx, {
+          action: 'SIGNED_COPY_REPLACED',
+          entityType: 'Contract',
+          entityId: contractId,
+          summary: `Reemplazó la copia firmada del contrato de ${contract.tenant.fullName} en ${contract.property.name}`,
+        });
+      }
       return [current, copy];
     });
   } catch (error) {

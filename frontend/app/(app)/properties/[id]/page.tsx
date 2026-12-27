@@ -26,7 +26,7 @@ import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { useAppNavigation } from '@/hooks/useAppNavigation';
 import { ListSkeleton, SegmentedControl } from '@/components/ios/Controls';
 import { FormSection, ListRow } from '@/components/ios/Form';
-import { btnDestructive } from '@/components/ios/buttons';
+import { btnDestructive, btnNeutral } from '@/components/ios/buttons';
 
 type Tab = 'resumen' | 'contratos' | 'pagos' | 'gastos';
 const initials = (name: string) =>
@@ -66,6 +66,7 @@ export default function PropertyDetailPage() {
   const [error, setError] = useState('');
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isArchiving, setIsArchiving] = useState(false);
   const [tab, setTab] = useState<Tab>('resumen');
 
   const loadProperty = (options?: { silent?: boolean }) => {
@@ -107,6 +108,29 @@ export default function PropertyDetailPage() {
     }
   };
 
+  const handleArchive = async (archived: boolean) => {
+    if (!token || !property) return;
+    if (archived) {
+      const confirmed = await confirm({
+        title: 'Archivar propiedad',
+        message: `${property.name} saldrá de las listas. Sus contratos y pagos se conservan y puedes restaurarla cuando quieras.`,
+        confirmLabel: 'Archivar',
+      });
+      if (!confirmed) return;
+    }
+    setIsArchiving(true);
+    try {
+      await propertiesApi.setArchived(property.id, archived, token);
+      showToast(archived ? 'Propiedad archivada.' : 'Propiedad restaurada.', 'success');
+      if (archived) finishTo('/properties');
+      else loadProperty({ silent: true });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al archivar', 'error');
+    } finally {
+      setIsArchiving(false);
+    }
+  };
+
   const active = property?.activeContract ?? null;
   const overdue = payments.filter((p) => p.status === 'OVERDUE').length;
 
@@ -114,7 +138,7 @@ export default function PropertyDetailPage() {
     <ProtectedRoute requiredRole="ADMIN">
       <NavigationBar
         title={property?.name ?? 'Propiedad'}
-        subtitle={property?.city}
+        subtitle={property?.archivedAt ? 'Archivada' : property?.city}
         backHref="/properties"
         actions={property && <BarButton icon="edit" label="Editar propiedad" onClick={() => setIsEditOpen(true)} />}
       />
@@ -444,9 +468,19 @@ export default function PropertyDetailPage() {
               </FormSection>
             )}
 
-            <button type="button" onClick={handleDelete} disabled={isDeleting} className={`${btnDestructive} w-full`}>
-              Eliminar propiedad
-            </button>
+            {property.archivedAt ? (
+              <button type="button" onClick={() => handleArchive(false)} disabled={isArchiving} className={`${btnNeutral} w-full`}>
+                Restaurar propiedad
+              </button>
+            ) : property.contracts.length > 0 || expenses.length > 0 ? (
+              <button type="button" onClick={() => handleArchive(true)} disabled={isArchiving} className={`${btnNeutral} w-full`}>
+                Archivar propiedad
+              </button>
+            ) : (
+              <button type="button" onClick={handleDelete} disabled={isDeleting} className={`${btnDestructive} w-full`}>
+                Eliminar propiedad
+              </button>
+            )}
           </>
         )}
       </main>

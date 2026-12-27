@@ -10,11 +10,11 @@ export const getStats = async () => {
     activeTenants,
     activeRepresentatives,
   ] = await Promise.all([
-    prisma.property.count(),
-    prisma.property.count({ where: { status: 'OCUPADA' } }),
-    prisma.property.count({ where: { status: 'LIBRE' } }),
-    prisma.property.count({ where: { status: 'MANTENIMIENTO' } }),
-    prisma.tenant.count({ where: { status: 'ACTIVE' } }),
+    prisma.property.count({ where: { archivedAt: null } }),
+    prisma.property.count({ where: { archivedAt: null, status: 'OCUPADA' } }),
+    prisma.property.count({ where: { archivedAt: null, status: 'LIBRE' } }),
+    prisma.property.count({ where: { archivedAt: null, status: 'MANTENIMIENTO' } }),
+    prisma.tenant.count({ where: { archivedAt: null, status: 'ACTIVE' } }),
     prisma.representative.count({ where: { isActive: true } }),
   ]);
 

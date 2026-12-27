@@ -3,6 +3,8 @@ import { prisma } from '../db/prisma.js';
 import { buildReceiptHtml, generatePdfBuffer } from './pdfService.js';
 import { addDays, mexicoToday } from '../utils/mexicoDate.js';
 import { calculateLateFee } from '../utils/lateFee.js';
+import { formatMoney } from '../utils/formatMoney.js';
+import { recordAudit } from './auditService.js';
 import { enqueue } from '../whatsapp/outbox.js';
 import { isBackfilled, receiptMessage } from '../whatsapp/messages.js';
 
@@ -21,6 +23,9 @@ const includeDetail = {
   ...includeRelations,
   transactions: { orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }] },
 };
+
+const describePayment = ({ amountDue, dueDate, tenant }) =>
+  `${formatMoney(amountDue)} de ${tenant.fullName}, con vencimiento el ${new Date(dueDate).toLocaleDateString('es-MX', { timeZone: 'UTC' })}`;
 
 const computeStatus = (isSettled, dueDate) => {
   if (isSettled) return 'PAID';
@@ -168,6 +173,21 @@ export const updatePayment = async (id, data) =>
         notes: data.notes,
       },
     });
+    const isNewAmount = data.amountDue !== undefined && !existing.amountDue.equals(data.amountDue);
+    const isNewDate = data.dueDate && +new Date(data.dueDate) !== +existing.dueDate;
+    if (isNewAmount || isNewDate) {
+      const after = {
+        ...existing,
+        amountDue: data.amountDue ?? existing.amountDue,
+        dueDate: data.dueDate ?? existing.dueDate,
+      };
+      await recordAudit(tx, {
+        action: 'PAYMENT_CHANGED',
+        entityType: 'RentPayment',
+        entityId: id,
+        summary: `Cambió el cobro de ${describePayment(existing)}. Quedó en ${describePayment(after)}`,
+      });
+    }
     return syncPayment(tx, id);
   });
 
@@ -176,7 +196,15 @@ export const deletePayment = async (id) => {
   if (payment.transactions.length > 0) {
     throw { status: 400, message: 'Este pago tiene abonos registrados. Reviértelos antes de eliminarlo.' };
   }
-  await prisma.rentPayment.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    await tx.rentPayment.delete({ where: { id } });
+    await recordAudit(tx, {
+      action: 'DELETED',
+      entityType: 'RentPayment',
+      entityId: id,
+      summary: `Eliminó el cobro de ${describePayment(payment)}`,
+    });
+  });
 };
 
 export const addTransaction = async (id, data, userId) =>
@@ -188,12 +216,22 @@ export const markAsPaid = async (id, paymentMethod, userId) =>
 /** Quita un abono, o todos si no se indica cuál. */
 export const removeTransactions = async (id, transactionId) =>
   prisma.$transaction(async (tx) => {
-    await lockPayment(tx, id);
+    const payment = await lockPayment(tx, id);
+    const removed = payment.transactions.filter((item) => !transactionId || item.id === transactionId);
     const { count } = await tx.paymentTransaction.deleteMany({
       where: { paymentId: id, ...(transactionId && { id: transactionId }) },
     });
     if (transactionId && count === 0) {
       throw { status: 404, message: 'Abono no encontrado' };
+    }
+    if (count > 0) {
+      const amount = removed.reduce((sum, item) => sum + Number(item.amount), 0);
+      await recordAudit(tx, {
+        action: 'PAYMENT_REVERTED',
+        entityType: 'RentPayment',
+        entityId: id,
+        summary: `Revirtió ${formatMoney(amount)} abonados al cobro de ${describePayment(payment)}`,
+      });
     }
     return syncPayment(tx, id);
   });

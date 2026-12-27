@@ -27,6 +27,7 @@ import { AmountFields, ConditionFields, KindFields, PeriodFields, Representative
 import { InventoryFields } from '@/components/contracts/InventoryFields';
 import { LegalWarnings } from '@/components/contracts/LegalWarnings';
 import { btnNeutral, btnPrimary } from '@/components/ios/buttons';
+import { termEnd } from '@/lib/contractTerm';
 import { formatDate } from '@/lib/formatDate';
 import { formatMoney } from '@/lib/formatMoney';
 
@@ -41,12 +42,6 @@ const STEP_TITLES = {
 type Step = keyof typeof STEP_TITLES;
 
 const emptyTenantForm: TenantInput = { fullName: '', phone: '', email: '', idDocument: '', status: 'ACTIVE' };
-
-const endDateOf = (startDate: string, months: string) => {
-  const end = new Date(startDate);
-  end.setUTCMonth(end.getUTCMonth() + Number(months));
-  return end.toISOString();
-};
 
 export default function NewContractWizardPage() {
   const { token } = useAuth();
@@ -391,7 +386,7 @@ export default function NewContractWizardPage() {
         </FormSection>
         <FormSection title="Plazo">
           <ValueRow label="Inicio">{formatDate(terms.startDate)}</ValueRow>
-          <ValueRow label="Término">{formatDate(endDateOf(terms.startDate, terms.durationMonths))}</ValueRow>
+          <ValueRow label="Término">{formatDate(termEnd(terms.startDate, Number(terms.durationMonths)))}</ValueRow>
           <ValueRow label="Duración">{terms.durationMonths} meses</ValueRow>
           <ValueRow label="Día de pago">{terms.paymentDay} de cada mes</ValueRow>
         </FormSection>

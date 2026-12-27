@@ -37,12 +37,21 @@ export const issueTokens = (user) => ({
   },
 });
 
+/** El usuario de un token vigente, o null si la cuenta se desactivó o la sesión se cerró. */
+export const findSessionUser = async ({ id, sessionVersion = 0 }) => {
+  const user = await prisma.user.findUnique({
+    where: { id },
+    select: { id: true, phone: true, firstName: true, lastName: true, role: true, status: true, sessionVersion: true },
+  });
+  return user?.status === 'ACTIVE' && user.sessionVersion === sessionVersion ? user : null;
+};
+
 export const refreshAccessToken = async (refreshToken) => {
   try {
     const decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
-    const user = await prisma.user.findUnique({ where: { id: decoded.id } });
+    const user = await findSessionUser(decoded);
 
-    if (!user || user.status !== 'ACTIVE') {
+    if (!user) {
       throw { status: 403, message: 'Tu cuenta ya no está activa' };
     }
 
@@ -59,6 +68,7 @@ const generateAccessToken = (user) => {
       id: user.id,
       phone: user.phone,
       role: user.role,
+      sessionVersion: user.sessionVersion,
       type: 'access',
     },
     process.env.JWT_SECRET,
@@ -70,6 +80,7 @@ const generateRefreshToken = (user) => {
   return jwt.sign(
     {
       id: user.id,
+      sessionVersion: user.sessionVersion,
       type: 'refresh',
     },
     process.env.JWT_REFRESH_SECRET,

@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/components/ToastProvider';
 import { contractsApi, Contract, representativesApi, Representative } from '@/lib/api';
+import { termEnd } from '@/lib/contractTerm';
 import { formatDate } from '@/lib/formatDate';
 import { NavigationBar } from '@/components/ios/NavigationBar';
 import { ActionBar } from '@/components/ios/ActionBar';
@@ -100,9 +101,6 @@ export default function ContractRenewalPage() {
   const day = 24 * 60 * 60 * 1000;
   const prevEnd = new Date(contract.endDate || new Date());
   const newStart = new Date(prevEnd.getTime() + day);
-  const newEndDate = new Date(newStart);
-  newEndDate.setMonth(newEndDate.getMonth() + (durationMonths || 0));
-  newEndDate.setDate(newEndDate.getDate() - 1);
   const rentIncrease = monthlyRent - Number(contract.monthlyRent);
   const rentIncreasePercent = ((rentIncrease / Number(contract.monthlyRent)) * 100).toFixed(1);
   const pesos = (value: number | string) => `$${Number(value).toLocaleString('es-MX')}`;
@@ -121,7 +119,7 @@ export default function ContractRenewalPage() {
 
         <FormSection
           title="Nuevo periodo"
-          footer={`Del ${formatDate(newStart.toISOString())} al ${formatDate(newEndDate.toISOString())}, con pago el día ${contract.paymentDay} de cada mes.`}
+          footer={`Del ${formatDate(newStart.toISOString())} al ${formatDate(termEnd(newStart.toISOString(), durationMonths))}, con pago el día ${contract.paymentDay} de cada mes.`}
         >
           <TextField
             label="Duración"

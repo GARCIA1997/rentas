@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { prisma } from '../db/prisma.js';
 import { normalizeIneImageForStorage } from './imagePreprocessor.js';
+import { recordAudit } from './auditService.js';
 import { optOut } from '../whatsapp/outbox.js';
 
 const UPLOADS_DIR = path.join(process.cwd(), 'uploads', 'tenants');
@@ -17,8 +18,9 @@ const activeContractInclude = {
   },
 };
 
-export const listTenants = async () => {
+export const listTenants = async ({ isArchived = false } = {}) => {
   return prisma.tenant.findMany({
+    where: { archivedAt: isArchived ? { not: null } : null },
     include: activeContractInclude,
     orderBy: { createdAt: 'desc' },
   });
@@ -27,7 +29,7 @@ export const listTenants = async () => {
 export const getTenant = async (id) => {
   const tenant = await prisma.tenant.findUnique({
     where: { id },
-    include: activeContractInclude,
+    include: { ...activeContractInclude, user: { select: { status: true } } },
   });
 
   if (!tenant) {
@@ -81,13 +83,22 @@ export const setWhatsAppConsent = async (id, optIn) => {
 export const updateTenant = async (id, data) => {
   const existing = await getTenant(id);
 
-  const userId =
-    data.phone && data.phone !== existing.phone ? await findMatchingUserId(data.phone) : undefined;
+  const hasNewPhone = data.phone && data.phone !== existing.phone;
+
+  // Con cuenta, el teléfono es su usuario: cambia en los dos lados. Sin cuenta, se busca una.
+  const userId = hasNewPhone && !existing.userId ? await findMatchingUserId(data.phone) : undefined;
+  if (hasNewPhone && existing.userId) {
+    const taken = await prisma.user.findUnique({ where: { phone: data.phone } });
+    if (taken && taken.id !== existing.userId) {
+      throw { status: 400, message: 'Ese teléfono ya lo usa otra cuenta', field: 'phone' };
+    }
+  }
 
   return prisma.tenant.update({
     where: { id },
     data: {
-      userId,
+      ...(hasNewPhone && existing.userId && { user: { update: { phone: data.phone } } }),
+      ...(userId && { user: { connect: { id: userId } } }),
       fullName: data.fullName,
       email: data.email,
       phone: data.phone,
@@ -103,18 +114,59 @@ export const updateTenant = async (id, data) => {
   });
 };
 
+export const removeIneFiles = (tenantId) => fs.rmSync(path.join(UPLOADS_DIR, tenantId), { recursive: true, force: true });
+
 export const deleteTenant = async (id) => {
-  await getTenant(id);
+  const { fullName, userId } = await getTenant(id);
 
   const contracts = await prisma.contract.count({ where: { tenantId: id } });
   if (contracts > 0) {
     throw {
       status: 409,
-      message: 'Este inquilino tiene contratos y no se puede eliminar, porque se perdería su historial de cobros.',
+      message: 'Este inquilino tiene contratos y no se puede eliminar. Puedes archivarlo.',
     };
   }
 
-  await prisma.tenant.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    await tx.tenant.delete({ where: { id } });
+    // Su cuenta se va con él: si quedara, seguiría entrando y su teléfono estaría ocupado.
+    if (userId) {
+      await tx.user.deleteMany({ where: { id: userId, role: 'INQUILINO', tenants: { none: {} } } });
+    }
+    await recordAudit(tx, {
+      action: 'DELETED',
+      entityType: 'Tenant',
+      entityId: id,
+      summary: `Eliminó al inquilino ${fullName}`,
+    });
+  });
+  removeIneFiles(id);
+};
+
+// Archivar es la salida para lo que ya tiene historial: deja de estorbar en listas y
+// selectores, pero sus contratos y cobros siguen ahí.
+export const setTenantArchived = async (id, isArchived) => {
+  const { fullName } = await getTenant(id);
+
+  if (isArchived) {
+    const openContracts = await prisma.contract.count({
+      where: { tenantId: id, status: { in: ['ACTIVE', 'DRAFT'] } },
+    });
+    if (openContracts > 0) {
+      throw { status: 409, message: 'Tiene un contrato activo o en borrador. Ciérralo antes de archivar.' };
+    }
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.tenant.update({ where: { id }, data: { archivedAt: isArchived ? new Date() : null } });
+    await recordAudit(tx, {
+      action: isArchived ? 'ARCHIVED' : 'UNARCHIVED',
+      entityType: 'Tenant',
+      entityId: id,
+      summary: `${isArchived ? 'Archivó' : 'Restauró'} al inquilino ${fullName}`,
+    });
+  });
+  return getTenant(id);
 };
 
 // Guarda las fotos del INE tras crear el tenant (necesita el id para el nombre de carpeta).

@@ -6,7 +6,8 @@ import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
-import { Form, FormSection, PasswordField, PhoneField, TextField, ValueRow } from '@/components/ios/Form';
+import { Form, FormSection, PhoneField, TextField, ValueRow } from '@/components/ios/Form';
+import { NewPasswordSection } from '@/components/NewPasswordSection';
 import { btnPrimary } from '@/components/ios/buttons';
 import { getInvite, InviteDetails } from '@/lib/api';
 
@@ -29,7 +30,6 @@ function RegisterContent() {
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
-  const [confirm, setConfirm] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -64,9 +64,6 @@ function RegisterContent() {
     }
   };
 
-  const strength = [password.length >= 8, /[a-zA-Z]/.test(password) && /\d/.test(password), /[^a-zA-Z0-9]/.test(password), password.length >= 12].filter(Boolean).length;
-  const strengthLabel = ['Muy débil', 'Débil', 'Aceptable', 'Segura', 'Muy segura'][strength];
-
   if (status === 'loading') {
     return <p className="text-center text-body-sm text-muted py-6">Verificando invitación...</p>;
   }
@@ -90,12 +87,6 @@ function RegisterContent() {
       </div>
     );
   }
-
-  const passwordHint = password ? (
-    <span className={strength >= 3 ? 'text-accent' : 'text-warning'}>{strengthLabel}</span>
-  ) : (
-    'Mínimo 6 caracteres. Mejor si combina letras, números y un símbolo.'
-  );
 
   return (
     <>
@@ -132,27 +123,7 @@ function RegisterContent() {
           </FormSection>
         )}
 
-        <FormSection title="Contraseña" footer={passwordHint}>
-          <PasswordField
-            label="Nueva"
-            name="password"
-            autoComplete="new-password"
-            placeholder="Requerida"
-            value={password}
-            onChange={setPassword}
-            minLength={6}
-            required
-          />
-          <PasswordField
-            label="Confirmar"
-            autoComplete="new-password"
-            placeholder="Repítela"
-            value={confirm}
-            onChange={setConfirm}
-            validate={(v) => (v === password ? undefined : 'No coincide con la contraseña de arriba.')}
-            required
-          />
-        </FormSection>
+        <NewPasswordSection password={password} onChange={setPassword} />
 
         <button type="submit" disabled={isSubmitting} className={`${btnPrimary} w-full`}>
           {isSubmitting ? 'Creando cuenta…' : 'Activar mi cuenta'}

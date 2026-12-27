@@ -9,7 +9,7 @@ import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { EmptyState, FilterChips, ListSkeleton, SearchField } from '@/components/ios/Controls';
 import { FormError } from '@/components/ios/Form';
 
-type Filter = 'ALL' | 'CONTRACT' | 'NO_PORTAL';
+type Filter = 'ALL' | 'CONTRACT' | 'NO_PORTAL' | 'ARCHIVED';
 const initials = (name: string) =>
   name
     .split(/\s+/)
@@ -22,6 +22,7 @@ const waLink = (phone: string) => `https://wa.me/52${phone.replace(/\D/g, '').sl
 export default function TenantsPage() {
   const { token } = useAuth();
   const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [archived, setArchived] = useState<Tenant[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<Filter>('ALL');
@@ -30,9 +31,11 @@ export default function TenantsPage() {
   useEffect(() => {
     if (!token) return;
     setIsLoading(true);
-    tenantsApi
-      .list(token)
-      .then(setTenants)
+    Promise.all([tenantsApi.list(token), tenantsApi.listArchived(token)])
+      .then(([current, old]) => {
+        setTenants(current);
+        setArchived(old);
+      })
       .catch((err) => setError(err instanceof Error ? err.message : 'Error al cargar inquilinos'))
       .finally(() => setIsLoading(false));
   }, [token]);
@@ -43,10 +46,12 @@ export default function TenantsPage() {
     { value: 'ALL', label: 'Todos', count: tenants.length },
     { value: 'CONTRACT', label: 'Con contrato', count: withContract.length },
     { value: 'NO_PORTAL', label: 'Sin portal', count: noPortal.length },
+    ...(archived.length > 0 ? [{ value: 'ARCHIVED' as const, label: 'Archivados', count: archived.length }] : []),
   ];
 
   const q = query.trim().toLowerCase();
-  const list = (filter === 'ALL' ? tenants : filter === 'CONTRACT' ? withContract : noPortal).filter((t) =>
+  const listByFilter: Record<Filter, Tenant[]> = { ALL: tenants, CONTRACT: withContract, NO_PORTAL: noPortal, ARCHIVED: archived };
+  const list = listByFilter[filter].filter((t) =>
     q ? `${t.fullName} ${t.phone ?? ''} ${t.contracts?.[0]?.property?.name ?? ''}`.toLowerCase().includes(q) : true
   );
 
@@ -69,7 +74,7 @@ export default function TenantsPage() {
         {isLoading ? (
           <ListSkeleton />
         ) : list.length === 0 ? (
-          tenants.length === 0 ? (
+          tenants.length === 0 && archived.length === 0 ? (
             <EmptyState icon="group" title="Aún no hay inquilinos">Toca + para registrar al primero con su INE.</EmptyState>
           ) : (
             <EmptyState icon="search_off" title="Sin resultados">Prueba con otro filtro o búsqueda.</EmptyState>

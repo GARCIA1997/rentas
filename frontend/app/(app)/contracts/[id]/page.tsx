@@ -19,7 +19,7 @@ import {
   RentPayment,
   Contract,
 } from '@/lib/api';
-import { formatDate } from '@/lib/formatDate';
+import { daysUntil, formatDate } from '@/lib/formatDate';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { ContractRecordsSection } from '@/components/ContractRecordsSection';
 import { useAppNavigation } from '@/hooks/useAppNavigation';
@@ -29,14 +29,13 @@ const money = (v: string | number) => `$${Number(v).toLocaleString('es-MX')}`;
 const monthShort = (iso: string) => new Date(iso).toLocaleDateString('es-MX', { month: 'short', timeZone: 'UTC' }).replace('.', '');
 const waLink = (phone: string) => `https://wa.me/52${phone.replace(/\D/g, '').slice(-10)}`;
 
-// Elegible para renovar: ACTIVE y termina dentro de 2 meses (mismo criterio que el backend).
+// Elegible para renovar: ACTIVE y termina dentro de 2 meses, contando el último día (mismo
+// criterio que el backend).
 function isRenewable(contract: Contract) {
   if (contract.status !== 'ACTIVE' || !contract.endDate) return false;
-  const now = new Date();
   const limit = new Date();
   limit.setMonth(limit.getMonth() + 2);
-  const end = new Date(contract.endDate);
-  return end > now && end <= limit;
+  return daysUntil(contract.endDate) >= 0 && new Date(contract.endDate) <= limit;
 }
 
 const statusLabels: Record<Contract['status'], string> = {
@@ -193,6 +192,7 @@ export default function ContractDetailPage() {
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isSignedOpen, setIsSignedOpen] = useState(false);
+  const [isStoppingRenewal, setIsStoppingRenewal] = useState(false);
   const [payments, setPayments] = useState<RentPayment[]>([]);
 
   const loadContract = async (options?: { silent?: boolean }) => {
@@ -248,7 +248,7 @@ export default function ContractDetailPage() {
     if (!token || !contract) return;
     const confirmed = await confirm({
       title: 'Eliminar contrato',
-      message: '¿Eliminar este contrato? Esta acción no se puede deshacer. También se eliminarán sus pagos programados.',
+      message: '¿Eliminar este contrato? Esta acción no se puede deshacer.',
       confirmLabel: 'Eliminar',
       destructive: true,
     });
@@ -261,6 +261,27 @@ export default function ContractDetailPage() {
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Error al eliminar', 'error');
       setIsDeleting(false);
+    }
+  };
+
+  const handleStopRenewal = async () => {
+    if (!token || !contract) return;
+    const confirmed = await confirm({
+      title: 'No prorrogar',
+      message: `El contrato terminará el ${contract.endDate ? formatDate(contract.endDate) : 'día previsto'} en vez de prorrogarse solo. Esto no le avisa al inquilino.`,
+      confirmLabel: 'No prorrogar',
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setIsStoppingRenewal(true);
+    try {
+      await contractsApi.stopRenewal(contract.id, token);
+      await loadContract({ silent: true });
+      showToast('El contrato ya no se prorrogará.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al detener la prórroga', 'error');
+    } finally {
+      setIsStoppingRenewal(false);
     }
   };
 
@@ -630,6 +651,11 @@ export default function ContractDetailPage() {
             {contract.documentUrl && !contract.signedAt && (
               <button type="button" onClick={handleGeneratePdf} disabled={isGeneratingPdf} className={btnNeutral}>
                 Regenerar PDF
+              </button>
+            )}
+            {contract.status === 'ACTIVE' && contract.autoRenewal && (
+              <button type="button" onClick={handleStopRenewal} disabled={isStoppingRenewal} className={btnNeutral}>
+                No prorrogar
               </button>
             )}
             {canCancel && (

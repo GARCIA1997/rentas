@@ -1,4 +1,6 @@
 import { prisma } from '../db/prisma.js';
+import { formatMoney } from '../utils/formatMoney.js';
+import { recordAudit } from './auditService.js';
 
 const includeRelations = { property: { select: { id: true, name: true } } };
 
@@ -34,5 +36,13 @@ export const updateExpense = async (id, { category, amount, date, description })
   });
 
 export const deleteExpense = async (id) => {
-  await prisma.expense.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    const { amount, property } = await tx.expense.delete({ where: { id }, include: includeRelations });
+    await recordAudit(tx, {
+      action: 'DELETED',
+      entityType: 'Expense',
+      entityId: id,
+      summary: `Eliminó un gasto de ${formatMoney(amount)} en ${property.name}`,
+    });
+  });
 };

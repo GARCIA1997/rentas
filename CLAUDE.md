@@ -83,7 +83,7 @@ rentas/
 │   │   │   └── reports/             # reportes financieros del admin — sin relación con
 │   │   │                            #   los reportes de mantenimiento de arriba, mismo
 │   │   │                            #   nombre por coincidencia de dominio
-│   │   ├── login/, register/        # fuera del route group, sin AppShell
+│   │   ├── login/, register/, reset-password/  # fuera del route group, sin AppShell
 │   │   └── globals.css              # design tokens claro/oscuro + vidrio de las barras (ver Colorimetría)
 │   ├── components/                  # AppShell, Modal, TenantFormModal, ToastProvider, icons…
 │   │   ├── ios/                     # barra, campos y controles (ver Colorimetría)
@@ -152,7 +152,8 @@ Frontend: `npm run dev`, `npm run build`, `npm run lint`, `npx tsc --noEmit`.
   crear y al renovar; `scripts/audit-contract-templates.js [--fix]` audita/corrige lo existente.
 - **El historial de cobros no se borra en cascada.** `Contract` y `RentPayment` usan
   `onDelete: Restrict` hacia propiedad, inquilino y contrato: una propiedad o un inquilino con
-  contratos no se elimina, y de los contratos sólo se eliminan los borradores sin pagos. Al
+  contratos no se elimina, se **archiva** (`archivedAt`: sale de listas y selectores, sin contrato
+  abierto), y de los contratos sólo se eliminan los borradores sin pagos. Al
   limpiar datos de prueba hay que borrar en orden: pagos, contratos y luego lo demás.
 - **La firma toma un candado** sobre la propiedad y el contrato (`lockForSigning`), así dos
   toques no duplican el calendario, y rechaza empalmes con otro contrato activo
@@ -187,6 +188,12 @@ Frontend: `npm run dev`, `npm run build`, `npm run lint`, `npx tsc --noEmit`.
 - `middleware/auth.js`: `authenticateJWT` decodifica y setea `req.user`; `requireAdmin` exige
   `role === 'ADMIN'`; `requireTenant` acepta ambos roles (nombre engañoso — en realidad es "estás
   logueado", casi todo lo usa así de facto vía `authenticateJWT` en `/api/me/*`).
+- **Cada petición consulta al usuario en la base.** El token lleva `sessionVersion` y deja de servir
+  si ya no coincide con `User.sessionVersion` o si la cuenta está `INACTIVE`. Cambiar la contraseña
+  o quitar el acceso sube la versión y cierra las demás sesiones al instante.
+- **Contraseña olvidada**: el administrador crea un enlace desde el perfil del inquilino
+  (`/reset-password?token=`, un solo uso, 24 h; en la base sólo está su hash). Si el que se queda
+  fuera es un administrador: `docker compose ... exec backend npm run password-reset -- <teléfono>`.
 - Casi todas las rutas admin llevan `router.use(authenticateJWT, requireAdmin)` al inicio del
   archivo — mirar el `router.use` antes de asumir que un endpoint es público.
 
@@ -280,6 +287,14 @@ GET    /reports                    ← admin ve todos los reportes (inbox global
 GET    /reports/:id                ← admin ve el detalle/hilo de un reporte
 POST   /reports/:id/messages       ← admin responde en el hilo (403 si está CLOSED)
 PUT    /reports/:id/status         ← admin cambia el estatus (REPORTED/IN_PROGRESS/CLOSED, notifica al inquilino)
+
+PUT    /me/password            ← { currentPassword, newPassword }; responde una sesión nueva
+GET    /password-resets/:token     POST /password-resets/:token   ← públicos, un solo uso
+POST   /tenants/:id/password-reset     PUT /tenants/:id/access { enabled }
+POST   /tenants/:id/archive|unarchive  POST /properties/:id/archive|unarchive
+       (GET /tenants y /properties aceptan ?archived=true)
+POST   /contracts/:id/stop-renewal
+GET    /audit?cursor=              ← bitácora, sólo admin
 
 GET    /me/notifications | /me/notifications/unread-count
 PUT    /me/notifications/read-all  ← mismo endpoint para admin e inquilino, cada quien ve las suyas
@@ -498,7 +513,7 @@ por ahora a favor de la opción sin costo.
 
 ## Renovación de contratos
 
-Manual, no automática. `getContractsNeedingRenewal()` encuentra contratos `ACTIVE` cuyo
+La renovación con términos nuevos es manual (la prórroga automática está en "Cobranza"). `getContractsNeedingRenewal()` encuentra contratos `ACTIVE` cuyo
 `endDate` cae dentro de los próximos 2 meses (`isContractRenewalEligible` en
 `rentCalculation.js`) — se muestran como alertas en el dashboard y en `/contracts`.
 
@@ -690,12 +705,29 @@ se dispare al importar `app` en los tests ni en el smoke test.
   revisión pendiente por pago. Los archivos viven en `uploads/payment-proofs` y se sirven sólo a
   administradores.
 - **`Expense`** es por propiedad; en `/reports` se resta de lo cobrado, sin contar depósitos.
-- **Un contrato `EXPIRED` sigue debiendo.** Los filtros de cobranza excluyen sólo `CANCELLED`. Un
-  cron a las 00:10 expira los contratos sin renovación automática cuyo `endDate` ya pasó, y no
-  libera la propiedad.
+- **Un contrato `EXPIRED` sigue debiendo.** Los filtros de cobranza excluyen sólo `CANCELLED`.
+- **Término del contrato** (`contractLifecycleService.js`, cron 00:10): sin renovación automática se
+  expira, sin liberar la propiedad; con ella se prorroga `renewalPeriodMonths`, moviendo `endDate` y
+  generando las rentas. Los contratos firmados antes de existir ese campo se prorrogan por periodos
+  iguales, como dice su cláusula; los nuevos, mes a mes. No se prorroga si hay una renovación en
+  borrador o ya hay otro contrato activo posterior en la propiedad, y las rentas de más de 7 días
+  atrás no se generan solas: se avisa. "No prorrogar" en el contrato lo detiene.
+- **`endDate` es el último día de vigencia** (`utils/contractTerm.js`, con copia en
+  `frontend/lib/contractTerm.ts`): 12 meses desde el 1 de enero terminan el 31 de diciembre.
+- **Editar un borrador borra `documentUrl`**: hay que volver a generar el PDF.
 - **Fechas**: se guardan a medianoche UTC y son días de calendario. Comparar siempre contra
   `mexicoToday()` (backend) o `todayIso()`/`daysUntil()` (frontend), nunca contra `new Date()`.
 - El login se bloquea 15 minutos tras 5 fallos por cuenta e IP, o 50 por IP (en memoria).
+
+## Bitácora y conservación del INE
+
+- `recordAudit(tx, …)` anota en `AuditLog` dentro de la misma transacción: borrados, archivado,
+  firmas, cancelaciones, pagos revertidos o cambiados y accesos. El autor sale de la petición en curso
+  (`AsyncLocalStorage`); lo de un cron queda como "Sistema". Toda operación delicada nueva debe
+  anotarse. Se lee en Ajustes → Bitácora y no se borra.
+- `ineRetentionService.js` borra las fotos del INE `INE_RETENTION_MONTHS` después del último contrato,
+  si el inquilino no debe nada. Producción usa 12 (decisión de Alejandro) y el aviso de privacidad
+  anuncia ese plazo: cambiar uno obliga a cambiar el otro. Vacío no borra.
 
 ## Expediente del contrato: copia firmada y actas
 

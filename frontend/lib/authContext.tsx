@@ -18,6 +18,8 @@ export interface AuthContextType {
   isLoading: boolean;
   login: (phone: string, password: string) => Promise<void>;
   acceptInvite: (inviteToken: string, payload: api.AdminInviteAcceptInput | api.TenantInviteAcceptInput) => Promise<void>;
+  /** Entra con la sesión que devuelve el backend tras cambiar o restablecer la contraseña. */
+  startSession: (session: api.AuthResult) => void;
   logout: () => void;
 }
 
@@ -52,21 +54,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('auth:expired', handleExpired);
   }, []);
 
-  const login = async (phone: string, password: string) => {
-    const result = await api.login(phone, password);
-    localStorage.setItem('accessToken', result.accessToken);
-    localStorage.setItem('user', JSON.stringify(result.user));
-    setToken(result.accessToken);
-    setUser(result.user);
+  const startSession = ({ accessToken, user: nextUser }: api.AuthResult) => {
+    localStorage.setItem('accessToken', accessToken);
+    localStorage.setItem('user', JSON.stringify(nextUser));
+    setToken(accessToken);
+    setUser(nextUser);
   };
 
-  const acceptInvite = async (inviteToken: string, payload: api.AdminInviteAcceptInput | api.TenantInviteAcceptInput) => {
-    const result = await api.acceptInvite(inviteToken, payload);
-    localStorage.setItem('accessToken', result.accessToken);
-    localStorage.setItem('user', JSON.stringify(result.user));
-    setToken(result.accessToken);
-    setUser(result.user);
-  };
+  const login = async (phone: string, password: string) => startSession(await api.login(phone, password));
+
+  const acceptInvite = async (inviteToken: string, payload: api.AdminInviteAcceptInput | api.TenantInviteAcceptInput) =>
+    startSession(await api.acceptInvite(inviteToken, payload));
 
   const logout = () => {
     localStorage.removeItem('accessToken');
@@ -76,7 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, acceptInvite, logout }}>
+    <AuthContext.Provider value={{ user, token, isLoading, login, acceptInvite, startSession, logout }}>
       {children}
     </AuthContext.Provider>
   );

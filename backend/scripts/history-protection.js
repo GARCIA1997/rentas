@@ -1,6 +1,7 @@
 // Verificaciones del smoke test sobre el historial de cobros: qué se puede borrar, qué
 // contratos se pueden firmar y qué pasa con dos firmas simultáneas.
 import { prisma } from '../src/index.js';
+import { deleteTestData } from './clean-up.js';
 
 const HOUSE = {
   address: 'Calle 1',
@@ -8,14 +9,6 @@ const HOUSE = {
   postalCode: '28970',
   propertyType: 'HOUSE',
   rentalPrice: 5000,
-};
-
-// Los pagos y contratos se borran primero: la base ya no los elimina en cascada.
-const cleanUp = async ({ propertyId, tenantIds }) => {
-  await prisma.rentPayment.deleteMany({ where: { propertyId } });
-  await prisma.contract.deleteMany({ where: { propertyId } });
-  await prisma.tenant.deleteMany({ where: { id: { in: tenantIds } } });
-  await prisma.property.deleteMany({ where: { id: propertyId } });
 };
 
 export const checkHistoryProtection = async ({ api, check, token }) => {
@@ -85,6 +78,6 @@ export const checkHistoryProtection = async ({ api, check, token }) => {
     const unusedRemoved = await remove(`/api/tenants/${unused}`);
     check('sí borra un inquilino sin contratos', unusedRemoved.status === 204, `status ${unusedRemoved.status}`);
   } finally {
-    await cleanUp(created);
+    await deleteTestData(created);
   }
 };

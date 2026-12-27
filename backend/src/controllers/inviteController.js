@@ -1,4 +1,5 @@
 import { body, validationResult } from 'express-validator';
+import { setRefreshCookie } from './authController.js';
 import * as inviteService from '../services/inviteService.js';
 
 const runValidators = async (req, validators) => {
@@ -48,12 +49,7 @@ export const accept = async (req, res, next) => {
   try {
     const result = await inviteService.acceptInvite(req.params.token, req.body);
 
-    res.cookie('refreshToken', result.refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
+    setRefreshCookie(res, result.refreshToken);
 
     res.status(201).json({ accessToken: result.accessToken, user: result.user });
   } catch (error) {

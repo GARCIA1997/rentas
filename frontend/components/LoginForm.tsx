@@ -41,6 +41,7 @@ export function LoginForm() {
       <button type="submit" disabled={isLoading} className={`${btnPrimary} w-full`}>
         {isLoading ? 'Iniciando sesión…' : 'Iniciar sesión'}
       </button>
+      <p className="text-center text-[15px] leading-5 text-muted">¿Olvidaste tu contraseña? Pide al administrador un enlace para elegir otra.</p>
     </Form>
   );
 }

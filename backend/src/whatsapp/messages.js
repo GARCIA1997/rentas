@@ -64,12 +64,18 @@ export const contractSignedMessage = (contract) => ({
   body: `${greeting(contract.tenant)}, tu contrato de ${contract.property.name} quedó activo a partir del ${formatDay(contract.startDate)}, con una renta mensual de ${formatMoney(contract.monthlyRent)}.${contract.representativeId ? ' Te compartimos una copia.' : ''}\n\n${OPT_OUT}`,
 });
 
+// Uno con renovación automática no termina: se prorroga salvo que alguien avise.
+const contractTermNotice = ({ autoRenewal, endDate, property }) =>
+  autoRenewal
+    ? `el plazo de tu contrato de ${property.name} termina el ${formatDay(endDate)} y se renueva automáticamente. Si no quieres continuar, avísanos con tiempo.`
+    : `tu contrato de ${property.name} termina el ${formatDay(endDate)}. Si quieres renovarlo, avísanos con tiempo.`;
+
 export const contractExpiringMessage = (contract, noticeDays) => ({
   kind: 'CONTRACT_EXPIRING',
   tenantId: contract.tenantId,
   referenceId: contract.id,
   dedupeKey: `CONTRACT_EXPIRING:${contract.id}:${noticeDays}`,
-  body: `${greeting(contract.tenant)}, tu contrato de ${contract.property.name} termina el ${formatDay(contract.endDate)}. Si quieres renovarlo, avísanos con tiempo.\n\n${OPT_OUT}`,
+  body: `${greeting(contract.tenant)}, ${contractTermNotice(contract)}\n\n${OPT_OUT}`,
 });
 
 export const reportUpdateMessage = ({ tenantId, tenant, reportId, eventId, text }) => ({
