@@ -220,9 +220,15 @@ export default function NewTenantWizardPage() {
             onContinue={() => setStage('camera-front')}
             continueLabel="Abrir cámara"
             footer={
-              <button onClick={skipToManual} className="min-h-11 text-[17px] text-accent">
-                Prefiero capturar los datos a mano
-              </button>
+              <>
+                <button onClick={skipToManual} className="min-h-11 text-[17px] text-accent">
+                  Prefiero capturar los datos a mano
+                </button>
+                {/* La ley pide mostrar el aviso al recabar los datos. En otra pestaña, para no perder el alta. */}
+                <a href="/legal/privacidad" target="_blank" rel="noopener" className="text-center text-[13px] leading-[18px] text-muted underline underline-offset-2">
+                  Muéstrale al inquilino el aviso de privacidad
+                </a>
+              </>
             }
           />
         )}

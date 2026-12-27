@@ -7,6 +7,7 @@ import {
   checkStatutoryCompliance,
   buildLegalBasisText,
   buildJurisdictionText,
+  requiresSeparateFurnitureContract,
 } from './legalFramework.js';
 
 describe('resolveJurisdiction', () => {
@@ -85,6 +86,34 @@ describe('checkStatutoryCompliance', () => {
     assert.deepEqual(issues, []);
   });
 
+  test('señala un aumento mayor al 10% respecto al contrato anterior', () => {
+    assert.deepEqual(checkStatutoryCompliance(vivienda({ previousRent: 8000 })), []);
+    const issues = checkStatutoryCompliance(vivienda({ previousRent: 7000 }));
+    assert.equal(issues.length, 1);
+    assert.match(issues[0], /21\.4%.*art\. 4/);
+  });
+
+  test('un aumento de exactamente 10% está permitido', () => {
+    assert.deepEqual(checkStatutoryCompliance(vivienda({ monthlyRent: 9350, previousRent: 8500 })), []);
+  });
+
+  test('señala el plazo que rebasa el máximo legal', () => {
+    const issues = checkStatutoryCompliance(
+      vivienda({ city: 'Villa de Álvarez, Colima', durationMonths: 121 })
+    );
+    assert.equal(issues.length, 1);
+    assert.match(issues[0], /10 años.*2288/);
+  });
+
+  test('la vivienda amueblada en Michoacán debe separar la renta de los muebles (art. 13)', () => {
+    assert.match(checkStatutoryCompliance(vivienda({ isFurnished: true }))[0], /art\. 13/);
+    assert.deepEqual(checkStatutoryCompliance(vivienda({ isFurnished: true, furnitureRent: 1500 })), []);
+    assert.deepEqual(
+      checkStatutoryCompliance(vivienda({ isFurnished: true, city: 'Villa de Álvarez, Colima' })),
+      []
+    );
+  });
+
   test('no revienta cuando la renta es cero', () => {
     assert.doesNotThrow(() => checkStatutoryCompliance(vivienda({ monthlyRent: 0 })));
   });
@@ -114,10 +143,15 @@ describe('textos legales', () => {
     assert.match(texto, /2379/); // causas de rescisión
   });
 
-  test('no se citan artículos del código civil de Michoacán, que no se verificaron', () => {
+  test('Michoacán cita los artículos de su código civil', () => {
     const texto = buildLegalBasisText(michoacan, 'LOCAL');
-    assert.match(texto, /Código Civil para el Estado de Michoacán de Ocampo/);
-    assert.doesNotMatch(texto, /Michoacán de Ocampo<\/strong> \(arts\./);
+    assert.match(texto, /1559 a 1657/);
+    assert.match(texto, /1650 causas de/);
+  });
+
+  test('sólo la vivienda en Michoacán separa el contrato de los muebles', () => {
+    assert.equal(requiresSeparateFurnitureContract(michoacan, 'HOUSE'), true);
+    assert.equal(requiresSeparateFurnitureContract(colima, 'HOUSE'), false);
   });
 
   test('la jurisdicción nombra la entidad y salva las normas de orden público', () => {

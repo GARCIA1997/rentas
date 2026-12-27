@@ -6,6 +6,7 @@
 //
 // A diferencia de las pruebas unitarias, esto sí toca Postgres: verifica que el esquema,
 // las migraciones, el seed y las rutas encajen entre sí.
+import fs from 'node:fs';
 import { app, prisma } from '../src/index.js';
 import { expireFinishedContracts } from '../src/services/contractService.js';
 import { addDays, mexicoToday } from '../src/utils/mexicoDate.js';
@@ -176,6 +177,87 @@ const checkCollections = async (token) => {
   }
 };
 
+const checkFurnishedContract = async (token) => {
+  console.log('\n▶ casa amueblada');
+  const suffix = String(Date.now()).slice(-8);
+  const created = {};
+
+  try {
+    const property = await api('/api/properties', {
+      token,
+      method: 'POST',
+      body: { name: `Amueblada ${suffix}`, address: 'Calle 2', city: 'Coahuayana de Hidalgo', postalCode: '60800', propertyType: 'HOUSE', rentalPrice: 9000 },
+    });
+    created.propertyId = property.body?.id;
+    const tenant = await api('/api/tenants', { token, method: 'POST', body: { fullName: 'Inquilino Amueblada', phone: `98${suffix}` } });
+    created.tenantId = tenant.body?.id;
+
+    const terms = {
+      startDate: isoDay(mexicoToday()),
+      durationMonths: 12,
+      paymentDay: 1,
+      monthlyRent: 9000,
+      depositAmount: 9000,
+      isFurnished: true,
+    };
+    const parties = { tenantId: created.tenantId, propertyId: created.propertyId };
+    const inventory = [{ name: 'Cama', quantity: 2, condition: 'Bueno', value: 4000 }];
+
+    const warned = await api('/api/contracts/legal-check', { token, method: 'POST', body: { ...parties, ...terms } });
+    check('avisa que falta separar la renta de los muebles', warned.body?.legalWarnings?.length === 1, warned.raw?.slice(0, 200));
+
+    const noItems = await api('/api/contracts', { token, method: 'POST', body: { ...parties, ...terms } });
+    check('exige inventario', noItems.status === 400 && noItems.body?.field === 'inventory', noItems.raw?.slice(0, 200));
+    const wrongTemplate = await api('/api/contracts', {
+      token,
+      method: 'POST',
+      body: { ...parties, ...terms, inventory, templateId: 'seed-template-casa' },
+    });
+    check('rechaza la plantilla sin muebles', wrongTemplate.body?.field === 'templateId', wrongTemplate.raw?.slice(0, 200));
+
+    const contract = await api('/api/contracts', { token, method: 'POST', body: { ...parties, ...terms, inventory, furnitureRent: 1500 } });
+    const path = `/api/contracts/${contract.body?.id}`;
+    check('elige sola la plantilla amueblada', contract.body?.templateUsed === 'seed-template-amueblada', contract.raw?.slice(0, 200));
+
+    const emptied = await api(path, { token, method: 'PUT', body: { ...terms, isFurnished: false, inventory: [] } });
+    check(
+      'quitar los muebles cambia la plantilla y borra el inventario',
+      emptied.body?.templateUsed === 'seed-template-casa' && emptied.body?.inventory === null && emptied.body?.furnitureRent === null,
+      emptied.raw?.slice(0, 200)
+    );
+    const refurnished = await api(path, { token, method: 'PUT', body: { ...terms, inventory, furnitureRent: 1500 } });
+    check('se puede volver a amueblar', refurnished.body?.isFurnished === true, refurnished.raw?.slice(0, 200));
+
+    // Sin Chromium: un archivo cualquiera hace de PDF firmado y no debe tocarse.
+    const file = `uploads/contracts/${contract.body?.id}.pdf`;
+    fs.mkdirSync('uploads/contracts', { recursive: true });
+    fs.writeFileSync(file, 'firmado');
+    await prisma.contract.update({ where: { id: contract.body?.id }, data: { documentUrl: `/${file}` } });
+    await api(`${path}/mark-signed`, { token, method: 'POST', body: {} });
+    const regenerated = await api(`${path}/generate-pdf`, { token, method: 'POST', body: {} });
+    check('firmado, el PDF ya no se regenera', regenerated.status === 200 && fs.readFileSync(file, 'utf8') === 'firmado', regenerated.raw?.slice(0, 200));
+    fs.rmSync(file);
+  } finally {
+    if (created.tenantId) {
+      await prisma.rentPayment.deleteMany({ where: { tenantId: created.tenantId } });
+      await prisma.contract.deleteMany({ where: { tenantId: created.tenantId } });
+      await prisma.tenant.delete({ where: { id: created.tenantId } });
+    }
+    if (created.propertyId) await prisma.property.delete({ where: { id: created.propertyId } });
+  }
+};
+
+const checkLegalProfile = async (token) => {
+  console.log('\n▶ datos legales');
+  const publicProfile = await api('/api/legal/profile');
+  check('cualquiera puede leer al responsable', publicProfile.status === 200, `status ${publicProfile.status}`);
+  const body = { responsibleName: 'Prueba', address: 'Calle 1', email: 'no-es-correo' };
+  const anonymous = await api('/api/legal/profile', { method: 'PUT', body });
+  check('sólo un administrador lo cambia', anonymous.status === 401, `status ${anonymous.status}`);
+  const invalid = await api('/api/legal/profile', { token, method: 'PUT', body });
+  check('rechaza un correo inválido', invalid.status === 422, `status ${invalid.status}`);
+};
+
 const main = async () => {
   const server = app.listen(PORT);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -235,6 +317,8 @@ const main = async () => {
     );
 
     await checkCollections(token);
+    await checkFurnishedContract(token);
+    await checkLegalProfile(token);
 
     console.log('\n▶ límite de intentos de acceso');
     const attempts = [];

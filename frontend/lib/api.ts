@@ -288,10 +288,27 @@ export interface ContractTemplateSummary {
   isDefault: boolean;
   // Tipo de inmueble al que aplica la plantilla; null = sirve para cualquiera.
   propertyType: 'HOUSE' | 'LOCAL' | null;
+  isFurnished: boolean;
 }
 
 export const contractTemplatesApi = {
   list: (token: string) => apiCall('/api/contract-templates', { token }) as Promise<ContractTemplateSummary[]>,
+};
+
+// ---- Datos legales ----
+
+/** Responsable de los datos personales que publica el aviso de privacidad. */
+export interface LegalProfile {
+  responsibleName: string;
+  address: string;
+  email: string;
+  phone?: string | null;
+}
+
+export const legalApi = {
+  getProfile: () => apiCall('/api/legal/profile') as Promise<{ profile: LegalProfile | null }>,
+  saveProfile: (data: LegalProfile, token: string) =>
+    apiCall('/api/legal/profile', { method: 'PUT', body: JSON.stringify(data), token }) as Promise<{ profile: LegalProfile }>,
 };
 
 // ---- Contracts ----
@@ -303,6 +320,16 @@ export interface PenaltyRules {
 
 export interface DepositReturnPolicy {
   description?: string;
+}
+
+export type FurnitureCondition = 'Nuevo' | 'Bueno' | 'Regular';
+
+export interface InventoryItem {
+  name: string;
+  quantity?: number;
+  condition?: FurnitureCondition;
+  value?: number;
+  notes?: string;
 }
 
 export interface Contract {
@@ -320,12 +347,17 @@ export interface Contract {
   hasParking: boolean;
   depositReturnPolicy?: DepositReturnPolicy | null;
   penaltyRules?: PenaltyRules | null;
-  inventory?: { name: string; condition?: string; notes?: string }[] | null;
+  isFurnished: boolean;
+  /** Parte de `monthlyRent` que corresponde a los muebles. */
+  furnitureRent?: string | null;
+  inventory?: InventoryItem[] | null;
   utilities?: Record<string, boolean | string> | null;
   convivanceRules?: string | null;
   witnessInfo?: { name?: string; phone?: string; signature?: string } | null;
   landlordsInfo?: { name?: string; phone?: string; email?: string } | null;
   templateUsed?: string | null;
+  /** Sólo en el detalle. */
+  templateName?: string | null;
   signedAt?: string | null;
   signedDigitallyPhone: boolean;
   documentUrl?: string | null;
@@ -358,7 +390,9 @@ export interface ContractInput {
   autoRenewal: boolean;
   penaltyRules?: PenaltyRules;
   depositReturnPolicy?: DepositReturnPolicy;
-  inventory?: { name: string; condition?: string; notes?: string }[];
+  isFurnished?: boolean;
+  furnitureRent?: number | null;
+  inventory?: InventoryItem[];
   utilities?: Record<string, boolean | string>;
   convivanceRules?: string;
   witnessInfo?: { name?: string; phone?: string; signature?: string };
@@ -385,8 +419,15 @@ export interface RenewalInput {
   representativeId?: string;
 }
 
+export type LegalCheckInput = Pick<
+  ContractInput,
+  'propertyId' | 'durationMonths' | 'monthlyRent' | 'depositAmount' | 'isFurnished' | 'furnitureRent'
+>;
+
 export const contractsApi = {
   list: (token: string) => apiCall('/api/contracts', { token }) as Promise<Contract[]>,
+  legalCheck: (data: LegalCheckInput, token: string) =>
+    apiCall('/api/contracts/legal-check', { method: 'POST', body: JSON.stringify(data), token }) as Promise<{ legalWarnings: string[] }>,
   get: (id: string, token: string) => apiCall(`/api/contracts/${id}`, { token }) as Promise<Contract>,
   create: (data: ContractInput, token: string) =>
     apiCall('/api/contracts', { method: 'POST', body: JSON.stringify(data), token }) as Promise<Contract>,

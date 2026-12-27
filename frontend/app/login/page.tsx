@@ -1,6 +1,7 @@
 'use client';
 
 import { BrandLogo } from '@/components/BrandLogo';
+import { LegalLinks } from '@/components/legal/LegalLinks';
 import { LoginForm } from '@/components/LoginForm';
 import { useAuth } from '@/hooks/useAuth';
 import { useRouter } from 'next/navigation';
@@ -28,6 +29,9 @@ export default function LoginPage() {
           <h1 className="mt-4 text-[17px] text-muted">Gestión inteligente de propiedades</h1>
         </div>
         <LoginForm />
+        <div className="mt-8">
+          <LegalLinks />
+        </div>
       </div>
     </main>
   );

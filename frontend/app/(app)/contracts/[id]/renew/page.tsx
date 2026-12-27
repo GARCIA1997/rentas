@@ -45,9 +45,7 @@ export default function ContractRenewalPage() {
         const suggested = calculateSuggestedRent(Number(data.monthlyRent));
         setMonthlyRent(Number(data.monthlyRent));
         setSuggestedRent(suggested);
-        if (reps.length > 0) {
-          setRepresentativeId(reps[0].id);
-        }
+        setRepresentativeId(data.representativeId ?? reps[0]?.id ?? '');
       })
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Error al cargar los datos', 'error');
@@ -62,8 +60,8 @@ export default function ContractRenewalPage() {
 
   const handleRenew = async () => {
     if (!contract || !token) return;
-    if (durationMonths < 1 || durationMonths > 360) {
-      showToast('La duración debe estar entre 1 y 360 meses', 'error');
+    if (durationMonths < 1 || durationMonths > 180) {
+      showToast('La duración debe estar entre 1 y 180 meses', 'error');
       return;
     }
     if (monthlyRent <= 0) {
@@ -130,7 +128,7 @@ export default function ContractRenewalPage() {
             type="number"
             inputMode="numeric"
             min={1}
-            max={360}
+            max={180}
             suffix="meses"
             value={durationMonths || ''}
             onChange={(v) => setDurationMonths(Number(v))}

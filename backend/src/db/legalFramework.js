@@ -5,59 +5,58 @@
 // entidad a partir de `property.city` y se arma el fundamento, la jurisdicción y las
 // restricciones de orden público que la app debe respetar.
 //
-// FUENTES (consultadas el 4 de agosto de 2026):
-//   · Código Civil para el Estado de Colima — texto en
-//     https://docs.mexico.justia.com/estatales/colima/codigo-civil-para-el-estado-de-colima.pdf
-//     Arrendamiento a partir del art. 2288. Artículos verificados contra el texto:
-//       2288 definición y plazos máximos · 2296 forma escrita · 2302 obligaciones del
-//       arrendador · 2315 obligaciones del arrendatario · 2370 subarriendo y cesión ·
-//       2379 causas de rescisión.
-//   · Ley Inquilinaria del Estado de Michoacán (P.O. 24-dic-1984, ref. 30-sep-1986) —
-//     http://www.ordenjuridico.gob.mx/Publicaciones/DI2005/pdf/MICH6.pdf
-//     Artículos verificados contra el texto: 1 ámbito · 2 orden público e irrenunciable ·
-//     3 forma y contenido · 4 tope al incremento de renta · 7 subrogación por muerte ·
-//     8 preferencia · 10 recibos · 12 lugar y plazo de pago · 14 duración mínima ·
-//     15 tope al depósito · 16 prohibición de fiador · 17 derecho al tanto ·
-//     19-20 descripción del inmueble · 22 plazo de desocupación · 26 registro.
-//     NOTA: existe una reforma posterior (P.O. 29-dic-2016) que actualizó el umbral de
-//     forma escrita del art. 3 a UMA; no se pudo consultar su texto íntegro.
-//   · Código Civil Federal, arts. 2398-2496, como referencia supletoria.
+// FUENTES, consultadas el 27 de diciembre de 2026 en los sitios de cada Congreso:
+//   · Ley Inquilinaria del Estado de Michoacán, última reforma P.O. 29-dic-2016 —
+//     http://congresomich.gob.mx/file/LEY-INQUILINARIA-DEL-ESTADO-REF-29-DIC-2016.pdf
+//     Leída completa. La reforma del 9-nov-2010 cambió casi todo lo que importa aquí:
+//     art. 4 (tope de 10%), 14 (aviso de ambas partes), 31 (dos rentas consecutivas) y
+//     derogó el 16 (prohibición de fiador). No usar la versión de 1986 que circula en
+//     ordenjuridico.gob.mx y justia: está superada.
+//   · Código Civil para el Estado de Michoacán de Ocampo, reforma P.O. 26-sep-2022 —
+//     http://congresomich.gob.mx/file/CODIGO-CIVIL-REF-26-DE-SEPT-2022.pdf
+//     Arrendamiento: arts. 1559 a 1657.
+//   · Código Civil para el Estado de Colima, reforma P.O. 17-may-2025 —
+//     https://congresocol.gob.mx/web/Sistema/uploads/LegislacionEstatal/Codigos/codigo_civil_17mayo2025.pdf
+//     Arrendamiento: arts. 2288 a 2386 Bis. Los arts. 2338 a 2369 (fincas urbanas, muebles
+//     y tiempo indeterminado) se leyeron en la edición de 2008: el visor no cargó esas
+//     páginas de la de 2025. Cotejarlos en la revisión del abogado.
 //
-// PENDIENTE DE VERIFICAR: el articulado del Código Civil del Estado de Michoacán. No se
-// localizó su texto oficial legible, así que se cita por nombre pero SIN número de
-// artículo. No inventar números aquí: una cita falsa en un contrato real es peor que
-// ninguna cita.
+// En trámite, sin aprobar a esa fecha: iniciativas de 2026 en Michoacán para limitar el
+// incremento a la inflación y para acelerar los juicios. La ley de rentas de la Ciudad de
+// México (dic-2026) no aplica en estas entidades.
 
 const MICHOACAN = {
   key: 'MICHOACAN',
   state: 'Michoacán de Ocampo',
   civilCode: 'Código Civil para el Estado de Michoacán de Ocampo',
-  // Ley especial que desplaza al código civil en arrendamiento de vivienda.
+  // Ley especial de vivienda. Es de orden público e irrenunciable (art. 2).
   tenancyLaw: {
     name: 'Ley Inquilinaria del Estado de Michoacán',
-    // Art. 1: rige el arrendamiento de edificios, casas, apartamentos y locales o
-    // viviendas "que se arrienden sin más finalidad que la de ser habitados".
-    appliesTo: 'HOUSE',
-    // Art. 15: en ningún caso podrá exigirse más de un mes de depósito en garantía.
-    maxDepositMonths: 1,
-    // Art. 14: duración mínima de un año, forzosa para el arrendador y POTESTATIVA para
-    // el arrendatario, que puede darlo por terminado avisando con dos meses.
+    appliesTo: 'HOUSE', // art. 1
+    maxDepositMonths: 1, // art. 15
+    // Art. 14: un año forzoso para el arrendador y potestativo para el arrendatario, que se
+    // va avisando con dos meses ante dos testigos, fedatario o jurisdicción voluntaria.
     minTermMonths: 12,
     tenantMayTerminate: true,
     tenantNoticeMonths: 2,
-    // Art. 4: la renta sólo puede incrementarse anualmente y el incremento no excederá
-    // del 70% del porcentaje de aumento autorizado al salario mínimo general de la zona.
-    rentIncreaseCapNote:
-      'el incremento anual no puede exceder del 70% del porcentaje de aumento autorizado al salario mínimo general de la zona',
-    // Arts. 3 y 26: registro ante la Oficina Rentística dentro de los 30 días siguientes
-    // a la firma; el art. 3 lo exige "para su validez".
-    requiresRegistration: true,
-    registrationDeadlineDays: 30,
   },
+  // Con qué incremento topa la renta al prorrogar o renovar.
+  rentIncreaseCap: { percent: 10, civil: '1646', tenancy: '4' },
   citations: {
-    // Sin artículos del código civil estatal por lo dicho arriba.
-    civil: null,
+    range: '1559 a 1657',
+    definition: '1559',
+    landlordDuties: '1572',
+    tenantDuties: '1585',
+    sublease: '1641',
+    rescission: '1650',
+    extension: '1646',
+    indefiniteTerm: '1639',
+    furnishedTerm: '1626',
+    furnitureRange: '1620 a 1638',
+    furnitureLoss: '1629',
   },
+  extensionText: (article) =>
+    `durante los treinta días anteriores al vencimiento podrá pedir una prórroga de hasta tres años, en los términos y con las excepciones del artículo ${article}`,
 };
 
 const COLIMA = {
@@ -65,18 +64,22 @@ const COLIMA = {
   state: 'Colima',
   civilCode: 'Código Civil para el Estado de Colima',
   tenancyLaw: null,
+  rentIncreaseCap: { percent: 10, civil: '2375' },
   citations: {
-    civil: {
-      definition: '2288',
-      maxTerm: '2288',
-      writtenForm: '2296',
-      landlordDuties: '2302',
-      tenantDuties: '2315',
-      sublease: '2370',
-      rescission: '2379',
-      range: '2288 a 2390',
-    },
+    range: '2288 a 2386 Bis',
+    definition: '2288',
+    landlordDuties: '2302',
+    tenantDuties: '2315',
+    sublease: '2370',
+    rescission: '2379',
+    extension: '2375',
+    indefiniteTerm: '2368',
+    furnishedTerm: '2355',
+    furnitureRange: '2349 a 2367',
+    furnitureLoss: '2358',
   },
+  extensionText: (article) =>
+    `podrá pedir, antes del vencimiento, una prórroga de hasta un año, en los términos y con las excepciones del artículo ${article}`,
 };
 
 const DEFAULT_JURISDICTION = MICHOACAN;
@@ -103,14 +106,44 @@ export const resolveTenancyLaw = (jurisdiction, propertyType) => {
 // 15 comercio, 20 industria. Regla idéntica en el CCF (2398) y en Colima (2288).
 export const maxLegalTermYears = (propertyType) => (propertyType === 'LOCAL' ? 15 : 10);
 
-// Restricciones de orden público que la aplicación debe hacer cumplir antes de firmar.
-// Devuelve una lista de incumplimientos legibles; vacía significa que el contrato es
-// conforme en los puntos que sabemos verificar automáticamente.
-export const checkStatutoryCompliance = ({ city, propertyType, monthlyRent, depositAmount, durationMonths }) => {
-  const law = resolveTenancyLaw(resolveJurisdiction(city), propertyType);
-  if (!law) return [];
+// Art. 13 de la Ley Inquilinaria: en una vivienda amueblada la ley sólo rige la finca, y el
+// arrendamiento de los muebles debe ser objeto de contrato por separado.
+export const requiresSeparateFurnitureContract = (jurisdiction, propertyType) =>
+  Boolean(resolveTenancyLaw(jurisdiction, propertyType));
 
+// Revisa los puntos que se pueden comprobar solos. Devuelve avisos legibles; vacío significa
+// que no encontró nada, no que un abogado lo haya aprobado.
+export const checkStatutoryCompliance = ({
+  city,
+  propertyType,
+  monthlyRent,
+  depositAmount,
+  durationMonths,
+  isFurnished = false,
+  furnitureRent,
+  previousRent,
+}) => {
+  const jurisdiction = resolveJurisdiction(city);
+  const law = resolveTenancyLaw(jurisdiction, propertyType);
   const issues = [];
+
+  const maxYears = maxLegalTermYears(propertyType);
+  if (durationMonths > maxYears * 12) {
+    issues.push(
+      `La duración rebasa el máximo de ${maxYears} años que fija el ${jurisdiction.civilCode} (art. ${jurisdiction.citations.definition}).`
+    );
+  }
+
+  if (Number(previousRent) > 0) {
+    const { percent, civil, tenancy } = jurisdiction.rentIncreaseCap;
+    const increase = (Number(monthlyRent) / Number(previousRent) - 1) * 100;
+    if (increase > percent + 0.005) {
+      const source = law ? `${law.name} (art. ${tenancy})` : `${jurisdiction.civilCode} (art. ${civil}), si es una prórroga`;
+      issues.push(`La renta sube ${increase.toFixed(1)}% respecto al contrato anterior. El tope es ${percent}%: ${source}.`);
+    }
+  }
+
+  if (!law) return issues;
 
   const depositMonths = Number(monthlyRent) > 0 ? Number(depositAmount) / Number(monthlyRent) : 0;
   if (depositMonths > law.maxDepositMonths) {
@@ -125,32 +158,43 @@ export const checkStatutoryCompliance = ({ city, propertyType, monthlyRent, depo
     );
   }
 
+  // Art. 3: con más de seis años la inscripción deja de ser opcional.
+  if (durationMonths > 72) {
+    issues.push(
+      `Por durar más de seis años, el contrato debe inscribirse en el Registro Público de la Propiedad: ${law.name} (art. 3).`
+    );
+  }
+
+  if (isFurnished && !(Number(furnitureRent) > 0)) {
+    issues.push(
+      `Falta indicar qué parte de la renta corresponde a los muebles. La ${law.name} (art. 13) pide que se arrienden en un contrato por separado.`
+    );
+  }
+
   return issues;
 };
 
-export const buildLegalBasisText = (jurisdiction, propertyType) => {
+export const buildLegalBasisText = (jurisdiction, propertyType, { isFurnished = false } = {}) => {
   const destino = propertyType === 'LOCAL' ? 'al comercio' : 'a habitación';
-  const maxYears = maxLegalTermYears(propertyType);
   const law = resolveTenancyLaw(jurisdiction, propertyType);
-  const cites = jurisdiction.citations.civil;
+  const cites = jurisdiction.citations;
 
-  // Cuando conocemos el articulado estatal lo citamos; si no, sólo el código por nombre.
-  const stateCite = cites
-    ? `<strong>${jurisdiction.civilCode}</strong> (arts. ${cites.range}; en particular ${cites.definition} objeto y plazos, ${cites.landlordDuties} obligaciones del arrendador, ${cites.tenantDuties} obligaciones del arrendatario, ${cites.sublease} subarriendo y ${cites.rescission} causas de rescisión)`
-    : `<strong>${jurisdiction.civilCode}</strong>`;
-
+  const furnitureCite = isFurnished ? `, y ${cites.furnitureRange} arrendamiento de muebles` : '';
   const tenancyCite = law
     ? ` Por tratarse de un inmueble destinado a habitación, resulta aplicable de manera preferente la
        <strong>${law.name}</strong>, cuyas disposiciones son de orden público y sus beneficios
-       irrenunciables (art. 2), en particular las relativas a duración mínima (art. 14), depósito en
-       garantía (art. 15), incremento de la renta (art. 4), expedición de recibos (art. 10) y registro
-       del contrato ante la Oficina Rentística (arts. 3 y 26).`
+       irrenunciables (art. 2), en particular las relativas a contenido del contrato (art. 3), incremento de
+       la renta (art. 4), recibos (art. 10)${isFurnished ? ', vivienda amueblada (art. 13)' : ''}, duración
+       mínima (art. 14), depósito en garantía (art. 15), derecho al tanto (art. 17), entrega y devolución
+       (art. 19) y causas de rescisión (art. 31).`
     : '';
 
-  return `El presente contrato se rige por las disposiciones en materia de arrendamiento del ${stateCite},
-    y supletoriamente por el <strong>Código Civil Federal</strong> (arts. 2398 a 2496) en lo no previsto.
-    Se hace constar que el plazo pactado no excede el máximo legal de ${maxYears} años aplicable a las
-    fincas destinadas ${destino}.${tenancyCite}`;
+  return `El presente contrato se rige por las disposiciones en materia de arrendamiento del
+    <strong>${jurisdiction.civilCode}</strong> (arts. ${cites.range}; en particular ${cites.definition} objeto y
+    plazos, ${cites.landlordDuties} obligaciones del arrendador, ${cites.tenantDuties} obligaciones del
+    arrendatario, ${cites.sublease} subarriendo, ${cites.extension} prórroga y ${cites.rescission} causas de
+    rescisión${furnitureCite}). Se hace constar que el plazo pactado no puede exceder el máximo legal de
+    ${maxLegalTermYears(propertyType)} años aplicable a las fincas destinadas ${destino}.${tenancyCite}`;
 };
 
 export const buildJurisdictionText = (jurisdiction, propertyType) => {

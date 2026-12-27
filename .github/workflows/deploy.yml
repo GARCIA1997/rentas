@@ -66,6 +66,9 @@ jobs:
             # Las migraciones se aplican antes de levantar la app, para que el código
             # nuevo nunca hable con un esquema viejo.
             $COMPOSE run --rm backend npx prisma migrate deploy
+            # El HTML de los contratos vive en la base. Esto actualiza sólo las plantillas;
+            # db:seed no, porque también reescribe las propiedades de ejemplo.
+            $COMPOSE run --rm backend npm run db:templates
             $COMPOSE up -d
 
             # El backend sólo escucha en loopback (nginx es la única puerta pública),
