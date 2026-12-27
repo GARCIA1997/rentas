@@ -32,3 +32,11 @@ export const Sections = ({ sections }: { sections: LegalSection[] }) =>
       ))}
     </Section>
   ));
+
+export const List = ({ items }: { items: string[] }) => (
+  <ul className="list-disc space-y-1.5 pl-5 marker:text-muted">
+    {items.map((item) => (
+      <li key={item}>{item}</li>
+    ))}
+  </ul>
+);
