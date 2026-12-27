@@ -4,6 +4,7 @@ import path from 'path';
 import { renderTemplate, buildContractVariables, generatePdfBuffer } from './pdfService.js';
 import { calculateSuggestedRent, isContractRenewalEligible } from '../utils/rentCalculation.js';
 import { checkStatutoryCompliance } from '../db/legalFramework.js';
+import { contractsOverlap } from '../utils/contractOverlap.js';
 
 const prisma = new PrismaClient();
 const UPLOADS_DIR = path.join(process.cwd(), 'uploads', 'contracts');
@@ -227,8 +228,13 @@ export const updateContract = async (id, data) => {
 export const deleteContract = async (id) => {
   const contract = await getContract(id);
 
-  if (contract.status === 'ACTIVE') {
-    throw { status: 400, message: 'Active contracts cannot be deleted. Cancel it instead.' };
+  if (contract.status !== 'DRAFT') {
+    throw { status: 409, message: 'Sólo se pueden eliminar contratos en borrador. Los firmados se conservan con sus pagos.' };
+  }
+
+  const payments = await prisma.rentPayment.count({ where: { contractId: id } });
+  if (payments > 0) {
+    throw { status: 409, message: 'Este borrador ya tiene pagos registrados y no se puede eliminar.' };
   }
 
   await prisma.contract.delete({ where: { id } });
@@ -261,7 +267,13 @@ export const cancelContract = async (id, reason) => {
       include: includeRelations,
     });
 
-    await tx.property.update({ where: { id: contract.propertyId }, data: { status: 'LIBRE' } });
+    // Si ya hay otro contrato vigente (una renovación firmada), la propiedad sigue ocupada.
+    const stillRented = await tx.contract.count({
+      where: { propertyId: contract.propertyId, status: 'ACTIVE' },
+    });
+    if (stillRented === 0) {
+      await tx.property.update({ where: { id: contract.propertyId }, data: { status: 'LIBRE' } });
+    }
 
     return cancelled;
   });
@@ -304,14 +316,44 @@ export const getContractPdfPath = async (id) => {
   return path.join(UPLOADS_DIR, `${contract.id}.pdf`);
 };
 
-export const markAsSigned = async (id, signedDigitallyPhone, includeDeposit = true) => {
-  const contract = await getContract(id);
+// Serializa las firmas de una misma propiedad y relee el contrato ya con el candado: la
+// segunda de dos peticiones simultáneas ve lo que dejó la primera.
+const lockForSigning = async (tx, { id, propertyId }) => {
+  await tx.$queryRaw`SELECT "id" FROM "Property" WHERE "id" = ${propertyId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT "id" FROM "Contract" WHERE "id" = ${id} FOR UPDATE`;
+  const contract = await tx.contract.findUnique({ where: { id }, include: includeRelations });
 
-  if (contract.signedAt) {
-    throw { status: 400, message: 'Contract is already signed' };
+  if (!contract) {
+    throw { status: 404, message: 'Contract not found' };
   }
+  if (contract.signedAt) {
+    throw { status: 409, message: 'Este contrato ya está firmado' };
+  }
+  return contract;
+};
+
+const assertPropertyAvailable = async (tx, contract) => {
+  const activeContracts = await tx.contract.findMany({
+    where: { propertyId: contract.propertyId, status: 'ACTIVE', id: { not: contract.id } },
+    include: { tenant: { select: { fullName: true } } },
+  });
+  const conflict = activeContracts.find((active) => contractsOverlap(active, contract));
+
+  if (conflict) {
+    throw {
+      status: 409,
+      message: `La propiedad ya tiene un contrato vigente con ${conflict.tenant.fullName} en esas fechas. Cancélalo antes de firmar este.`,
+    };
+  }
+};
+
+export const markAsSigned = async (id, signedDigitallyPhone, includeDeposit = true) => {
+  const { propertyId } = await getContract(id);
 
   return prisma.$transaction(async (tx) => {
+    const contract = await lockForSigning(tx, { id, propertyId });
+    await assertPropertyAvailable(tx, contract);
+
     // Generar el plan de pagos de renta
     const rentPayments = buildPaymentSchedule(contract);
     await tx.rentPayment.createMany({ data: rentPayments });

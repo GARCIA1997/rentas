@@ -7,6 +7,7 @@
 // A diferencia de las pruebas unitarias, esto sí toca Postgres: verifica que el esquema,
 // las migraciones, el seed y las rutas encajen entre sí.
 import { app } from '../src/index.js';
+import { checkHistoryProtection } from './history-protection.js';
 
 const PORT = Number(process.env.SMOKE_PORT || 4599);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -86,6 +87,8 @@ const main = async () => {
 
     const stats = await api('/api/dashboard/stats', { token });
     check('GET /api/dashboard/stats responde 200', stats.status === 200, `status ${stats.status}`);
+
+    await checkHistoryProtection({ api, check, token });
 
     console.log('\n▶ plantillas de contrato');
     const templates = await api('/api/contract-templates', { token });
