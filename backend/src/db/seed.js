@@ -1,6 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import bcryptjs from 'bcryptjs';
-import { CASA_TEMPLATE, LOCAL_TEMPLATE, COAHUAYANA_TEMPLATE, CONTRACT_VARIABLES } from './contractTemplates.js';
+import { syncTemplates } from './syncTemplates.js';
 
 const prisma = new PrismaClient();
 
@@ -98,49 +98,8 @@ async function main() {
 
   console.log(`✅ Properties created: ${property1.name}, ${property2.name}`);
 
-  const casaTemplate = await prisma.contractTemplate.upsert({
-    where: { id: 'seed-template-casa' },
-    update: { templateContent: CASA_TEMPLATE, variables: CONTRACT_VARIABLES, propertyType: 'HOUSE' },
-    create: {
-      id: 'seed-template-casa',
-      name: 'Contrato Estándar - Casa Habitación',
-      templateContent: CASA_TEMPLATE,
-      variables: CONTRACT_VARIABLES,
-      propertyType: 'HOUSE',
-      isDefault: true,
-      createdBy: admin.id,
-    },
-  });
-
-  const localTemplate = await prisma.contractTemplate.upsert({
-    where: { id: 'seed-template-local' },
-    update: { templateContent: LOCAL_TEMPLATE, variables: CONTRACT_VARIABLES, propertyType: 'LOCAL' },
-    create: {
-      id: 'seed-template-local',
-      name: 'Contrato Estándar - Local Comercial',
-      templateContent: LOCAL_TEMPLATE,
-      variables: CONTRACT_VARIABLES,
-      propertyType: 'LOCAL',
-      isDefault: false,
-      createdBy: admin.id,
-    },
-  });
-
-  await prisma.contractTemplate.upsert({
-    where: { id: 'seed-template-coahuayana' },
-    update: { templateContent: COAHUAYANA_TEMPLATE, variables: CONTRACT_VARIABLES, propertyType: null },
-    create: {
-      id: 'seed-template-coahuayana',
-      name: 'Contrato Detallado - Con Inventario y Convivencia',
-      templateContent: COAHUAYANA_TEMPLATE,
-      variables: CONTRACT_VARIABLES,
-      propertyType: null,
-      isDefault: false,
-      createdBy: admin.id,
-    },
-  });
-
-  console.log(`✅ Contract templates created: ${casaTemplate.name}, ${localTemplate.name}`);
+  const templates = await syncTemplates(prisma, admin.id);
+  console.log(`✅ Contract templates created: ${templates.join(', ')}`);
 
   console.log('🌱 Seed complete.');
 }

@@ -13,9 +13,11 @@ import { PrismaClient } from '@prisma/client';
 const prisma = new PrismaClient();
 const shouldFix = process.argv.includes('--fix');
 
-// Una plantilla sirve a un inmueble si es agnóstica (propertyType null) o si coincide.
-const templateFits = (template, propertyType) =>
-  template.propertyType === null || template.propertyType === propertyType;
+// Una plantilla sirve a un inmueble si es agnóstica (propertyType null) o si coincide, y si
+// el contrato y ella están de acuerdo en si es amueblado.
+const templateFits = (template, propertyType, isFurnished) =>
+  template.isFurnished === isFurnished &&
+  (template.propertyType === null || template.propertyType === propertyType);
 
 const main = async () => {
   const templates = await prisma.contractTemplate.findMany();
@@ -25,14 +27,16 @@ const main = async () => {
   }
 
   // Preferimos la plantilla específica del tipo sobre la agnóstica.
-  const pickTemplate = (propertyType) =>
-    templates.find((t) => t.propertyType === propertyType) ||
-    templates.find((t) => t.propertyType === null);
+  const pickTemplate = (propertyType, isFurnished) => {
+    const fitting = templates.filter((t) => templateFits(t, propertyType, isFurnished));
+    return fitting.find((t) => t.propertyType === propertyType) || fitting[0];
+  };
 
   const contracts = await prisma.contract.findMany({
     select: {
       id: true,
       templateUsed: true,
+      isFurnished: true,
       status: true,
       tenant: { select: { fullName: true } },
       property: { select: { name: true, propertyType: true } },
@@ -48,12 +52,12 @@ const main = async () => {
     let reason = null;
     if (!contract.templateUsed) reason = 'sin plantilla';
     else if (!current) reason = `plantilla inexistente (${contract.templateUsed})`;
-    else if (!templateFits(current, propertyType)) {
-      reason = `plantilla "${current.name}" no aplica a ${propertyType}`;
+    else if (!templateFits(current, propertyType, contract.isFurnished)) {
+      reason = `plantilla "${current.name}" no aplica a ${propertyType}${contract.isFurnished ? ' amueblada' : ''}`;
     }
 
     if (reason) {
-      problems.push({ contract, reason, suggested: pickTemplate(propertyType) });
+      problems.push({ contract, reason, suggested: pickTemplate(propertyType, contract.isFurnished) });
     }
   }
 

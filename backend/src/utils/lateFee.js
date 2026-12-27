@@ -22,7 +22,9 @@ const startOfDay = (date) => {
 /**
  * Recargo por mora según la cláusula del contrato: un porcentaje del monto adeudado por
  * cada mes o fracción de retraso. Cada mes se cobra sobre lo que seguía debiéndose al
- * empezar ese mes, así que un abono baja el recargo de los meses siguientes.
+ * empezar ese mes, así que un abono baja el recargo de los meses siguientes. El total nunca
+ * supera la renta: la cláusula lo pacta así, porque una pena convencional no puede exceder la
+ * obligación principal (Código Civil de Colima, art. 1734).
  *
  * `until` es el día en que se liquidó, o hoy si sigue pendiente. Devuelve null si no aplica.
  */
@@ -45,6 +47,6 @@ export const calculateLateFee = ({ amountDue, dueDate, transactions = [], percen
     months += 1;
   }
 
-  const amount = Math.round((baseCents * rate) / 100) / 100;
+  const amount = Math.min(Math.round((baseCents * rate) / 100), toCents(amountDue)) / 100;
   return amount > 0 ? { amount, months, percentage: rate } : null;
 };

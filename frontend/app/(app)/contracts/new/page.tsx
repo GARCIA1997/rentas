@@ -9,59 +9,37 @@ import {
   representativesApi,
   contractTemplatesApi,
   contractsApi,
+  legalApi,
   Tenant,
   TenantInput,
   Property,
   Representative,
   ContractTemplateSummary,
 } from '@/lib/api';
+import { emptyTerms, fittingTemplates, isDetailedTemplate, resolveTemplate, termsToPayload } from '@/lib/contractTerms';
 import { useToast } from '@/components/ToastProvider';
 import { useAppNavigation } from '@/hooks/useAppNavigation';
 import { NavigationBar } from '@/components/ios/NavigationBar';
 import { ActionBar } from '@/components/ios/ActionBar';
 import { EmptyState, ListSkeleton, SearchField } from '@/components/ios/Controls';
-import { ChoiceRow, FormError, FormSection, ListRow, MoneyField, PhoneField, SelectField, SwitchField, TextAreaField, TextField, ValueRow } from '@/components/ios/Form';
+import { ChoiceRow, Form, FormError, FormSection, ListRow, PhoneField, SelectField, TextField, useFormId, ValueRow } from '@/components/ios/Form';
+import { AmountFields, ConditionFields, KindFields, PeriodFields, RepresentativeField } from '@/components/contracts/ContractFields';
+import { InventoryFields } from '@/components/contracts/InventoryFields';
+import { LegalWarnings } from '@/components/contracts/LegalWarnings';
 import { btnNeutral, btnPrimary } from '@/components/ios/buttons';
 import { termEnd } from '@/lib/contractTerm';
 import { formatDate } from '@/lib/formatDate';
+import { formatMoney } from '@/lib/formatMoney';
 
-const STEP_LABELS = ['Inquilino', 'Propiedad y fechas', 'Renta y depósito', 'Firma y plantilla', 'Condiciones', 'Revisión'];
-
-interface WizardState {
-  tenantId: string;
-  propertyId: string;
-  startDate: string;
-  durationMonths: string;
-  paymentDay: string;
-  monthlyRent: string;
-  depositAmount: string;
-  waterIncluded: boolean;
-  hasParking: boolean;
-  representativeId: string;
-  templateId: string;
-  autoRenewal: boolean;
-  latePaymentPercentage: string;
-  maxDamageCharge: string;
-  depositReturnDescription: string;
-}
-
-const emptyState: WizardState = {
-  tenantId: '',
-  propertyId: '',
-  startDate: '',
-  durationMonths: '12',
-  paymentDay: '1',
-  monthlyRent: '',
-  depositAmount: '',
-  waterIncluded: false,
-  hasParking: false,
-  representativeId: '',
-  templateId: '',
-  autoRenewal: false,
-  latePaymentPercentage: '',
-  maxDamageCharge: '',
-  depositReturnDescription: '',
+const STEP_TITLES = {
+  tenant: 'Inquilino',
+  property: 'Propiedad y plazo',
+  inventory: 'Mobiliario',
+  amounts: 'Renta y depósito',
+  conditions: 'Condiciones',
+  review: 'Revisión',
 };
+type Step = keyof typeof STEP_TITLES;
 
 const emptyTenantForm: TenantInput = { fullName: '', phone: '', email: '', idDocument: '', status: 'ACTIVE' };
 
@@ -69,25 +47,27 @@ export default function NewContractWizardPage() {
   const { token } = useAuth();
   const { goBack, finishTo } = useAppNavigation();
   const { showToast } = useToast();
+  const formId = useFormId();
 
-  const [step, setStep] = useState(0);
-  const [form, setForm] = useState<WizardState>(emptyState);
+  const [step, setStep] = useState<Step>('tenant');
+  const [tenantId, setTenantId] = useState('');
+  const [propertyId, setPropertyId] = useState('');
+  const [terms, setTerms] = useState(emptyTerms);
 
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [representatives, setRepresentatives] = useState<Representative[]>([]);
   const [templates, setTemplates] = useState<ContractTemplateSummary[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const [tenantSearch, setTenantSearch] = useState('');
   const [showNewTenantForm, setShowNewTenantForm] = useState(false);
   const [newTenant, setNewTenant] = useState<TenantInput>(emptyTenantForm);
-  const [isCreatingTenant, setIsCreatingTenant] = useState(false);
 
-  const [error, setError] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [legalWarnings, setLegalWarnings] = useState<string[]>([]);
+  const [isBusy, setIsBusy] = useState(false);
   const [createdContractId, setCreatedContractId] = useState<string | null>(null);
-  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   useEffect(() => {
     if (!token) return;
@@ -98,120 +78,121 @@ export default function NewContractWizardPage() {
       contractTemplatesApi.list(token),
     ])
       .then(([tenantsData, propertiesData, representativesData, templatesData]) => {
+        const active = representativesData.filter((r) => r.isActive);
         setTenants(tenantsData);
         setProperties(propertiesData);
-        setRepresentatives(representativesData.filter((r) => r.isActive));
+        setRepresentatives(active);
         setTemplates(templatesData);
+        if (active.length === 1) setTerms((prev) => ({ ...prev, representativeId: active[0].id }));
       })
+      .catch((err: Error) => setLoadError(err.message))
       .finally(() => setIsLoadingData(false));
   }, [token]);
 
-  const selectedTenant = tenants.find((t) => t.id === form.tenantId);
-  const selectedProperty = properties.find((p) => p.id === form.propertyId);
-  const selectedRepresentative = representatives.find((r) => r.id === form.representativeId);
-  const selectedTemplate = templates.find((t) => t.id === form.templateId);
+  const tenant = tenants.find((t) => t.id === tenantId);
+  const property = properties.find((p) => p.id === propertyId);
+  const representative = representatives.find((r) => r.id === terms.representativeId);
+  const fitting = fittingTemplates(templates, property?.propertyType, terms.isFurnished);
+  const template = resolveTemplate(fitting, terms.templateId);
+  const isDetailed = isDetailedTemplate(template);
+  const fields = { terms: { ...terms, templateId: template?.id ?? '' }, setTerms };
+  const payload = { tenantId, propertyId, ...termsToPayload(fields.terms) };
 
-  const filteredTenants = tenants.filter((t) =>
-    t.fullName.toLowerCase().includes(tenantSearch.toLowerCase()) || (t.phone ?? '').includes(tenantSearch)
+  const steps: Step[] = [
+    'tenant',
+    'property',
+    ...(terms.isFurnished || isDetailed ? (['inventory'] as const) : []),
+    'amounts',
+    'conditions',
+    'review',
+  ];
+  const position = steps.indexOf(step);
+  const isCreatingTenant = step === 'tenant' && showNewTenantForm;
+
+  const filteredTenants = tenants.filter(
+    (t) => t.fullName.toLowerCase().includes(tenantSearch.toLowerCase()) || (t.phone ?? '').includes(tenantSearch)
   );
 
-  const canProceed = () => {
-    switch (step) {
-      case 0:
-        return !!form.tenantId;
-      case 1:
-        return (
-          !!form.propertyId &&
-          !!form.startDate &&
-          Number(form.durationMonths) > 0 &&
-          Number(form.paymentDay) >= 1 &&
-          Number(form.paymentDay) <= 31
-        );
-      case 2:
-        return Number(form.monthlyRent) > 0 && Number(form.depositAmount) >= 0;
-      default:
-        return true;
-    }
+  const goTo = (next: Step) => {
+    setStep(next);
+    window.scrollTo(0, 0);
   };
 
-  const handleSelectProperty = (propertyId: string) => {
-    const property = properties.find((p) => p.id === propertyId);
-    setForm((prev) => ({
+  const handleSelectProperty = (id: string) => {
+    const next = properties.find((p) => p.id === id);
+    setPropertyId(id);
+    if (!next) return;
+    setTerms((prev) => ({
       ...prev,
-      propertyId,
-      monthlyRent: property ? property.rentalPrice : prev.monthlyRent,
-      waterIncluded: property ? property.waterIncluded : prev.waterIncluded,
+      monthlyRent: next.rentalPrice,
+      // Un mes es el tope de depósito para vivienda en Michoacán y lo usual en lo demás.
+      depositAmount: next.rentalPrice,
+      waterIncluded: next.waterIncluded,
+      isFurnished: next.propertyType === 'HOUSE' && prev.isFurnished,
+      hasParking: next.propertyType === 'HOUSE' && prev.hasParking,
     }));
   };
 
-  const handleCreateTenant = async () => {
-    if (!token || !newTenant.fullName) return;
-    setIsCreatingTenant(true);
-    setError('');
-    try {
-      const created = await tenantsApi.create(newTenant, token);
-      setTenants((prev) => [created, ...prev]);
-      setForm((prev) => ({ ...prev, tenantId: created.id }));
-      setShowNewTenantForm(false);
-      setNewTenant(emptyTenantForm);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al crear inquilino');
-    } finally {
-      setIsCreatingTenant(false);
+  const createTenant = async () => {
+    if (!token) return;
+    const created = await tenantsApi.create(newTenant, token);
+    setTenants((prev) => [created, ...prev]);
+    setTenantId(created.id);
+    setShowNewTenantForm(false);
+    setNewTenant(emptyTenantForm);
+  };
+
+  // Antes de la revisión se consulta la ley del estado, para ver los avisos sin haber creado nada.
+  const loadWarnings = async () => {
+    if (!token) return;
+    const [{ legalWarnings: warnings }, { profile }] = await Promise.all([contractsApi.legalCheck(payload, token), legalApi.getProfile()]);
+    setLegalWarnings(
+      profile ? warnings : [...warnings, 'Falta el responsable de los datos personales. Captúralo en Ajustes › Datos legales antes de generar el PDF.']
+    );
+  };
+
+  const advance = async () => {
+    if (isCreatingTenant) return createTenant();
+    if (step === 'tenant' && !tenantId) throw new Error('Elige un inquilino para continuar.');
+    if (step === 'inventory' && terms.isFurnished && payload.inventory?.length === 0) {
+      throw new Error('Agrega al menos un mueble al inventario.');
     }
+    if (step === 'review') {
+      if (!token) return;
+      const contract = await contractsApi.create(payload, token);
+      setCreatedContractId(contract.id);
+      return;
+    }
+    const next = steps[position + 1];
+    if (next === 'review') await loadWarnings();
+    goTo(next);
   };
 
   const handleSubmit = async () => {
-    if (!token) return;
-    setError('');
-    setIsSubmitting(true);
+    setIsBusy(true);
     try {
-      const contract = await contractsApi.create(
-        {
-          tenantId: form.tenantId,
-          propertyId: form.propertyId,
-          startDate: form.startDate,
-          durationMonths: Number(form.durationMonths),
-          paymentDay: Number(form.paymentDay),
-          monthlyRent: Number(form.monthlyRent),
-          depositAmount: Number(form.depositAmount),
-          waterIncluded: form.waterIncluded,
-          hasParking: form.hasParking,
-          representativeId: form.representativeId || undefined,
-          templateId: form.templateId || undefined,
-          autoRenewal: form.autoRenewal,
-          penaltyRules: {
-            latePaymentPercentage: form.latePaymentPercentage ? Number(form.latePaymentPercentage) : undefined,
-            maxDamageCharge: form.maxDamageCharge ? Number(form.maxDamageCharge) : undefined,
-          },
-          depositReturnPolicy: { description: form.depositReturnDescription || undefined },
-        },
-        token
-      );
-      setCreatedContractId(contract.id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al crear el contrato');
+      await advance();
     } finally {
-      setIsSubmitting(false);
+      setIsBusy(false);
     }
   };
 
   const handleGeneratePdfNow = async () => {
     if (!token || !createdContractId) return;
-    setIsGeneratingPdf(true);
+    setIsBusy(true);
     try {
       await contractsApi.generatePdf(createdContractId, token);
       finishTo(`/contracts/${createdContractId}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Error al generar el PDF', 'error');
     } finally {
-      setIsGeneratingPdf(false);
+      setIsBusy(false);
     }
   };
 
   const handleBack = () => {
-    if (showNewTenantForm) setShowNewTenantForm(false);
-    else if (step > 0) setStep(step - 1);
+    if (isCreatingTenant) setShowNewTenantForm(false);
+    else if (position > 0) goTo(steps[position - 1]);
     else goBack('/contracts');
   };
 
@@ -221,15 +202,11 @@ export default function NewContractWizardPage() {
         <main className="flex min-h-[100dvh] flex-col items-center justify-center px-4 text-center">
           <span className="material-symbols-outlined fill text-accent text-[72px]">check_circle</span>
           <h1 className="mt-4 text-[28px] leading-[34px] font-bold text-heading">Contrato creado</h1>
-          <p className="mt-2 max-w-sm text-[17px] leading-[22px] text-muted">
-            {form.templateId ? 'Genera el PDF para imprimirlo y firmarlo.' : 'Para generar el PDF, elige una plantilla desde el detalle.'}
-          </p>
+          <p className="mt-2 max-w-sm text-[17px] leading-[22px] text-muted">Genera el PDF para imprimirlo y firmarlo.</p>
           <div className="mt-8 flex w-full max-w-sm flex-col gap-3">
-            {form.templateId && (
-              <button type="button" onClick={handleGeneratePdfNow} disabled={isGeneratingPdf} className={btnPrimary}>
-                {isGeneratingPdf ? 'Generando…' : 'Generar PDF'}
-              </button>
-            )}
+            <button type="button" onClick={handleGeneratePdfNow} disabled={isBusy} className={btnPrimary}>
+              {isBusy ? 'Generando…' : 'Generar PDF'}
+            </button>
             <button type="button" onClick={() => finishTo(`/contracts/${createdContractId}`)} className={btnNeutral}>
               Ver contrato
             </button>
@@ -239,49 +216,53 @@ export default function NewContractWizardPage() {
     );
   }
 
-  const isLastStep = step === STEP_LABELS.length - 1;
+  const actionLabel = isCreatingTenant
+    ? isBusy
+      ? 'Creando…'
+      : 'Crear y seleccionar'
+    : step === 'review'
+      ? isBusy
+        ? 'Creando…'
+        : 'Crear contrato'
+      : 'Continuar';
 
   return (
     <ProtectedRoute requiredRole="ADMIN">
       <div className="min-h-[100dvh] flex flex-col">
-        <NavigationBar title="Nuevo contrato" subtitle={`Paso ${step + 1} de ${STEP_LABELS.length}`} onBack={handleBack} />
+        <NavigationBar title="Nuevo contrato" subtitle={`Paso ${position + 1} de ${steps.length}`} onBack={handleBack} />
         <div
           role="progressbar"
           aria-label="Progreso del contrato"
           aria-valuemin={1}
-          aria-valuemax={STEP_LABELS.length}
-          aria-valuenow={step + 1}
+          aria-valuemax={steps.length}
+          aria-valuenow={position + 1}
           className="mx-auto flex w-full max-w-xl gap-1.5 px-4 pt-1"
         >
-          {STEP_LABELS.map((label, i) => (
-            <span key={label} className={`h-1 flex-1 rounded-full transition-colors ${i <= step ? 'bg-accent-fill' : 'bg-neutral/40'}`} />
+          {steps.map((name, i) => (
+            <span key={name} className={`h-1 flex-1 rounded-full transition-colors ${i <= position ? 'bg-accent-fill' : 'bg-neutral/40'}`} />
           ))}
         </div>
 
         <main className="flex-1 w-full max-w-xl mx-auto px-4 py-5 space-y-6">
           <h2 className="text-[28px] leading-[34px] font-bold tracking-tight text-heading">
-            {step === 0 && showNewTenantForm ? 'Inquilino nuevo' : STEP_LABELS[step]}
+            {isCreatingTenant ? 'Inquilino nuevo' : STEP_TITLES[step]}
           </h2>
 
-          {isLoadingData ? <ListSkeleton /> : renderStep()}
-          <FormError>{error}</FormError>
+          {loadError && <FormError>{loadError}</FormError>}
+          {isLoadingData ? (
+            <ListSkeleton />
+          ) : (
+            // La `key` limpia los errores al cambiar de paso.
+            <Form key={isCreatingTenant ? 'new-tenant' : step} id={formId} onSubmit={handleSubmit}>
+              {renderStep()}
+            </Form>
+          )}
         </main>
 
         <ActionBar>
-          {step === 0 && showNewTenantForm ? (
-            <button type="button" onClick={handleCreateTenant} disabled={!newTenant.fullName || isCreatingTenant} className={`${btnPrimary} flex-1`}>
-              {isCreatingTenant ? 'Creando…' : 'Crear y seleccionar'}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={isLastStep ? handleSubmit : () => setStep(step + 1)}
-              disabled={isLastStep ? isSubmitting : !canProceed()}
-              className={`${btnPrimary} flex-1`}
-            >
-              {isLastStep ? (isSubmitting ? 'Creando…' : 'Crear contrato') : 'Continuar'}
-            </button>
-          )}
+          <button type="submit" form={formId} disabled={isBusy || isLoadingData} className={`${btnPrimary} flex-1`}>
+            {actionLabel}
+          </button>
         </ActionBar>
       </div>
     </ProtectedRoute>
@@ -289,130 +270,41 @@ export default function NewContractWizardPage() {
 
   function renderStep() {
     switch (step) {
-      case 0:
-        return showNewTenantForm ? renderNewTenant() : renderTenantPicker();
-      case 1:
+      case 'tenant':
+        return isCreatingTenant ? renderNewTenant() : renderTenantPicker();
+      case 'property':
         return (
           <>
             <FormSection
               footer={
-                selectedProperty?.status === 'OCUPADA' ? (
+                property?.status === 'OCUPADA' ? (
                   <span className="text-warning">Ya figura como ocupada. Verifica que no tenga otro contrato vigente.</span>
                 ) : undefined
               }
             >
               <SelectField
                 label="Propiedad"
-                value={form.propertyId}
+                name="propertyId"
+                value={propertyId}
                 onChange={handleSelectProperty}
                 placeholder="Elegir"
                 options={properties.map((p) => ({ value: p.id, label: p.status === 'OCUPADA' ? `${p.name} (ocupada)` : p.name }))}
+                required
               />
             </FormSection>
-            <FormSection title="Fechas" footer="Los pagos vencen ese día de cada mes.">
-              <TextField label="Inicio" type="date" value={form.startDate} onChange={(startDate) => setForm({ ...form, startDate })} />
-              <TextField
-                label="Duración"
-                type="number"
-                inputMode="numeric"
-                min="1"
-                suffix="meses"
-                value={form.durationMonths}
-                onChange={(durationMonths) => setForm({ ...form, durationMonths })}
-              />
-              <TextField
-                label="Día de pago"
-                type="number"
-                inputMode="numeric"
-                min="1"
-                max="31"
-                value={form.paymentDay}
-                onChange={(paymentDay) => setForm({ ...form, paymentDay })}
-              />
-            </FormSection>
+            {property && <KindFields {...fields} propertyType={property.propertyType} templates={fitting} />}
+            <PeriodFields {...fields} />
           </>
         );
-      case 2:
-        return (
-          <FormSection
-            footer={
-              selectedProperty &&
-              `El precio de lista de ${selectedProperty.name} es $${Number(selectedProperty.rentalPrice).toLocaleString('es-MX')}. Se creará un pago pendiente por la renta pactada en cada mes del contrato.`
-            }
-          >
-            <MoneyField label="Renta mensual" value={form.monthlyRent} onChange={(monthlyRent) => setForm({ ...form, monthlyRent })} />
-            <MoneyField label="Depósito" value={form.depositAmount} onChange={(depositAmount) => setForm({ ...form, depositAmount })} />
-            <SwitchField label="Agua incluida" checked={form.waterIncluded} onChange={(waterIncluded) => setForm({ ...form, waterIncluded })} />
-          </FormSection>
-        );
-      case 3:
-        return (
-          <FormSection
-            footer={
-              representatives.length === 0
-                ? 'No hay representantes activos. Agrégalos en Ajustes › Representantes.'
-                : 'Sin representante o sin plantilla el contrato se guarda, pero no se puede generar el PDF.'
-            }
-          >
-            <SelectField
-              label="Representante"
-              value={form.representativeId}
-              onChange={(representativeId) => setForm({ ...form, representativeId })}
-              placeholder="Sin asignar"
-              options={representatives.map((r) => ({ value: r.id, label: r.position ? `${r.fullName} — ${r.position}` : r.fullName }))}
-            />
-            <SelectField
-              label="Plantilla"
-              value={form.templateId}
-              onChange={(templateId) => setForm({ ...form, templateId })}
-              placeholder="Sin plantilla"
-              options={templates.map((t) => ({ value: t.id, label: t.name }))}
-            />
-          </FormSection>
-        );
-      case 4:
+      case 'inventory':
+        return <InventoryFields {...fields} />;
+      case 'amounts':
+        return <AmountFields {...fields} listPrice={property && formatMoney(property.rentalPrice)} />;
+      case 'conditions':
         return (
           <>
-            <FormSection>
-              <SwitchField
-                label="Renovación automática"
-                detail="Al terminar el plazo"
-                checked={form.autoRenewal}
-                onChange={(autoRenewal) => setForm({ ...form, autoRenewal })}
-              />
-              {selectedProperty?.propertyType === 'HOUSE' && (
-                <SwitchField
-                  label="Estacionamiento"
-                  detail="Asigna un cajón en el contrato"
-                  checked={form.hasParking}
-                  onChange={(hasParking) => setForm({ ...form, hasParking })}
-                />
-              )}
-            </FormSection>
-            <FormSection title="Penalizaciones">
-              <TextField
-                label="Por retraso"
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="0.1"
-                placeholder="0"
-                suffix="%"
-                value={form.latePaymentPercentage}
-                onChange={(latePaymentPercentage) => setForm({ ...form, latePaymentPercentage })}
-              />
-              <MoneyField label="Máximo por daños" value={form.maxDamageCharge} onChange={(maxDamageCharge) => setForm({ ...form, maxDamageCharge })} />
-            </FormSection>
-            <FormSection title="Devolución del depósito">
-              <TextAreaField
-                label="Política de devolución del depósito"
-                hideLabel
-                rows={3}
-                value={form.depositReturnDescription}
-                onChange={(depositReturnDescription) => setForm({ ...form, depositReturnDescription })}
-                placeholder="100% si se entrega en buen estado, 50% con daños menores, 0% con daños mayores."
-              />
-            </FormSection>
+            <RepresentativeField {...fields} representatives={representatives} />
+            <ConditionFields {...fields} propertyType={property?.propertyType} isDetailed={isDetailed} />
           </>
         );
       default:
@@ -436,8 +328,8 @@ export default function NewContractWizardPage() {
                 key={t.id}
                 label={t.fullName}
                 detail={t.phone || 'Sin teléfono'}
-                selected={form.tenantId === t.id}
-                onSelect={() => setForm((prev) => ({ ...prev, tenantId: t.id }))}
+                selected={tenantId === t.id}
+                onSelect={() => setTenantId(t.id)}
               />
             ))}
           </FormSection>
@@ -448,18 +340,21 @@ export default function NewContractWizardPage() {
 
   function renderNewTenant() {
     return (
-      <FormSection>
+      <FormSection footer="Para leer estos datos de la credencial, da de alta al inquilino desde Inquilinos.">
         <TextField
           label="Nombre"
+          name="fullName"
           placeholder="Nombre completo"
           value={newTenant.fullName}
           onChange={(fullName) => setNewTenant({ ...newTenant, fullName })}
           autoCapitalize="words"
           autoComplete="off"
+          required
         />
-        <PhoneField label="Teléfono" value={newTenant.phone ?? ''} onChange={(phone) => setNewTenant({ ...newTenant, phone })} />
+        <PhoneField label="Teléfono" name="phone" value={newTenant.phone ?? ''} onChange={(phone) => setNewTenant({ ...newTenant, phone })} required />
         <TextField
           label="Email"
+          name="email"
           type="email"
           placeholder="Opcional"
           value={newTenant.email ?? ''}
@@ -469,6 +364,7 @@ export default function NewContractWizardPage() {
         />
         <TextField
           label="INE o CURP"
+          name="idDocument"
           value={newTenant.idDocument ?? ''}
           onChange={(idDocument) => setNewTenant({ ...newTenant, idDocument })}
           autoCapitalize="characters"
@@ -479,31 +375,34 @@ export default function NewContractWizardPage() {
   }
 
   function renderReview() {
-    const pesos = (value: string) => `$${Number(value || 0).toLocaleString('es-MX')}`;
     return (
       <>
+        <LegalWarnings warnings={legalWarnings} />
         <FormSection>
-          <ValueRow label="Inquilino">{selectedTenant?.fullName ?? '—'}</ValueRow>
-          <ValueRow label="Propiedad">{selectedProperty?.name ?? '—'}</ValueRow>
+          <ValueRow label="Inquilino">{tenant?.fullName}</ValueRow>
+          <ValueRow label="Propiedad">{property?.name}</ValueRow>
+          <ValueRow label="Contrato">{template?.name}</ValueRow>
+          <ValueRow label="Representante">{representative?.fullName ?? 'Sin asignar'}</ValueRow>
         </FormSection>
         <FormSection title="Plazo">
-          <ValueRow label="Inicio">{formatDate(form.startDate)}</ValueRow>
-          <ValueRow label="Término">{formatDate(termEnd(form.startDate, Number(form.durationMonths)))}</ValueRow>
-          <ValueRow label="Duración">{form.durationMonths} meses</ValueRow>
-          <ValueRow label="Día de pago">{form.paymentDay} de cada mes</ValueRow>
+          <ValueRow label="Inicio">{formatDate(terms.startDate)}</ValueRow>
+          <ValueRow label="Término">{formatDate(termEnd(terms.startDate, Number(terms.durationMonths)))}</ValueRow>
+          <ValueRow label="Duración">{terms.durationMonths} meses</ValueRow>
+          <ValueRow label="Día de pago">{terms.paymentDay} de cada mes</ValueRow>
         </FormSection>
         <FormSection title="Montos">
-          <ValueRow label="Renta mensual">{pesos(form.monthlyRent)}</ValueRow>
-          <ValueRow label="Depósito">{pesos(form.depositAmount)}</ValueRow>
+          <ValueRow label="Renta mensual">{formatMoney(terms.monthlyRent)}</ValueRow>
+          {payload.furnitureRent ? <ValueRow label="De eso, muebles">{formatMoney(payload.furnitureRent)}</ValueRow> : null}
+          <ValueRow label="Depósito">{formatMoney(terms.depositAmount)}</ValueRow>
         </FormSection>
         <FormSection title="Condiciones">
-          <ValueRow label="Agua incluida">{form.waterIncluded ? 'Sí' : 'No'}</ValueRow>
-          {selectedProperty?.propertyType === 'HOUSE' && <ValueRow label="Estacionamiento">{form.hasParking ? '1 cajón' : 'No'}</ValueRow>}
-          <ValueRow label="Renovación automática">{form.autoRenewal ? 'Sí' : 'No'}</ValueRow>
-        </FormSection>
-        <FormSection title="Firma">
-          <ValueRow label="Representante">{selectedRepresentative?.fullName ?? 'Sin asignar'}</ValueRow>
-          <ValueRow label="Plantilla">{selectedTemplate?.name ?? 'Sin plantilla'}</ValueRow>
+          {payload.inventory && payload.inventory.length > 0 && (
+            <ValueRow label={terms.isFurnished ? 'Muebles' : 'Equipo'}>{payload.inventory.map(({ name }) => name).join(', ')}</ValueRow>
+          )}
+          <ValueRow label="Agua incluida">{terms.waterIncluded ? 'Sí' : 'No'}</ValueRow>
+          {property?.propertyType === 'HOUSE' && <ValueRow label="Estacionamiento">{terms.hasParking ? '1 cajón' : 'No'}</ValueRow>}
+          <ValueRow label="Renovación automática">{terms.autoRenewal ? 'Sí' : 'No'}</ValueRow>
+          <ValueRow label="Recargo por atraso">{terms.latePaymentPercentage ? `${terms.latePaymentPercentage}% mensual` : 'No'}</ValueRow>
         </FormSection>
       </>
     );

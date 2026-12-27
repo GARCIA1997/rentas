@@ -16,6 +16,7 @@
     "db:push": "prisma db push",
     "password-reset": "node src/db/createPasswordReset.js",
     "db:seed": "node src/db/seed.js",
+    "db:templates": "node src/db/updateTemplates.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
