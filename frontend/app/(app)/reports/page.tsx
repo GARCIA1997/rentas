@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { rentPaymentsApi, RentPayment } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
-import { DetailHeader } from '@/components/StitchHeader';
+import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
+import { ListSkeleton, SegmentedControl } from '@/components/ios/Controls';
+import { FormSection, SelectField, TextField } from '@/components/ios/Form';
 import { useToast } from '@/components/ToastProvider';
 
 export default function ReportsPage() {
@@ -109,187 +111,166 @@ export default function ReportsPage() {
   const money = (n: number) => `$${n.toLocaleString('es-MX')}`;
 
   const statusBadge: Record<string, string> = {
-    PENDING: 'bg-[#FEF3C7] text-[#B45309]',
-    PAID: 'bg-[#2D9E6B]/15 text-[#2D9E6B]',
-    OVERDUE: 'bg-[#C0392B]/15 text-[#C0392B]',
+    PENDING: 'bg-warning/12 text-warning',
+    PAID: 'bg-accent/15 text-accent',
+    OVERDUE: 'bg-danger/15 text-danger',
   };
   const statusLabels: Record<string, string> = { PENDING: 'Pendiente', PAID: 'Pagado', OVERDUE: 'Vencido' };
-  const kpi = 'bg-[#ffffff] p-3.5 rounded-lg border border-[#c3c6cf]/40 flex flex-col justify-between shadow-[0_1px_3px_rgba(23,58,95,0.05)]';
-  const sel = 'w-full h-10 px-3 bg-white border border-[#A7B0BB]/40 rounded-lg text-xs text-[#173A5F] focus:outline-none focus:border-[#173A5F]';
+  const kpi = 'bg-surface p-3.5 rounded-xl flex flex-col justify-between';
   const hasFilters = filters.tenant || filters.property || filters.status !== 'all' || filters.type !== 'all';
 
-  // Markup portado de Stitch: design/stitch/financial-reports.html
   return (
     <>
-      <DetailHeader
+      <NavigationBar
         title="Reportes financieros"
-        subtitle="Ingresos y cobranza en MXN"
         backHref="/settings"
-        actions={
-          <button
-            onClick={handleExportCSV}
-            disabled={isExporting}
-            aria-label="Descargar CSV"
-            className="p-1.5 rounded text-white hover:bg-[#002445] active:scale-95 transition-all disabled:opacity-50"
-            type="button"
-          >
-            <span className="material-symbols-outlined text-[22px]">{isExporting ? 'hourglass_top' : 'download'}</span>
-          </button>
-        }
+        actions={<BarButton icon={isExporting ? 'hourglass_top' : 'download'} label="Descargar CSV" onClick={handleExportCSV} disabled={isExporting} />}
       />
 
-      <main className="max-w-md sm:max-w-3xl mx-auto w-full px-4 pt-4 pb-24 sm:pb-8 space-y-4">
+      <main className="max-w-3xl mx-auto w-full px-4 pt-2 space-y-4">
         {isLoading ? (
-          <p className="text-xs text-[#73777f]">Cargando reportes...</p>
+          <ListSkeleton />
         ) : (
           <>
-            <section className="bg-[#ffffff] p-3 rounded-lg border border-[#c3c6cf]/40 shadow-sm flex items-center justify-between gap-2">
-              <div className="flex items-center space-x-1.5" role="tablist">
-                {(
-                  [
-                    ['month', 'Mes'],
-                    ['quarter', 'Trimestre'],
-                    ['year', 'Año'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setPeriod(key)}
-                    className={
-                      period === key
-                        ? 'bg-[#173a5f] text-[#ffffff] font-sans text-label-md px-3 py-1.5 rounded-lg font-semibold transition-all'
-                        : 'bg-[#f1eee5] text-[#43474e] font-sans text-label-md px-3 py-1.5 rounded-lg border border-[#c3c6cf]/30 hover:bg-[#e6e2d9] transition-all'
-                    }
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-1 bg-[#f7f3ea] px-2.5 py-1.5 rounded-lg border border-[#c3c6cf]/40 text-[#173a5f]">
-                <span className="font-sans text-label-sm font-semibold capitalize">
-                  {now.toLocaleDateString('es-MX', { month: 'short', year: 'numeric' }).replace('.', '')}
-                </span>
-              </div>
-            </section>
+            <SegmentedControl
+              segments={[
+                { value: 'month', label: 'Mes' },
+                { value: 'quarter', label: 'Trimestre' },
+                { value: 'year', label: 'Año' },
+              ]}
+              value={period}
+              onChange={setPeriod}
+              label="Periodo"
+            />
 
             <section className="grid grid-cols-2 gap-3">
               <div className={kpi}>
                 <div className="flex items-start justify-between">
-                  <span className="font-sans text-label-sm text-[#43474e] font-medium">Ingresos cobrados</span>
-                  <span className="material-symbols-outlined text-[#2D9E6B] text-[20px]">payments</span>
+                  <span className="font-sans text-label-sm text-subtle font-medium">Ingresos cobrados</span>
+                  <span className="material-symbols-outlined text-accent text-[20px]">payments</span>
                 </div>
                 <div className="mt-2">
-                  <span className="font-sans text-headline-sm font-bold text-[#173a5f] block tracking-tight">{money(collected)}</span>
-                  <span className="inline-flex items-center text-[10px] font-semibold text-[#2D9E6B] bg-[#2D9E6B]/15 px-1.5 py-0.5 rounded-full mt-1">
+                  <span className="font-sans text-headline-sm font-bold text-heading block tracking-tight">{money(collected)}</span>
+                  <span className="inline-flex items-center text-[11px] font-semibold text-accent bg-accent/15 px-1.5 py-0.5 rounded-full mt-1">
                     {rate}% de lo esperado
                   </span>
                 </div>
               </div>
               <div className={kpi}>
                 <div className="flex items-start justify-between">
-                  <span className="font-sans text-label-sm text-[#43474e] font-medium">Por cobrar</span>
-                  <span className="material-symbols-outlined text-[#D9822B] text-[20px]">schedule</span>
+                  <span className="font-sans text-label-sm text-subtle font-medium">Por cobrar</span>
+                  <span className="material-symbols-outlined text-warning text-[20px]">schedule</span>
                 </div>
                 <div className="mt-2">
-                  <span className="font-sans text-headline-sm font-bold text-[#173a5f] block tracking-tight">{money(pending)}</span>
-                  <span className="inline-flex items-center text-[10px] font-semibold text-[#D9822B] bg-[#D9822B]/15 px-1.5 py-0.5 rounded-full mt-1">
+                  <span className="font-sans text-headline-sm font-bold text-heading block tracking-tight">{money(pending)}</span>
+                  <span className="inline-flex items-center text-[11px] font-semibold text-warning bg-warning/15 px-1.5 py-0.5 rounded-full mt-1">
                     {pendingList.length} {pendingList.length === 1 ? 'pago' : 'pagos'}
                   </span>
                 </div>
               </div>
               <div className={kpi}>
                 <div className="flex items-start justify-between">
-                  <span className="font-sans text-label-sm text-[#43474e] font-medium">Vencido</span>
-                  <span className="material-symbols-outlined text-[#C0392B] text-[20px]">warning</span>
+                  <span className="font-sans text-label-sm text-subtle font-medium">Vencido</span>
+                  <span className="material-symbols-outlined text-danger text-[20px]">warning</span>
                 </div>
                 <div className="mt-2">
-                  <span className="font-sans text-headline-sm font-bold text-[#C0392B] block tracking-tight">{money(overdue)}</span>
-                  <span className="inline-flex items-center text-[10px] font-semibold text-[#C0392B] bg-[#C0392B]/15 px-1.5 py-0.5 rounded-full mt-1">
+                  <span className="font-sans text-headline-sm font-bold text-danger block tracking-tight">{money(overdue)}</span>
+                  <span className="inline-flex items-center text-[11px] font-semibold text-danger bg-danger/15 px-1.5 py-0.5 rounded-full mt-1">
                     {overdueTenants} {overdueTenants === 1 ? 'inquilino' : 'inquilinos'}
                   </span>
                 </div>
               </div>
               <div className={kpi}>
                 <div className="flex items-start justify-between">
-                  <span className="font-sans text-label-sm text-[#43474e] font-medium">Esperado</span>
-                  <span className="material-symbols-outlined text-[#173a5f] text-[20px]">account_balance</span>
+                  <span className="font-sans text-label-sm text-subtle font-medium">Esperado</span>
+                  <span className="material-symbols-outlined text-heading text-[20px]">account_balance</span>
                 </div>
                 <div className="mt-2">
-                  <span className="font-sans text-headline-sm font-bold text-[#173a5f] block tracking-tight">{money(totalDue)}</span>
-                  <span className="inline-flex items-center text-[10px] font-semibold text-[#173a5f] bg-[#173a5f]/10 px-1.5 py-0.5 rounded-full mt-1">
+                  <span className="font-sans text-headline-sm font-bold text-heading block tracking-tight">{money(totalDue)}</span>
+                  <span className="inline-flex items-center text-[11px] font-semibold text-heading bg-heading/10 px-1.5 py-0.5 rounded-full mt-1">
                     {inPeriod.length} {inPeriod.length === 1 ? 'pago' : 'pagos'} del periodo
                   </span>
                 </div>
               </div>
             </section>
 
-            <section className="bg-[#ffffff] p-4 rounded-lg border border-[#c3c6cf]/40 shadow-[0_1px_3px_rgba(23,58,95,0.05)]">
+            <section className="bg-surface p-4 rounded-xl">
               <div className="flex items-center justify-between mb-3">
                 <div>
-                  <h2 className="font-sans text-label-lg font-semibold text-[#173a5f]">Evolución de Ingresos</h2>
-                  <p className="font-sans text-body-sm text-[#73777f]">Últimos 6 meses (MXN)</p>
+                  <h2 className="font-sans text-label-lg font-semibold text-heading">Evolución de Ingresos</h2>
+                  <p className="font-sans text-body-sm text-muted">Últimos 6 meses (MXN)</p>
                 </div>
-                <span className="font-sans text-label-sm font-semibold text-[#2D9E6B] bg-[#2D9E6B]/10 px-2 py-0.5 rounded-full">{k(sixTotal)} Total</span>
+                <span className="font-sans text-label-sm font-semibold text-accent bg-accent/10 px-2 py-0.5 rounded-full">{k(sixTotal)} Total</span>
               </div>
-              <div className="h-40 flex items-end justify-between pt-6 pb-2 px-1 border-b border-[#ece8df] gap-2">
+              <div className="h-40 flex items-end justify-between pt-6 pb-2 px-1 border-b border-line gap-2">
                 {months.map((m, idx) => (
                   <div key={idx} className="flex-1 flex flex-col items-center h-full justify-end group">
-                    <span className="font-sans text-[9px] text-[#73777f] mb-1 font-medium">{k(m.total)}</span>
+                    <span className="font-sans text-[11px] text-muted mb-1 font-medium">{k(m.total)}</span>
                     <div
-                      className={`w-full rounded-t transition-colors ${idx === months.length - 1 ? 'bg-[#2D9E6B]' : 'bg-[#A7B0BB]/30 group-hover:bg-[#A7B0BB]'}`}
+                      className={`w-full rounded-t transition-colors ${idx === months.length - 1 ? 'bg-accent-fill' : 'bg-neutral/30 group-hover:bg-neutral'}`}
                       style={{ height: `${Math.max(2, (m.total / maxMonth) * 75)}%` }}
                     ></div>
-                    <span className="font-sans text-[10px] text-[#43474e] mt-2 font-medium capitalize">{m.label}</span>
+                    <span className="font-sans text-[11px] text-subtle mt-2 font-medium capitalize">{m.label}</span>
                   </div>
                 ))}
               </div>
             </section>
 
-            <section className="bg-[#ffffff] p-4 rounded-lg border border-[#c3c6cf]/40 space-y-3">
+            <FormSection title="Filtrar pagos">
+              <TextField label="Inquilino" placeholder="Todos" value={filters.tenant} onChange={(tenant) => setFilters({ ...filters, tenant })} />
+              <TextField label="Propiedad" placeholder="Todas" value={filters.property} onChange={(property) => setFilters({ ...filters, property })} />
+              <SelectField
+                label="Estado"
+                value={filters.status}
+                onChange={(status) => setFilters({ ...filters, status })}
+                options={[
+                  { value: 'all', label: 'Todos' },
+                  { value: 'PENDING', label: 'Pendiente' },
+                  { value: 'PAID', label: 'Pagado' },
+                  { value: 'OVERDUE', label: 'Vencido' },
+                ]}
+              />
+              <SelectField
+                label="Tipo"
+                value={filters.type}
+                onChange={(type) => setFilters({ ...filters, type })}
+                options={[
+                  { value: 'all', label: 'Todos' },
+                  { value: 'RENT', label: 'Renta' },
+                  { value: 'DEPOSIT', label: 'Depósito' },
+                  { value: 'EXTRA', label: 'Extra' },
+                ]}
+              />
+            </FormSection>
+
+            <section className="bg-surface p-4 rounded-xl space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="font-sans text-label-lg font-semibold text-[#173a5f]">Detalle de pagos</h2>
+                <h2 className="font-sans text-label-lg font-semibold text-heading">Detalle de pagos</h2>
                 {hasFilters && (
                   <button
                     onClick={() => setFilters({ tenant: '', property: '', status: 'all', type: 'all' })}
-                    className="text-[11px] font-semibold text-[#2D9E6B] hover:underline"
+                    className="min-h-11 px-2 text-[15px] font-semibold text-accent"
                     type="button"
                   >
                     Limpiar filtros
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <input placeholder="Inquilino..." value={filters.tenant} onChange={(e) => setFilters({ ...filters, tenant: e.target.value })} className={sel} />
-                <input placeholder="Propiedad..." value={filters.property} onChange={(e) => setFilters({ ...filters, property: e.target.value })} className={sel} />
-                <select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })} className={sel}>
-                  <option value="all">Todos los estados</option>
-                  <option value="PENDING">Pendiente</option>
-                  <option value="PAID">Pagado</option>
-                  <option value="OVERDUE">Vencido</option>
-                </select>
-                <select value={filters.type} onChange={(e) => setFilters({ ...filters, type: e.target.value })} className={sel}>
-                  <option value="all">Todos los tipos</option>
-                  <option value="RENT">Renta</option>
-                  <option value="DEPOSIT">Depósito</option>
-                  <option value="EXTRA">Extra</option>
-                </select>
-              </div>
               {inPeriod.length === 0 ? (
-                <p className="text-xs text-[#73777f] text-center py-6">No hay pagos en este periodo con los filtros seleccionados.</p>
+                <p className="text-xs text-muted text-center py-6">No hay pagos en este periodo con los filtros seleccionados.</p>
               ) : (
-                <div className="divide-y divide-[#ece8df]">
+                <div className="divide-y divide-line">
                   {inPeriod.map((p) => (
                     <div key={p.id} className="flex items-center justify-between py-2.5 gap-2">
                       <div className="min-w-0">
-                        <p className="text-[0.8125rem] font-semibold text-[#173a5f] truncate">{p.tenant?.fullName}</p>
-                        <p className="text-[0.6875rem] text-[#73777f] truncate">
+                        <p className="text-[0.8125rem] font-semibold text-heading truncate">{p.tenant?.fullName}</p>
+                        <p className="text-[12px] text-muted truncate">
                           {p.property?.name} · {formatDate(p.dueDate)}
                         </p>
                       </div>
                       <div className="text-right shrink-0">
-                        <p className="text-[0.8125rem] font-bold text-[#173a5f]">{money(Number(p.amountDue))}</p>
-                        <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold ${statusBadge[p.status]}`}>{statusLabels[p.status]}</span>
+                        <p className="text-[0.8125rem] font-bold text-heading">{money(Number(p.amountDue))}</p>
+                        <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${statusBadge[p.status]}`}>{statusLabels[p.status]}</span>
                       </div>
                     </div>
                   ))}

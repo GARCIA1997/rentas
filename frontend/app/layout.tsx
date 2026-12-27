@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Montserrat, Geist_Mono } from "next/font/google";
+import { Montserrat } from "next/font/google";
 import { AuthProvider } from "@/lib/authContext";
 import { ThemeProvider } from "@/lib/themeContext";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -17,14 +17,11 @@ const themeInitScript = `
 })();
 `;
 
+// Sólo para el logotipo; la interfaz usa la fuente del sistema.
 const montserrat = Montserrat({
   variable: "--font-montserrat",
   subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+  weight: "700",
 });
 
 export const metadata: Metadata = {
@@ -38,11 +35,15 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#173A5F",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f5f1e8" },
+    { media: "(prefers-color-scheme: dark)", color: "#0a0f16" },
+  ],
   viewportFit: "cover",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
+  // Android: el teclado encoge el contenido, así las barras de acción quedan a la vista.
+  interactiveWidget: "resizes-content",
 };
 
 export default function RootLayout({
@@ -53,18 +54,20 @@ export default function RootLayout({
   return (
     <html
       lang="es"
-      className={`${montserrat.variable} ${geistMono.variable} h-full antialiased`}
+      // El script de abajo pone la clase `dark` antes de hidratar, para que no parpadee.
+      suppressHydrationWarning
+      className={`${montserrat.variable} h-full antialiased`}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
-        {/* Íconos de los diseños de Stitch */}
+        {/* Íconos (Material Symbols) */}
         {/* eslint-disable-next-line @next/next/no-page-custom-font */}
         <link
           rel="stylesheet"
           href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=block"
         />
       </head>
-      <body className="min-h-full flex flex-col bg-[#F5F1E8] text-[#173A5F]">
+      <body className="min-h-full flex flex-col">
         <ThemeProvider>
           <ToastProvider>
             <ConfirmProvider>

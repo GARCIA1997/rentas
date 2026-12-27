@@ -84,16 +84,19 @@ rentas/
 │   │   │                            #   los reportes de mantenimiento de arriba, mismo
 │   │   │                            #   nombre por coincidencia de dominio
 │   │   ├── login/, register/        # fuera del route group, sin AppShell
-│   │   └── globals.css              # design tokens + utilidades de "glass" (ver Colorimetría)
+│   │   └── globals.css              # design tokens claro/oscuro + vidrio de las barras (ver Colorimetría)
 │   ├── components/                  # AppShell, Modal, TenantFormModal, ToastProvider, icons…
+│   │   ├── ios/                     # barra, campos y controles (ver Colorimetría)
 │   │   └── ReportConversation.tsx   # chat compartido tenant/admin (ver Reportes de mantenimiento)
 │   ├── lib/
 │   │   ├── api.ts                   # ÚNICO punto de contacto con el backend — todo tipado aquí
 │   │   ├── authContext.tsx          # User type vive aquí; login/logout/refresh
+│   │   ├── navigationStack.ts       # profundidad de pantallas, para que atrás haga pop
 │   │   ├── themeContext.tsx         # claro/oscuro/sistema, persistido en localStorage
 │   │   └── formatDate.ts
 │   ├── hooks/
 │   │   ├── useAuth.ts
+│   │   ├── useAppNavigation.ts      # goBack / finishTo
 │   │   └── usePushNotifications.ts  # registra el service worker, suscribe/desuscribe Web Push
 │   └── public/sw.js                 # service worker: push + notificationclick (deep-link)
 │
@@ -607,74 +610,50 @@ se dispare al importar `app` en los tests ni en el smoke test.
   (`NotificationLog` + `sendPushToUsers`), bajo `NotificationType.PAYMENT_REMINDER`
   (existía en el enum desde la migración inicial, sin conectar hasta ahora).
 
-## Colorimetría y sistema de diseño
+## Colorimetría y sistema de diseño (iOS 27)
 
-Tailwind v4 con configuración **en CSS**, no en `tailwind.config.js` (no existe ese archivo —
-todo vive en `frontend/app/globals.css` vía `@theme inline`). Tipografía: Geist Sans / Geist Mono
-(`next/font/google`), con fallback a SF Pro / system-ui para sensación nativa en iOS.
+Tailwind v4 configurado **en CSS** (`frontend/app/globals.css`, `@theme inline`); no existe
+`tailwind.config.js`. La interfaz usa la fuente del sistema (SF Pro en iPhone); Montserrat 700 se
+carga sólo para el logotipo. Identidad: navy `#173a5f` + verde sobre fondo crema.
 
-### Tokens semánticos (claro / oscuro vía clase `.dark` en `<html>`)
+### Tokens
 
-| Token | Claro | Oscuro | Uso |
-|---|---|---|---|
-| `--color-primary` | `#0d9488` (teal 600) | igual | Acento de marca, CTAs, links activos |
-| `--color-primary-pressed` | `#0f766e` | igual | Estado presionado |
-| `--color-canvas` | `#eef2f4` | `#0a0e14` | Fondo de página |
-| `--color-surface` | blanco 68% + blur | `#1c2433` 62% + blur | Cards ("glass") |
-| `--color-heading` | `#0f172a` (slate 900) | `#f1f5f9` (slate 100) | Texto principal |
-| `--color-muted` | `#64748b` (slate 500) | `#94a3b8` (slate 400) | Texto secundario |
+Toda la app pinta con tokens semánticos (`bg-canvas`, `bg-surface`, `bg-fill`, `border-line`,
+`text-heading`, `text-subtle`, `text-muted`, `text-accent`, `text-warning`, `text-danger`…).
+**Nunca escribir hex ni paletas de Tailwind (`emerald-600`) en un componente**: el modo oscuro
+consiste únicamente en redefinir las variables `--c-*` bajo `.dark`, y un color suelto se queda
+en claro. Era justo la razón por la que el tema oscuro no hacía nada antes.
 
-El tema se resuelve en `themeContext.tsx` con preferencia `light`/`dark`/`system`, persistida en
-`localStorage`, y aplica la clase `.dark` en `<html>` — todo Tailwind con prefijo `dark:` en el
-código funciona sobre esa clase.
+`accent`/`warning`/`danger` son colores de **texto**; para un fondo sólido con texto blanco van
+`accent-fill`/`warning-fill`/`danger-fill`. En oscuro el texto se aclara y el relleno no puede.
 
-### Estética "liquid glass" (iOS-like)
+### Componentes (`frontend/components/ios/`)
 
-Definida globalmente en `globals.css`, **no hay que repetirla por componente**:
-- `.bg-canvas`: fondo con 4 `radial-gradient` mesh (teal, índigo `#6366f1`, ámbar `#f59e0b`)
-  fijos al viewport (`background-attachment: fixed`) — así toda superficie opaca del app tiene
-  color detrás para que el blur de las cards encima se note.
-- `.bg-surface`: cualquier card se vuelve vidrio esmerilado real —
-  `backdrop-filter: blur(24px) saturate(1.8)`, borde interior sutil, sombra suave en capas,
-  gradiente de "highlight" superior. Se aplica poniendo la clase `bg-surface`, sin CSS extra.
-- `.glass-chrome`: variante más fuerte para elementos flotantes fijos (sidebar, tab bar, bottom
-  sheets) — blur más agresivo (`32px saturate(2)`).
-- `.bg-primary`: los botones sólidos llevan un sheen especular superior + sombra teñida del
-  color primario + animación de "press" (`scale(0.97)` + oscurecido al `:active`).
-- Radios de esquina más redondeados que el default de Tailwind (`--radius-2xl: 1.5rem`,
-  `--radius-3xl: 2rem`) — busca la sensación de iOS reciente, no Material.
+| Componente | Uso |
+|---|---|
+| `NavigationBar` | Barra de toda pantalla. `large` en las raíces de pestaña (el título colapsa al hacer scroll); `backHref` u `onBack` en las demás. `showAccount` pinta campana + avatar |
+| `BarButton` | Acciones de la barra; una sola con `isProminent` |
+| `Form.tsx` | `FormSection` + `TextField`, `MoneyField`, `PhoneField`, `SelectField`, `SwitchField`, `TextAreaField`, `ChoiceRow`, `ListRow`, `ValueRow`, `FormError` |
+| `Controls.tsx` | `SegmentedControl`, `FilterChips`, `SearchField`, `Switch`, `ListSkeleton`, `EmptyState` |
+| `ActionBar` | Acción principal fija al pie en pantallas de tarea (sin tab bar) |
+| `buttons.ts` | Clases de botón |
+| `../Modal` | Hoja: se arrastra para cerrar, la acción va arriba a la derecha (`action`) para quedar visible con el teclado abierto, y pide confirmar si ya se escribió algo |
 
-### Colores de estado (semánticos, usados con Tailwind directo, sin token custom)
+- **Los campos miden 17px a propósito**: con menos de 16px iOS hace zoom al enfocar. No volver a
+  `maximumScale: 1`, que lo tapaba quitándole el zoom al usuario.
+- **`backdrop-filter` en un contenedor atrapa a sus hijos `fixed`.** Por eso el vidrio de
+  `.nav-bar` va en `::before` y las hojas se montan con un portal en `body`.
 
-No hay un token de "success/warning/danger" — se usa la paleta de Tailwind directamente y
-consistentemente por significado en toda la app:
+### Navegación
 
-| Significado | Clases típicas | Dónde aparece |
-|---|---|---|
-| Éxito / pagado / activo | `emerald-50..900` | Badges de estado PAID/ACTIVE, resúmenes de renovación |
-| Advertencia / próximo a vencer | `amber-50..900` | Alertas de renovación, pagos próximos, avisos legales |
-| Peligro / vencido / cancelado | `red-50..900` | Pagos OVERDUE, contratos CANCELLED, confirmaciones destructivas |
-| Neutral / info | `slate` (vía `heading`/`muted`) | Todo lo demás |
-
-Patrón repetido: `bg-{color}-50 dark:bg-{color}-900/10` para el fondo de una card de alerta,
-`text-{color}-800 dark:text-{color}-400` para el texto, `border-{color}-200 dark:border-{color}-800`
-para el borde — mantiene contraste correcto en ambos temas sin condicionales en JS.
-
-### Mobile-first / AppShell
-
-`components/AppShell.tsx` decide entre dos layouts según viewport, no según JS de detección de
-dispositivo — es puro CSS responsive (`hidden sm:flex` / etc):
-- **Desktop (`≥ sm`)**: sidebar fija flotante (`glass-chrome`, esquinas redondeadas, inset del
-  borde de pantalla) con navegación completa.
-- **Mobile (`< sm`)**: top bar delgada + **bottom tab bar** fijo estilo iOS con blur, safe-area
-  insets para el home indicator de iPhone.
-
-Tabs difieren por rol: admin ve Inicio/Propiedades/Inquilinos/Contratos/Pagos/Más; inquilino ve
-Inicio/Perfil/Más (el portal es deliberadamente más chico).
-
-`components/Modal.tsx` es responsive por CSS: en mobile se comporta como bottom sheet
-(`animate-sheet-up`, `rounded-t-2xl`), en desktop como modal centrado — mismo componente, sin
-lógica duplicada.
+- **Pestañas** (`components/AppShell.tsx`): administrador Inicio/Propiedades/Inquilinos/Contratos/
+  Pagos, inquilino Inicio/Mi renta/Ajustes. Cinco es el máximo de iOS, por eso Ajustes del
+  administrador se abre desde el avatar. Tocar la pestaña activa sube al inicio. En `≥ sm` hay
+  sidebar.
+- Las pantallas de tarea (altas, renovación, chat) ocultan la tab bar.
+- **Regresar hace pop, no push.** Usar `useAppNavigation()`: `goBack(padre)` para volver y
+  `finishTo(href)` al terminar una tarea, para que el gesto de atrás no regrese al formulario ya
+  enviado. Nunca `router.push` para volver. `lib/navigationStack.ts` lleva la cuenta.
 
 ## CI/CD
 

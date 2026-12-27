@@ -1,6 +1,7 @@
 'use client';
 
-import { createContext, useCallback, useContext, useState, ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from 'react';
+import { btnDestructive, btnNeutral, btnPrimary } from './ios/buttons';
 
 export interface ConfirmOptions {
   title?: string;
@@ -40,39 +41,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   return (
     <ConfirmContext.Provider value={{ confirm }}>
       {children}
-      {pending && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center p-6">
-          <div className="absolute inset-0 bg-[#173A5F]/50" onClick={() => settle(false)} />
-          {/* Markup portado de Stitch: design/stitch/modal-confirm.html */}
-          <div className="bg-white relative w-full max-w-[342px] rounded-lg shadow-2xl border border-[#A7B0BB]/30 p-5 text-center animate-toast-in">
-            <div className={`mx-auto w-12 h-12 rounded-full flex items-center justify-center mb-3.5 ${pending.destructive ? 'bg-[#FEE2E2]' : 'bg-[#2D9E6B]/15'}`}>
-              <span className={`material-symbols-outlined text-[26px] ${pending.destructive ? 'text-[#DC2626]' : 'text-[#2D9E6B]'}`}>
-                {pending.destructive ? 'delete' : 'help'}
-              </span>
-            </div>
-            {pending.title && <h3 className="text-lg font-bold text-[#173A5F] tracking-tight mb-1.5">{pending.title}</h3>}
-            <p className="text-xs text-[#43474E] leading-relaxed mb-5 px-1 font-medium">{pending.message}</p>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => settle(false)}
-                className="h-10 px-3 bg-white text-[#173A5F] text-xs font-semibold rounded-lg border border-[#A7B0BB] hover:bg-[#F5F1E8]/60 active:scale-[0.98] transition-all flex items-center justify-center"
-              >
-                {pending.cancelLabel ?? 'Cancelar'}
-              </button>
-              <button
-                type="button"
-                onClick={() => settle(true)}
-                className={`h-10 px-3 text-white text-xs font-bold rounded-lg shadow-sm active:scale-[0.98] transition-all flex items-center justify-center ${
-                  pending.destructive ? 'bg-[#DC2626] hover:bg-red-700' : 'bg-[#2D9E6B] hover:bg-[#25855A]'
-                }`}
-              >
-                {pending.confirmLabel ?? 'Confirmar'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {pending && <Alert key={pending.message} options={pending} onSettle={settle} />}
     </ConfirmContext.Provider>
   );
 }
@@ -83,4 +52,66 @@ export function useConfirm() {
     throw new Error('useConfirm must be used within a ConfirmProvider');
   }
   return ctx.confirm;
+}
+
+/** Alerta de iOS: texto alineado a la izquierda y botones en cápsula. */
+function Alert({ options, onSettle }: { options: ConfirmOptions; onSettle: (result: boolean) => void }) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+
+  // El foco cae en Cancelar: un Enter accidental nunca confirma una acción destructiva.
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    cancelRef.current?.focus({ preventScroll: true });
+    return () => opener?.focus?.({ preventScroll: true });
+  }, []);
+
+  return (
+    <div
+      className="fixed inset-0 z-[80] flex items-center justify-center p-8"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' && e.key !== 'Tab') return;
+        // La hoja de abajo también escucha estas teclas en `document`: que no reaccione.
+        e.nativeEvent.stopImmediatePropagation();
+        if (e.key === 'Escape') {
+          onSettle(false);
+          return;
+        }
+        e.preventDefault();
+        const next = document.activeElement === cancelRef.current ? confirmRef.current : cancelRef.current;
+        next?.focus();
+      }}
+    >
+      <div className="absolute inset-0 bg-black/40 animate-fade-in" />
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="alert-title"
+        aria-describedby="alert-message"
+        className="glass relative w-full max-w-[20rem] rounded-[2rem] p-4 shadow-[var(--shadow-float)] animate-toast-in"
+      >
+        <div className="px-2 pt-2 pb-5">
+          <h3 id="alert-title" className="text-[17px] leading-[22px] font-semibold text-heading">
+            {options.title ?? '¿Continuar?'}
+          </h3>
+          <p id="alert-message" className="mt-1.5 text-[15px] leading-5 text-subtle">
+            {options.message}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button ref={cancelRef} type="button" onClick={() => onSettle(false)} className={`${btnNeutral} flex-1 whitespace-nowrap`}>
+            {options.cancelLabel ?? 'Cancelar'}
+          </button>
+          <button
+            ref={confirmRef}
+            type="button"
+            onClick={() => onSettle(true)}
+            className={`${options.destructive ? btnDestructive : btnPrimary} flex-1 whitespace-nowrap`}
+          >
+            {options.confirmLabel ?? 'Confirmar'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }

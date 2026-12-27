@@ -1,8 +1,6 @@
 'use client';
 
-// Markup portado de Stitch: design/stitch/payments.html ("Listado de Pagos").
 import { useEffect, useState, useCallback, useMemo } from 'react';
-import Link from 'next/link';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { PayPaymentModal } from '@/components/PayPaymentModal';
 import { useAuth } from '@/hooks/useAuth';
@@ -10,7 +8,10 @@ import { useToast } from '@/components/ToastProvider';
 import { useConfirm } from '@/components/ConfirmProvider';
 import { rentPaymentsApi, buildWhatsAppReminderUrl, shareReceiptOnWhatsApp, paymentTypeLabels, RentPayment } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
-import { MainHeader } from '@/components/StitchHeader';
+import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
+import { EmptyState, ListSkeleton, SearchField, SegmentedControl } from '@/components/ios/Controls';
+import { FormError } from '@/components/ios/Form';
+import { btnCompact, btnCompactPrimary } from '@/components/ios/buttons';
 
 type Segment = 'overdue' | 'upcoming' | 'paid';
 const money = (n: number | string) => `$${Number(n).toLocaleString('es-MX')}`;
@@ -127,235 +128,114 @@ export default function PaymentsPage() {
     ? source.filter((p) => `${p.tenant?.fullName ?? ''} ${p.property?.name ?? ''}`.toLowerCase().includes(q))
     : source;
 
-  const tabs: { key: Segment; label: string; count: number; badge: string }[] = [
-    { key: 'overdue', label: 'Vencidos', count: overdue.length, badge: 'bg-[#FEE2E2] text-[#DC2626]' },
-    { key: 'upcoming', label: 'Próximos', count: upcoming.length, badge: 'bg-[#2D9E6B] text-white' },
-    { key: 'paid', label: 'Pagados', count: paid.length, badge: 'bg-[#F5F1E8] text-[#173A5F]' },
+  const segments: { value: Segment; label: string; count: number }[] = [
+    { value: 'overdue', label: 'Vencidos', count: overdue.length },
+    { value: 'upcoming', label: 'Próximos', count: upcoming.length },
+    { value: 'paid', label: 'Pagados', count: paid.length },
   ];
 
   return (
     <ProtectedRoute requiredRole="ADMIN">
-      <MainHeader>
-        {/* Título de sección */}
-        <div className="mt-4 sm:mt-0">
-          <div className="flex items-center justify-between">
-            <h1 className="font-sans text-xl font-bold text-white tracking-tight">Gestión de Pagos</h1>
-            <span className="text-[11px] font-medium bg-white/10 text-white/90 px-2 py-0.5 rounded-[8px] border border-white/15">{monthStats.label}</span>
+      <NavigationBar
+        large
+        showAccount
+        title="Pagos"
+        actions={<BarButton icon="bar_chart" label="Reportes financieros" href="/reports" />}
+      >
+        <section aria-label={`Recaudación de ${monthStats.label}`} className="mb-3 rounded-xl bg-surface p-4">
+          <div className="flex items-baseline justify-between text-[13px] text-muted">
+            <span>Recaudado · {monthStats.label}</span>
+            <span className="tabular-nums">{monthStats.pct}%</span>
           </div>
+          <p className="mt-0.5 text-[28px] leading-[34px] font-bold tracking-tight text-heading tabular-nums">
+            {money(monthStats.collected)}
+            <span className="text-[15px] font-normal tracking-normal text-muted"> de {money(monthStats.expected)}</span>
+          </p>
+          <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-fill">
+            <div className="h-full rounded-full bg-accent-fill transition-[width] duration-500" style={{ width: `${monthStats.pct}%` }} />
+          </div>
+        </section>
+        <div className="space-y-3 pb-2">
+          <SearchField value={query} onChange={setQuery} placeholder="Inquilino o propiedad" />
+          <SegmentedControl segments={segments} value={segment} onChange={setSegment} label="Estado de los pagos" />
         </div>
-        {/* Métrica de Recaudación Mensual */}
-        <div className="mt-3.5 bg-white/10 border border-white/15 rounded-[8px] p-3">
-          <div className="flex justify-between items-baseline text-xs mb-1.5">
-            <span className="text-white/80 font-medium">Recaudación del mes</span>
-            <span className="font-sans font-bold text-white text-sm">
-              {money(monthStats.collected)} <span className="text-white/60 text-xs font-normal">/ {money(monthStats.expected)} MXN</span>
-            </span>
-          </div>
-          <div className="w-full bg-white/20 h-2 rounded-[8px] overflow-hidden flex">
-            <div className="bg-[#2D9E6B] h-full rounded-[8px] transition-all duration-500" style={{ width: `${monthStats.pct}%` }}></div>
-          </div>
-          <div className="flex justify-between items-center mt-2 text-[11px] text-white/70">
-            <span className="flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#2D9E6B]"></span> {monthStats.pct}% cubierto
-            </span>
-            <span className="text-white/90 font-medium">Faltan {money(Math.max(0, monthStats.expected - monthStats.collected))}</span>
-          </div>
-        </div>
-        {/* Buscador */}
-        <div className="mt-3.5 flex gap-2">
-          <div className="relative flex-1">
-            <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[#73777f] text-[18px]">search</span>
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="w-full bg-white text-[#173A5F] placeholder-[#A7B0BB] text-xs font-medium pl-9 pr-3 py-2.5 rounded-[8px] border-0 focus:ring-2 focus:ring-[#2D9E6B] shadow-none outline-none"
-              placeholder="Buscar por inquilino o propiedad..."
-              type="text"
-            />
-          </div>
-          <Link
-            href="/reports"
-            className="bg-[#2D9E6B] hover:opacity-90 active:scale-95 transition text-white px-3 py-2 rounded-[8px] flex items-center justify-center flex-shrink-0"
-            title="Reportes financieros"
-          >
-            <span className="material-symbols-outlined text-[19px]">tune</span>
-          </Link>
-        </div>
-      </MainHeader>
+      </NavigationBar>
 
-      <main className="flex-1 px-4 pt-4 pb-6 space-y-4 max-w-md sm:max-w-5xl mx-auto w-full">
-        {/* PESTAÑAS */}
-        <nav aria-label="Filtro de estados de pago" className="bg-white p-1 rounded-[8px] border border-[#E2E8F0] flex gap-1 shadow-none">
-          {tabs.map((t) =>
-            segment === t.key ? (
-              <button
-                key={t.key}
-                onClick={() => setSegment(t.key)}
-                className="flex-1 py-1.5 px-2 text-center text-xs font-bold rounded-[8px] bg-[#173A5F] text-white shadow-none flex items-center justify-center gap-1"
-              >
-                {t.label}
-                <span className="px-1.5 bg-[#2D9E6B] text-white font-bold rounded-[8px] text-[10px]">{t.count}</span>
-              </button>
-            ) : (
-              <button
-                key={t.key}
-                onClick={() => setSegment(t.key)}
-                className="flex-1 py-1.5 px-2 text-center text-xs font-medium rounded-[8px] text-[#173A5F] hover:bg-[#F5F1E8] transition-colors flex items-center justify-center gap-1"
-              >
-                {t.label}
-                <span className={`px-1.5 font-bold rounded-[8px] text-[10px] ${t.badge}`}>{t.count}</span>
-              </button>
-            )
-          )}
-        </nav>
-
-        {error && <div className="bg-[#FEE2E2] border border-[#FECACA] rounded-[8px] p-3 text-xs text-[#DC2626]">{error}</div>}
+      <main className="flex-1 w-full max-w-5xl mx-auto px-4 pt-2 space-y-4">
+        <FormError>{error}</FormError>
 
         {isLoading ? (
-          <p className="text-xs text-[#73777f]">Cargando pagos...</p>
+          <ListSkeleton />
         ) : list.length === 0 ? (
-          <div className="bg-white rounded-[8px] p-6 border border-[#E2E8F0] text-center text-xs text-[#73777f]">
-            {segment === 'overdue' ? 'Sin pagos vencidos.' : segment === 'upcoming' ? 'No hay pagos próximos.' : 'Aún no hay pagos registrados.'}
-          </div>
+          <EmptyState
+            icon={q ? 'search_off' : segment === 'overdue' ? 'task_alt' : 'payments'}
+            title={
+              q ? 'Sin resultados' : segment === 'overdue' ? 'Sin pagos vencidos' : segment === 'upcoming' ? 'No hay pagos próximos' : 'Aún no hay pagos registrados'
+            }
+          />
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <ul className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             {list.map((p) => {
               const isOverdue = p.status === 'OVERDUE';
               const isPaid = p.status === 'PAID';
               const remaining = Number(p.amountDue) - Number(p.amountPaid || 0);
-              const folio = p.paymentNumber ? `${p.paymentNumber}/${p.totalPaymentsInContract}` : p.paymentType ? paymentTypeLabels[p.paymentType] : '—';
+              const isPartial = !isPaid && Number(p.amountPaid) > 0;
+              const folio = p.paymentNumber ? `Pago ${p.paymentNumber} de ${p.totalPaymentsInContract}` : p.paymentType ? paymentTypeLabels[p.paymentType] : 'Pago';
               return (
-                <article
-                  key={p.id}
-                  className={`bg-white rounded-[8px] p-3.5 border shadow-none relative overflow-hidden ${isOverdue ? 'border-[#FECACA]' : 'border-[#E2E8F0]'}`}
-                >
-                  {isOverdue && <div className="absolute left-0 top-0 bottom-0 w-1 bg-[#DC2626]"></div>}
-                  <div className={`flex items-start justify-between gap-2 ${isOverdue ? 'pl-1' : ''}`}>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 mb-1">
-                        <span className="material-symbols-outlined text-[#173A5F] text-[16px]">apartment</span>
-                        <h3 className="font-sans font-bold text-sm text-[#173A5F] truncate">{p.property?.name ?? '—'}</h3>
-                      </div>
-                      <p className="text-xs text-[#73777f] flex items-center gap-1 font-medium">
-                        <span className="material-symbols-outlined text-[14px]">person</span>
-                        {p.tenant?.fullName ?? '—'}
-                      </p>
-                    </div>
+                <li key={p.id} className="rounded-xl bg-surface p-4">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h2 className="truncate text-[17px] leading-[22px] font-semibold text-heading">{p.tenant?.fullName ?? '—'}</h2>
+                    <span className="shrink-0 text-[17px] leading-[22px] font-semibold text-heading tabular-nums">{money(isPaid ? p.amountDue : remaining)}</span>
+                  </div>
+                  <p className="truncate text-[15px] leading-5 text-muted">
+                    {p.property?.name ?? '—'} · {folio}
+                  </p>
+                  <p className={`mt-1 text-[15px] leading-5 ${isPaid ? 'text-accent' : isOverdue ? 'text-danger' : 'text-subtle'}`}>
+                    {isPaid
+                      ? `Pagado el ${formatDate(p.paidDate ?? p.dueDate)}`
+                      : isOverdue
+                        ? `Venció hace ${daysSince(p.dueDate)} días`
+                        : `Vence el ${formatDate(p.dueDate)}`}
+                    {isPartial && ` · abonó ${money(p.amountPaid)}`}
+                  </p>
+
+                  <div className="mt-3 flex gap-2">
                     {isPaid ? (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-[8px] text-[10px] font-bold bg-[#DCFCE7] text-[#2D9E6B] border border-[#BBF7D0] shrink-0">
-                        <span className="material-symbols-outlined text-[12px] mr-0.5">check</span>
-                        Pagado ({formatDate(p.paidDate ?? p.dueDate)})
-                      </span>
-                    ) : isOverdue ? (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-[8px] text-[10px] font-bold bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] shrink-0">
-                        Vencido hace {daysSince(p.dueDate)} días
-                      </span>
+                      <>
+                        <button type="button" onClick={() => handleShareReceipt(p)} disabled={sharingId === p.id} className={`${btnCompact} flex-1`}>
+                          <span className="material-symbols-outlined text-[20px]">chat</span>
+                          {sharingId === p.id ? 'Enviando…' : 'Enviar recibo'}
+                        </button>
+                        <button type="button" onClick={() => handleDownloadReceipt(p)} aria-label="Descargar recibo" className={btnCompact}>
+                          <span className="material-symbols-outlined text-[20px]">download</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRevertPayment(p)}
+                          disabled={revertingId === p.id}
+                          aria-label="Revertir pago"
+                          className={btnCompact}
+                        >
+                          <span className="material-symbols-outlined text-[20px] text-warning">undo</span>
+                        </button>
+                      </>
                     ) : (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-[8px] text-[10px] font-semibold bg-[#FEF3C7] text-[#D97706] border border-[#FDE68A] shrink-0">
-                        Vence: {formatDate(p.dueDate)}
-                      </span>
+                      <>
+                        <button type="button" onClick={() => window.open(buildWhatsAppReminderUrl(p), '_blank')} className={`${btnCompact} flex-1`}>
+                          <span className="material-symbols-outlined text-[20px]">chat</span>
+                          Recordar
+                        </button>
+                        <button type="button" onClick={() => setPayTarget(p)} className={`${btnCompactPrimary} flex-1`}>
+                          Registrar pago
+                        </button>
+                      </>
                     )}
                   </div>
-
-                  <div className={`mt-3 pt-2.5 border-t border-[#F5F1E8] flex items-center justify-between ${isOverdue ? 'pl-1' : ''}`}>
-                    <div>
-                      <span className="text-[10px] text-[#73777f] uppercase font-semibold tracking-wider block">Pago</span>
-                      <span className="text-xs font-mono font-medium text-[#173A5F]">{folio}</span>
-                    </div>
-                    <div className="text-right">
-                      <span
-                        className={`text-[10px] uppercase font-semibold tracking-wider block ${
-                          isPaid ? 'text-[#2D9E6B]' : isOverdue ? 'text-[#DC2626]' : 'text-[#73777f]'
-                        }`}
-                      >
-                        {isPaid ? 'Liquidado' : Number(p.amountPaid) > 0 ? `Abonado ${money(p.amountPaid)}` : 'Monto renta'}
-                      </span>
-                      <span className={`font-sans text-base font-bold ${isPaid ? 'text-[#2D9E6B]' : isOverdue ? 'text-[#DC2626]' : 'text-[#173A5F]'}`}>
-                        {money(p.amountDue)} <span className="text-xs font-medium text-[#73777f]">MXN</span>
-                      </span>
-                    </div>
-                  </div>
-
-                  {isPaid ? (
-                    <div className="mt-3 pt-1 grid grid-cols-[auto_1fr_auto] gap-2">
-                      <button
-                        onClick={() => handleDownloadReceipt(p)}
-                        aria-label="Descargar recibo"
-                        className="py-2 px-3 rounded-[8px] border border-[#E2E8F0] bg-[#F5F1E8]/50 hover:bg-[#F5F1E8] text-[#173A5F] active:scale-95 transition text-xs font-medium flex items-center justify-center"
-                      >
-                        <span className="material-symbols-outlined text-[16px]">download</span>
-                      </button>
-                      <button
-                        onClick={() => handleShareReceipt(p)}
-                        disabled={sharingId === p.id}
-                        className="w-full py-2 px-3 rounded-[8px] border border-[#E2E8F0] bg-[#F5F1E8]/50 hover:bg-[#F5F1E8] text-[#173A5F] active:scale-95 transition text-xs font-medium flex items-center justify-center gap-1.5 disabled:opacity-50"
-                      >
-                        <span className="material-symbols-outlined text-[16px]">receipt_long</span>
-                        {sharingId === p.id ? 'Enviando...' : 'Enviar recibo'}
-                      </button>
-                      <button
-                        onClick={() => handleRevertPayment(p)}
-                        disabled={revertingId === p.id}
-                        aria-label="Revertir pago"
-                        title="Revertir pago"
-                        className="py-2 px-3 rounded-[8px] border border-[#E2E8F0] bg-white text-[#D97706] hover:bg-[#FEF3C7] active:scale-95 transition text-xs flex items-center justify-center disabled:opacity-50"
-                      >
-                        <span className="material-symbols-outlined text-[16px]">undo</span>
-                      </button>
-                    </div>
-                  ) : (
-                    <div className={`mt-3 grid grid-cols-2 gap-2 pt-1 ${isOverdue ? 'pl-1' : ''}`}>
-                      {isOverdue ? (
-                        <button
-                          onClick={() => window.open(buildWhatsAppReminderUrl(p), '_blank')}
-                          className="w-full py-2 px-2.5 rounded-[8px] border border-[#DC2626] bg-white text-[#DC2626] hover:bg-[#FEE2E2]/30 active:scale-95 transition text-xs font-semibold flex items-center justify-center gap-1.5"
-                        >
-                          <span className="material-symbols-outlined text-[16px]">campaign</span>
-                          Reclamar cobro
-                        </button>
-                      ) : (
-                        <button
-                          onClick={() => window.open(buildWhatsAppReminderUrl(p), '_blank')}
-                          className="w-full py-2 px-2.5 rounded-[8px] border border-[#A7B0BB]/60 bg-white text-[#173A5F] hover:bg-[#F5F1E8] active:scale-95 transition text-xs font-semibold flex items-center justify-center gap-1.5"
-                        >
-                          <span className="material-symbols-outlined text-[16px]">send</span>
-                          Recordatorio
-                        </button>
-                      )}
-                      <button
-                        onClick={() => setPayTarget(p)}
-                        className="w-full py-2 px-2.5 rounded-[8px] bg-[#2D9E6B] hover:opacity-95 text-white active:scale-95 transition text-xs font-bold flex items-center justify-center gap-1.5 shadow-none"
-                      >
-                        <span className="material-symbols-outlined text-[16px]">check_circle</span>
-                        Registrar pago{remaining < Number(p.amountDue) ? ` (${money(remaining)})` : ''}
-                      </button>
-                    </div>
-                  )}
-                </article>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
-
-        {/* BANNER DE REPORTES */}
-        <section className="bg-white rounded-[8px] p-3.5 border border-[#E2E8F0] flex items-center justify-between gap-3 shadow-none">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-[8px] bg-[#173A5F]/10 text-[#173A5F] flex items-center justify-center flex-shrink-0">
-              <span className="material-symbols-outlined text-[20px]">table_chart</span>
-            </div>
-            <div>
-              <h4 className="font-sans font-bold text-xs text-[#173A5F]">Reporte contable mensual</h4>
-              <p className="text-[11px] text-[#73777f]">Ingresos, por cobrar y exportación CSV</p>
-            </div>
-          </div>
-          <Link
-            href="/reports"
-            className="bg-[#173A5F] hover:bg-[#122c48] active:scale-95 transition text-white text-xs font-semibold px-2.5 py-1.5 rounded-[8px] flex items-center gap-1 flex-shrink-0"
-          >
-            <span className="material-symbols-outlined text-[15px]">download</span>
-            Exportar
-          </Link>
-        </section>
       </main>
 
       <PayPaymentModal payment={payTarget} isOpen={!!payTarget} onClose={() => setPayTarget(null)} onPaid={() => loadPayments({ silent: true })} />

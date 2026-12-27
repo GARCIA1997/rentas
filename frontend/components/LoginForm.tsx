@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
+import { FormError, FormSection, PhoneField, TextField } from '@/components/ios/Form';
+import { btnPrimary } from '@/components/ios/buttons';
 
 export function LoginForm() {
   const [phone, setPhone] = useState('');
@@ -28,40 +30,23 @@ export function LoginForm() {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <div>
-        <label className="block text-sm font-medium mb-2 text-[#173A5F]">Teléfono</label>
-        <input
-          type="tel"
-          value={phone}
-          onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
-          placeholder="5551234567"
-          maxLength={10}
-          required
-          className="w-full px-4 py-3 border border-line bg-white text-[#173A5F] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#173A5F]"
-        />
-      </div>
-
-      <div>
-        <label className="block text-sm font-medium mb-2 text-[#173A5F]">Contraseña</label>
-        <input
+    <form onSubmit={handleSubmit} className="space-y-5">
+      <FormSection>
+        <PhoneField label="Teléfono" autoComplete="username" value={phone} onChange={setPhone} enterKeyHint="next" required />
+        <TextField
+          label="Contraseña"
           type="password"
+          autoComplete="current-password"
+          placeholder="Requerida"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="••••••••"
+          onChange={setPassword}
+          enterKeyHint="go"
           required
-          className="w-full px-4 py-3 border border-line bg-white text-[#173A5F] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#173A5F]"
         />
-      </div>
-
-      {error && <div className="p-3 text-red-600 bg-red-50 rounded-lg text-sm">{error}</div>}
-
-      <button
-        type="submit"
-        disabled={isLoading}
-        className="w-full bg-accent text-white py-3 rounded-lg font-semibold hover:brightness-110 active:brightness-95 disabled:opacity-50"
-      >
-        {isLoading ? 'Iniciando sesión...' : 'Iniciar sesión'}
+      </FormSection>
+      <FormError>{error}</FormError>
+      <button type="submit" disabled={isLoading} className={`${btnPrimary} w-full`}>
+        {isLoading ? 'Iniciando sesión…' : 'Iniciar sesión'}
       </button>
     </form>
   );

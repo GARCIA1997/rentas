@@ -33,7 +33,7 @@ export function BrandLogo({
       ) : (
         <Isotipo className={`${iconH} w-auto`} />
       )}
-      <span className={`font-bold tracking-tight leading-none ${textSize} ${inkClass}`}>
+      <span className={`[font-family:var(--font-montserrat)] font-bold tracking-tight leading-none ${textSize} ${inkClass}`}>
         Ksar<span className="text-[#2D9E6B]">ed</span>
       </span>
     </span>

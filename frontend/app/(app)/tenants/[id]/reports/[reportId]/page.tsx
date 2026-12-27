@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { ReportConversation } from '@/components/ReportConversation';
+import { SegmentedControl } from '@/components/ios/Controls';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/components/ToastProvider';
 import { reportsApi, MaintenanceReport, MaintenanceReportStatus, maintenanceReportStatusLabels } from '@/lib/api';
@@ -67,31 +68,21 @@ export default function AdminReportDetailPage() {
   return (
     <ProtectedRoute requiredRole="ADMIN">
         {isLoading || !report ? (
-          <p className="p-4 text-xs text-[#73777f]">{isLoading ? 'Cargando...' : 'No se encontró el reporte.'}</p>
+          <p className="p-4 text-xs text-muted">{isLoading ? 'Cargando...' : 'No se encontró el reporte.'}</p>
         ) : (
           <ReportConversation
             report={report}
             viewerRole="ADMIN"
             onSend={handleSend}
             backHref={`/tenants/${tenantId}/profile`}
-            backLabel={report.tenant?.fullName ?? 'Perfil del inquilino'}
             headerExtra={
-              <div className="flex gap-2">
-                {STATUS_ORDER.map((status) => (
-                  <button
-                    key={status}
-                    onClick={() => handleStatusChange(status)}
-                    disabled={updatingStatus || report.status === status}
-                    className={`flex-1 font-sans text-label-sm font-semibold py-2 rounded-lg border transition-colors disabled:cursor-default ${
-                      report.status === status
-                        ? 'border-[#173a5f] bg-[#173a5f] text-white'
-                        : 'border-[#c3c6cf]/40 bg-white text-[#173a5f] hover:bg-[#f7f3ea] disabled:opacity-40'
-                    }`}
-                  >
-                    {maintenanceReportStatusLabels[status]}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                segments={STATUS_ORDER.map((status) => ({ value: status, label: maintenanceReportStatusLabels[status] }))}
+                value={report.status}
+                onChange={handleStatusChange}
+                label="Estatus del reporte"
+                disabled={updatingStatus}
+              />
             }
           />
         )}

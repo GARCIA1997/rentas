@@ -1,7 +1,8 @@
 'use client';
 
 import { FormEvent, useEffect, useState } from 'react';
-import { Modal, fieldLabel, fieldInput, btnSecondary, btnConfirm } from './Modal';
+import { Modal } from './Modal';
+import { FormError, FormSection, PhoneField, SelectField, TextAreaField, TextField, useFormId } from './ios/Form';
 import { useAuth } from '@/hooks/useAuth';
 import { tenantsApi, Tenant, TenantInput } from '@/lib/api';
 
@@ -29,6 +30,7 @@ export function TenantFormModal({
   onSaved: () => void;
 }) {
   const { token } = useAuth();
+  const formId = useFormId();
   const [form, setForm] = useState<TenantInput>(emptyForm);
   const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
@@ -74,125 +76,74 @@ export function TenantFormModal({
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={tenant ? 'Editar inquilino' : 'Nuevo inquilino'}>
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label className={fieldLabel}>Nombre completo</label>
-          <input
-            type="text"
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={tenant ? 'Editar inquilino' : 'Nuevo inquilino'}
+      action={{ label: isSaving ? 'Guardando…' : 'Guardar', formId, disabled: isSaving }}
+    >
+      <form id={formId} onSubmit={handleSubmit} className="space-y-6">
+        <FormError>{error}</FormError>
+
+        <FormSection>
+          <TextField
+            label="Nombre"
+            placeholder="Nombre completo"
             value={form.fullName}
-            onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+            onChange={(fullName) => setForm({ ...form, fullName })}
+            autoCapitalize="words"
+            autoComplete="off"
+            enterKeyHint="next"
             required
-            className={fieldInput}
           />
-        </div>
+          <PhoneField label="Teléfono" value={form.phone ?? ''} onChange={(phone) => setForm({ ...form, phone })} />
+          <TextField
+            label="Email"
+            type="email"
+            placeholder="Opcional"
+            value={form.email ?? ''}
+            onChange={(email) => setForm({ ...form, email })}
+            autoCapitalize="none"
+            autoComplete="off"
+          />
+          <SelectField
+            label="Estado"
+            value={form.status ?? 'ACTIVE'}
+            onChange={(v) => setForm({ ...form, status: v as TenantInput['status'] })}
+            options={[
+              { value: 'ACTIVE', label: 'Activo' },
+              { value: 'EVICTED', label: 'Desalojado' },
+              { value: 'MOVED_OUT', label: 'Mudanza' },
+            ]}
+          />
+        </FormSection>
 
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className={fieldLabel}>Teléfono</label>
-            <input
-              type="tel"
-              value={form.phone ?? ''}
-              onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })}
-              maxLength={10}
-              className={fieldInput}
-            />
-          </div>
-          <div>
-            <label className={fieldLabel}>Email</label>
-            <input
-              type="email"
-              value={form.email ?? ''}
-              onChange={(e) => setForm({ ...form, email: e.target.value })}
-              className={fieldInput}
-            />
-          </div>
-        </div>
-
-        <div>
-          <label className={fieldLabel}>Clave de elector</label>
-          <input
-            type="text"
+        <FormSection title="Identificación">
+          <TextField
+            label="CURP"
+            placeholder="18 caracteres"
+            value={form.curp ?? ''}
+            onChange={(v) => setForm({ ...form, curp: v.toUpperCase() })}
+            maxLength={18}
+            autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
+          />
+          <TextField
+            label="Clave de elector"
             value={form.idDocument ?? ''}
-            onChange={(e) => setForm({ ...form, idDocument: e.target.value.toUpperCase() })}
-            className={fieldInput}
+            onChange={(v) => setForm({ ...form, idDocument: v.toUpperCase() })}
+            autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
           />
-        </div>
+          <TextField label="Nacimiento" type="date" value={form.birthDate ?? ''} onChange={(birthDate) => setForm({ ...form, birthDate })} />
+          <TextAreaField label="Domicilio" value={form.address ?? ''} onChange={(address) => setForm({ ...form, address })} />
+        </FormSection>
 
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className={fieldLabel}>CURP</label>
-            <input
-              type="text"
-              value={form.curp ?? ''}
-              onChange={(e) => setForm({ ...form, curp: e.target.value.toUpperCase() })}
-              maxLength={18}
-              className={fieldInput}
-            />
-          </div>
-          <div>
-            <label className={fieldLabel}>Fecha de nacimiento</label>
-            <input
-              type="date"
-              value={form.birthDate ?? ''}
-              onChange={(e) => setForm({ ...form, birthDate: e.target.value })}
-              className={fieldInput}
-            />
-          </div>
-        </div>
-
-        <div>
-          <label className={fieldLabel}>Domicilio</label>
-          <textarea
-            value={form.address ?? ''}
-            onChange={(e) => setForm({ ...form, address: e.target.value })}
-            rows={2}
-            className={`${fieldInput} resize-none`}
-          />
-        </div>
-
-        <div>
-          <label className={fieldLabel}>Estado</label>
-          <select
-            value={form.status}
-            onChange={(e) => setForm({ ...form, status: e.target.value as TenantInput['status'] })}
-            className={fieldInput}
-          >
-            <option value="ACTIVE">Activo</option>
-            <option value="EVICTED">Desalojado</option>
-            <option value="MOVED_OUT">Mudanza</option>
-          </select>
-        </div>
-
-        <div>
-          <label className={fieldLabel}>Notas</label>
-          <textarea
-            value={form.notes ?? ''}
-            onChange={(e) => setForm({ ...form, notes: e.target.value })}
-            rows={3}
-            placeholder="Notas internas sobre este inquilino (no visibles para él)..."
-            className={`${fieldInput} resize-none`}
-          />
-        </div>
-
-        {error && <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">{error}</div>}
-
-        <div className="flex gap-3 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className={btnSecondary}
-          >
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            disabled={isSaving}
-            className={btnConfirm}
-          >
-            {isSaving ? 'Guardando...' : 'Guardar'}
-          </button>
-        </div>
+        <FormSection title="Notas internas" footer="El inquilino no las ve.">
+          <TextAreaField label="Notas internas" hideLabel rows={3} value={form.notes ?? ''} onChange={(notes) => setForm({ ...form, notes })} />
+        </FormSection>
       </form>
     </Modal>
   );

@@ -2,13 +2,15 @@
 
 import { useEffect, useState, FormEvent } from 'react';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
-import { Modal, fieldLabel, fieldInput, btnSecondary, btnConfirm } from '@/components/Modal';
-import { DetailHeader } from '@/components/StitchHeader';
+import { Modal } from '@/components/Modal';
+import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
+import { EmptyState, ListSkeleton } from '@/components/ios/Controls';
+import { FormError, FormSection, PhoneField, SwitchField, TextField, useFormId } from '@/components/ios/Form';
+import { btnDestructive } from '@/components/ios/buttons';
 import { useAuth } from '@/hooks/useAuth';
 import { representativesApi, Representative, RepresentativeInput } from '@/lib/api';
 import { useToast } from '@/components/ToastProvider';
 import { useConfirm } from '@/components/ConfirmProvider';
-import { Fab } from '@/components/Fab';
 
 const emptyForm: RepresentativeInput = {
   fullName: '',
@@ -24,6 +26,7 @@ export default function RepresentativesPage() {
   const { token } = useAuth();
   const { showToast } = useToast();
   const confirm = useConfirm();
+  const formId = useFormId();
   const [representatives, setRepresentatives] = useState<Representative[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -104,6 +107,7 @@ export default function RepresentativesPage() {
     if (!confirmed) return;
     try {
       await representativesApi.remove(id, token);
+      setIsModalOpen(false);
       await loadData();
       showToast('Representante eliminado.', 'success');
     } catch (err) {
@@ -111,188 +115,108 @@ export default function RepresentativesPage() {
     }
   };
 
-  // Markup portado de Stitch: design/stitch/representatives.html
   return (
     <ProtectedRoute requiredRole="ADMIN">
-      <DetailHeader title="Representantes legales" subtitle="Quiénes firman los contratos como arrendador" backHref="/settings" />
+      <NavigationBar
+        title="Representantes"
+        backHref="/settings"
+        actions={<BarButton isProminent icon="add" label="Nuevo representante" onClick={openCreateModal} />}
+      />
 
-      <main className="max-w-md sm:max-w-3xl mx-auto w-full px-4 pt-4 pb-28 sm:pb-8 flex flex-col gap-4">
-        <div className="bg-white border border-[#DDD9CF] rounded-lg p-3 flex items-start gap-3 shadow-sm">
-          <div className="w-7 h-7 rounded-lg bg-[#173A5F]/10 flex items-center justify-center text-[#173A5F] shrink-0 mt-0.5">
-            <span className="material-symbols-outlined text-[18px]">gavel</span>
-          </div>
-          <p className="text-[11px] leading-tight text-[#586270]">
-            Firman los contratos a título personal (no como empresa). El representante elegido figura en el proemio, las declaraciones y la firma de cada contrato.
-          </p>
-        </div>
-
-        {error && !isModalOpen && <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">{error}</div>}
+      <main className="w-full max-w-2xl mx-auto px-4 pt-2 space-y-6">
+        {!isModalOpen && <FormError>{error}</FormError>}
 
         {isLoading ? (
-          <p className="text-xs text-[#73777f]">Cargando...</p>
+          <ListSkeleton rows={2} />
         ) : representatives.length === 0 ? (
-          <div className="bg-white border border-[#DDD9CF] rounded-lg p-6 text-center">
-            <span className="material-symbols-outlined text-[36px] text-[#73777f]">badge</span>
-            <p className="text-xs text-[#586270] mt-1">No hay representantes registrados. Sin uno no se puede generar el PDF de un contrato.</p>
-          </div>
+          <EmptyState icon="badge" title="Sin representantes">Agrega al menos uno: sin él no se puede generar el PDF de un contrato.</EmptyState>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <FormSection footer="Firman los contratos como arrendador, a título personal. El elegido aparece en el proemio, las declaraciones y la firma.">
             {representatives.map((rep) => (
-              <div key={rep.id} className="bg-white border border-[#DDD9CF] rounded-lg p-4 shadow-sm hover:border-[#173A5F]/30 transition-colors">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className={`w-10 h-10 rounded-lg text-white flex items-center justify-center font-bold text-sm shrink-0 ${rep.isActive ? 'bg-[#173A5F]' : 'bg-[#A7B0BB]'}`}>
-                      {rep.fullName
-                        .split(/\s+/)
-                        .slice(0, 2)
-                        .map((w) => w[0])
-                        .join('')
-                        .toUpperCase()}
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <h2 className="text-sm font-bold text-[#173A5F] leading-tight truncate">{rep.fullName}</h2>
-                      <span className="text-[11px] text-[#586270] font-medium truncate">{rep.position || 'Sin cargo'}</span>
-                    </div>
-                  </div>
-                  {rep.isActive ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#2D9E6B]/15 text-[#2D9E6B] border border-[#2D9E6B]/30 shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#2D9E6B]"></span>
-                      Activo
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#A7B0BB]/20 text-[#586270] border border-[#A7B0BB]/30 shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#A7B0BB]"></span>
-                      Inactivo
-                    </span>
-                  )}
-                </div>
-                <div className="mt-3 pt-3 border-t border-[#DDD9CF]/60 grid grid-cols-1 gap-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[#73777f] font-medium">Identificación:</span>
-                    <span className="font-semibold text-[#173A5F] tracking-wide select-all font-mono truncate">{rep.idDocument || '—'}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[#73777f] font-medium">Teléfono:</span>
-                    <span className="font-semibold text-[#173A5F] select-all">{rep.phone || '—'}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[#73777f] font-medium">Correo:</span>
-                    <span className="font-medium text-[#586270] truncate">{rep.email || '—'}</span>
-                  </div>
-                </div>
-                <div className="mt-3.5 pt-2.5 border-t border-[#DDD9CF]/40 flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(rep)}
-                    aria-label={`Editar ${rep.fullName}`}
-                    className="h-8 px-2.5 bg-white border border-[#DDD9CF] text-[#173A5F] hover:bg-[#F5F1E8] active:scale-95 transition-all rounded-lg text-xs font-semibold flex items-center gap-1 shadow-sm"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">edit</span>
-                    <span>Editar</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(rep.id)}
-                    aria-label={`Eliminar ${rep.fullName}`}
-                    className="h-8 w-8 bg-white border border-[#C0392B]/40 text-[#C0392B] hover:bg-red-50 active:scale-95 transition-all rounded-lg flex items-center justify-center"
-                  >
-                    <span className="material-symbols-outlined text-[18px]">delete</span>
-                  </button>
-                </div>
-              </div>
+              <button
+                key={rep.id}
+                type="button"
+                onClick={() => openEditModal(rep)}
+                className="flex w-full items-center gap-3 px-4 py-3 text-left active:bg-fill transition-colors"
+              >
+                <span
+                  className={`h-11 w-11 shrink-0 rounded-full text-white flex items-center justify-center text-[15px] font-semibold ${rep.isActive ? 'bg-primary' : 'bg-neutral'}`}
+                >
+                  {rep.fullName
+                    .split(/\s+/)
+                    .slice(0, 2)
+                    .map((w) => w[0])
+                    .join('')
+                    .toUpperCase()}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[17px] leading-[22px] font-semibold text-heading">{rep.fullName}</span>
+                  <span className="block truncate text-[15px] leading-5 text-muted">{[rep.position, rep.phone].filter(Boolean).join(' · ') || 'Sin cargo'}</span>
+                </span>
+                {!rep.isActive && <span className="text-[15px] text-muted">Inactivo</span>}
+                <span className="material-symbols-outlined text-[20px] text-muted">chevron_right</span>
+              </button>
             ))}
-          </div>
+          </FormSection>
         )}
       </main>
 
-      <Fab icon="person_add" label="Nuevo representante" onClick={openCreateModal} />
-
       <Modal
-          isOpen={isModalOpen}
-          onClose={() => setIsModalOpen(false)}
-          title={editingId ? 'Editar representante' : 'Nuevo representante'}
-        >
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className={fieldLabel}>Nombre completo</label>
-              <input
-                type="text"
-                value={form.fullName}
-                onChange={(e) => setForm({ ...form, fullName: e.target.value })}
-                required
-                className={fieldInput}
-              />
-            </div>
-
-            <div>
-              <label className={fieldLabel}>Cargo</label>
-              <input
-                type="text"
-                placeholder="Ej: Administrador"
-                value={form.position ?? ''}
-                onChange={(e) => setForm({ ...form, position: e.target.value })}
-                className={fieldInput}
-              />
-            </div>
-
-            <div>
-              <label className={fieldLabel}>Identificación (INE/CURP)</label>
-              <input
-                type="text"
-                value={form.idDocument ?? ''}
-                onChange={(e) => setForm({ ...form, idDocument: e.target.value })}
-                className={fieldInput}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className={fieldLabel}>Teléfono</label>
-                <input
-                  type="tel"
-                  value={form.phone ?? ''}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })}
-                  maxLength={10}
-                  className={fieldInput}
-                />
-              </div>
-              <div>
-                <label className={fieldLabel}>Email</label>
-                <input
-                  type="email"
-                  value={form.email ?? ''}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  className={fieldInput}
-                />
-              </div>
-            </div>
-
-            <label className="flex items-center gap-2 text-sm text-[#173A5F]">
-              <input
-                type="checkbox"
-                checked={form.isActive}
-                onChange={(e) => setForm({ ...form, isActive: e.target.checked })}
-                className="w-4 h-4 accent-[#2D9E6B]"
-              />
-              Activo (disponible para elegir en nuevos contratos)
-            </label>
-
-            {error && <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">{error}</div>}
-
-            <div className="flex gap-3 pt-2">
-              <button type="button" onClick={() => setIsModalOpen(false)} className={btnSecondary}>
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={isSaving}
-                className={btnConfirm}
-              >
-                {isSaving ? 'Guardando...' : 'Guardar'}
-              </button>
-            </div>
-          </form>
-        </Modal>
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        title={editingId ? 'Editar representante' : 'Nuevo representante'}
+        action={{ label: isSaving ? 'Guardando…' : 'Guardar', formId, disabled: isSaving }}
+      >
+        <form id={formId} onSubmit={handleSubmit} className="space-y-6">
+          <FormError>{error}</FormError>
+          <FormSection>
+            <TextField
+              label="Nombre"
+              placeholder="Nombre completo"
+              value={form.fullName}
+              onChange={(fullName) => setForm({ ...form, fullName })}
+              autoCapitalize="words"
+              autoComplete="off"
+              enterKeyHint="next"
+              required
+            />
+            <TextField label="Cargo" placeholder="Administrador" value={form.position ?? ''} onChange={(position) => setForm({ ...form, position })} />
+            <TextField
+              label="INE o CURP"
+              value={form.idDocument ?? ''}
+              onChange={(idDocument) => setForm({ ...form, idDocument })}
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+          </FormSection>
+          <FormSection title="Contacto">
+            <PhoneField label="Teléfono" value={form.phone ?? ''} onChange={(phone) => setForm({ ...form, phone })} />
+            <TextField
+              label="Email"
+              type="email"
+              placeholder="Opcional"
+              value={form.email ?? ''}
+              onChange={(email) => setForm({ ...form, email })}
+              autoCapitalize="none"
+              autoComplete="off"
+            />
+          </FormSection>
+          <FormSection>
+            <SwitchField
+              label="Activo"
+              detail="Disponible para elegir en contratos nuevos"
+              checked={form.isActive ?? true}
+              onChange={(isActive) => setForm({ ...form, isActive })}
+            />
+          </FormSection>
+          {editingId && (
+            <button type="button" onClick={() => handleDelete(editingId)} className={`${btnDestructive} w-full`}>
+              Eliminar representante
+            </button>
+          )}
+        </form>
+      </Modal>
     </ProtectedRoute>
   );
 }

@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { useAuth } from '@/hooks/useAuth';
 import {
@@ -17,10 +16,15 @@ import {
   ContractTemplateSummary,
 } from '@/lib/api';
 import { useToast } from '@/components/ToastProvider';
+import { useAppNavigation } from '@/hooks/useAppNavigation';
+import { NavigationBar } from '@/components/ios/NavigationBar';
+import { ActionBar } from '@/components/ios/ActionBar';
+import { EmptyState, ListSkeleton, SearchField } from '@/components/ios/Controls';
+import { ChoiceRow, FormError, FormSection, ListRow, MoneyField, PhoneField, SelectField, SwitchField, TextAreaField, TextField, ValueRow } from '@/components/ios/Form';
+import { btnNeutral, btnPrimary } from '@/components/ios/buttons';
+import { formatDate } from '@/lib/formatDate';
 
 const STEP_LABELS = ['Inquilino', 'Propiedad y fechas', 'Renta y depósito', 'Firma y plantilla', 'Condiciones', 'Revisión'];
-// Etiquetas cortas del stepper horizontal de Stitch (contract-wizard.html).
-const STEP_SHORT = ['Inquilino', 'Inmueble', 'Renta', 'Firma', 'Cláusulas', 'Revisión'];
 
 interface WizardState {
   tenantId: string;
@@ -60,13 +64,9 @@ const emptyState: WizardState = {
 
 const emptyTenantForm: TenantInput = { fullName: '', phone: '', email: '', idDocument: '', status: 'ACTIVE' };
 
-const inputClass =
-  'w-full text-sm text-[#173A5F] placeholder-[#A7B0BB] bg-white border border-[#A7B0BB]/40 rounded-lg px-3 py-2.5 focus:outline-none focus:border-[#173A5F] focus:ring-1 focus:ring-[#173A5F] transition-all';
-const labelClass = 'block text-xs font-bold text-[#173A5F] mb-1.5';
-
 export default function NewContractWizardPage() {
   const { token } = useAuth();
-  const router = useRouter();
+  const { goBack, finishTo } = useAppNavigation();
   const { showToast } = useToast();
 
   const [step, setStep] = useState(0);
@@ -200,7 +200,7 @@ export default function NewContractWizardPage() {
     setIsGeneratingPdf(true);
     try {
       await contractsApi.generatePdf(createdContractId, token);
-      router.push('/contracts');
+      finishTo(`/contracts/${createdContractId}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Error al generar el PDF', 'error');
     } finally {
@@ -208,498 +208,305 @@ export default function NewContractWizardPage() {
     }
   };
 
-  // ---- Success screen ----
+  const handleBack = () => {
+    if (showNewTenantForm) setShowNewTenantForm(false);
+    else if (step > 0) setStep(step - 1);
+    else goBack('/contracts');
+  };
+
   if (createdContractId) {
     return (
       <ProtectedRoute requiredRole="ADMIN">
-        <div className="max-w-md mx-auto text-center px-4 py-16">
-          <div className="w-16 h-16 rounded-full bg-[#2D9E6B]/15 flex items-center justify-center mx-auto mb-4">
-            <span className="material-symbols-outlined fill text-[#2D9E6B] text-[40px]">task_alt</span>
-          </div>
-          <h1 className="text-2xl font-bold text-[#173A5F] mb-2">Contrato creado</h1>
-          <p className="text-[#586270] mb-8">
-            Se generó el calendario completo de pagos mensuales para este contrato. Ya puedes generar el PDF para
-            imprimir y firmar.
+        <main className="flex min-h-[100dvh] flex-col items-center justify-center px-4 text-center">
+          <span className="material-symbols-outlined fill text-accent text-[72px]">check_circle</span>
+          <h1 className="mt-4 text-[28px] leading-[34px] font-bold text-heading">Contrato creado</h1>
+          <p className="mt-2 max-w-sm text-[17px] leading-[22px] text-muted">
+            {form.templateId ? 'Genera el PDF para imprimirlo y firmarlo.' : 'Para generar el PDF, elige una plantilla desde el detalle.'}
           </p>
-          <div className="flex flex-col gap-3">
-            <button
-              onClick={handleGeneratePdfNow}
-              disabled={isGeneratingPdf || !form.templateId}
-              className="bg-[#2D9E6B] hover:bg-[#25855a] text-white py-3 rounded-lg text-sm font-medium disabled:opacity-50"
-            >
-              {isGeneratingPdf ? 'Generando...' : 'Generar PDF ahora'}
-            </button>
-            <button
-              onClick={() => router.push('/contracts')}
-              className="text-[#586270] py-3 rounded-lg text-sm font-medium hover:bg-white"
-            >
-              Ir a Contratos
+          <div className="mt-8 flex w-full max-w-sm flex-col gap-3">
+            {form.templateId && (
+              <button type="button" onClick={handleGeneratePdfNow} disabled={isGeneratingPdf} className={btnPrimary}>
+                {isGeneratingPdf ? 'Generando…' : 'Generar PDF'}
+              </button>
+            )}
+            <button type="button" onClick={() => finishTo(`/contracts/${createdContractId}`)} className={btnNeutral}>
+              Ver contrato
             </button>
           </div>
-        </div>
+        </main>
       </ProtectedRoute>
     );
   }
 
-  if (isLoadingData) {
-    return (
-      <ProtectedRoute requiredRole="ADMIN">
-        <p className="p-4 text-xs text-[#73777f]">Cargando...</p>
-      </ProtectedRoute>
-    );
-  }
+  const isLastStep = step === STEP_LABELS.length - 1;
 
   return (
     <ProtectedRoute requiredRole="ADMIN">
-      {/* Markup portado de Stitch: design/stitch/contract-wizard.html (pantalla de tarea, sin tab bar) */}
-      <div className="min-h-[100dvh] flex flex-col bg-[#fdf9f0]">
-        <header className="bg-[#173a5f] text-[#ffffff] w-full sticky top-0 z-30 border-b border-[#002445] pt-[env(safe-area-inset-top)]">
-          <div className="max-w-xl mx-auto flex items-center gap-3 px-4 py-3 h-14">
-            <button
-              aria-label="Regresar"
-              type="button"
-              onClick={() => (step === 0 ? router.push('/contracts') : setStep(step - 1))}
-              className="text-[#ffffff] p-1.5 rounded-lg hover:bg-[#002445] transition-opacity active:opacity-90 flex items-center justify-center"
-            >
-              <span className="material-symbols-outlined">arrow_back</span>
-            </button>
-            <div>
-              <h1 className="text-headline-sm font-sans text-[#ffffff] leading-tight font-semibold tracking-tight">Nuevo contrato</h1>
-              <p className="text-label-sm font-sans text-[#85a4cf] font-medium">
-                Paso {step + 1} de {STEP_LABELS.length}: {STEP_LABELS[step]}
-              </p>
-            </div>
-          </div>
-        </header>
-
-        <nav aria-label="Progreso del contrato" className="bg-[#ffffff] border-b border-[#e6e2d9] px-2 py-3.5">
-          <div className="max-w-xl mx-auto flex items-center justify-between">
-            {STEP_SHORT.map((label, i) => {
-              const done = i < step;
-              const active = i === step;
-              return (
-                <div key={label} className="flex flex-col items-center flex-1 min-w-0">
-                  <div className="flex items-center w-full">
-                    <span className={`w-full h-0.5 ${i === 0 ? 'bg-transparent' : i <= step ? 'bg-[#2D9E6B]' : 'bg-[#c3c6cf]'}`}></span>
-                    {done ? (
-                      <div className="w-6 h-6 rounded-full bg-[#2D9E6B] text-[#ffffff] flex items-center justify-center shrink-0 ring-2 ring-[#8cf8bd]">
-                        <span className="material-symbols-outlined text-[15px]">check</span>
-                      </div>
-                    ) : active ? (
-                      <div className="w-6 h-6 rounded-full bg-[#173a5f] text-[#ffffff] flex items-center justify-center text-label-sm font-sans font-bold shrink-0 ring-4 ring-[#d3e4ff]">
-                        {i + 1}
-                      </div>
-                    ) : (
-                      <div className="w-6 h-6 rounded-full bg-[#ece8df] border border-[#c3c6cf] text-[#43474e] flex items-center justify-center text-label-sm font-sans shrink-0">
-                        {i + 1}
-                      </div>
-                    )}
-                    <span className={`w-full h-0.5 ${i === STEP_SHORT.length - 1 ? 'bg-transparent' : i < step ? 'bg-[#2D9E6B]' : 'bg-[#c3c6cf]'}`}></span>
-                  </div>
-                  <span
-                    className={`text-[10px] font-sans mt-1 tracking-tight truncate max-w-full ${
-                      done ? 'font-medium text-[#2D9E6B]' : active ? 'font-bold text-[#173a5f]' : 'font-medium text-[#73777f]'
-                    }`}
-                  >
-                    {label}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </nav>
-
-        <main className="flex-1 w-full max-w-xl mx-auto px-4 py-4">
-        <h2 className="text-sm font-bold text-[#173A5F] mb-3 flex items-center gap-2">
-          <span className="material-symbols-outlined text-[#2D9E6B] text-[20px]">history_edu</span>
-          {STEP_LABELS[step]}
-        </h2>
-
-        <div className="bg-white rounded-[8px] border border-[#DDD9CF] shadow-[0_1px_3px_rgba(23,58,95,0.04)] p-4 space-y-4">
-          {/* Step 0: Tenant */}
-          {step === 0 && (
-            <>
-              {!showNewTenantForm ? (
-                <>
-                  <input
-                    type="text"
-                    placeholder="Buscar por nombre o teléfono..."
-                    value={tenantSearch}
-                    onChange={(e) => setTenantSearch(e.target.value)}
-                    className={inputClass}
-                  />
-                  <div className="max-h-72 overflow-y-auto -mx-1 px-1 space-y-2">
-                    {filteredTenants.length === 0 ? (
-                      <p className="text-[#586270] text-sm py-4 text-center">Sin resultados.</p>
-                    ) : (
-                      filteredTenants.map((tenant) => (
-                        <button
-                          key={tenant.id}
-                          onClick={() => setForm((prev) => ({ ...prev, tenantId: tenant.id }))}
-                          className={`w-full text-left px-4 py-3 rounded-lg border transition-colors ${
-                            form.tenantId === tenant.id
-                              ? 'border-[#2D9E6B] bg-[#2D9E6B]/10'
-                              : 'border-[#A7B0BB]/30 hover:bg-[#F5F1E8]'
-                          }`}
-                        >
-                          <p className="text-[#173A5F] font-medium text-sm">{tenant.fullName}</p>
-                          <p className="text-[#586270] text-xs">{tenant.phone || 'Sin teléfono'}</p>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                  <button
-                    onClick={() => setShowNewTenantForm(true)}
-                    className="w-full text-[#2D9E6B] text-sm font-medium py-2.5 rounded-lg border border-dashed border-[#2D9E6B]/40 hover:bg-[#2D9E6B]/5"
-                  >
-                    + Crear inquilino nuevo
-                  </button>
-                </>
-              ) : (
-                <>
-                  <div>
-                    <label className={labelClass}>Nombre completo</label>
-                    <input
-                      type="text"
-                      value={newTenant.fullName}
-                      onChange={(e) => setNewTenant({ ...newTenant, fullName: e.target.value })}
-                      className={inputClass}
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className={labelClass}>Teléfono</label>
-                      <input
-                        type="tel"
-                        value={newTenant.phone ?? ''}
-                        onChange={(e) => setNewTenant({ ...newTenant, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })}
-                        maxLength={10}
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className={labelClass}>Email</label>
-                      <input
-                        type="email"
-                        value={newTenant.email ?? ''}
-                        onChange={(e) => setNewTenant({ ...newTenant, email: e.target.value })}
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className={labelClass}>Identificación (INE/CURP)</label>
-                    <input
-                      type="text"
-                      value={newTenant.idDocument ?? ''}
-                      onChange={(e) => setNewTenant({ ...newTenant, idDocument: e.target.value })}
-                      className={inputClass}
-                    />
-                  </div>
-                  {error && <p className="text-red-600 text-sm">{error}</p>}
-                  <div className="flex gap-3">
-                    <button
-                      onClick={() => setShowNewTenantForm(false)}
-                      className="flex-1 py-2.5 rounded-lg text-sm font-medium text-[#586270] hover:bg-[#F5F1E8]"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      onClick={handleCreateTenant}
-                      disabled={!newTenant.fullName || isCreatingTenant}
-                      className="flex-1 bg-[#2D9E6B] hover:bg-[#25855a] text-white py-2.5 rounded-lg text-sm font-medium disabled:opacity-50"
-                    >
-                      {isCreatingTenant ? 'Creando...' : 'Crear y seleccionar'}
-                    </button>
-                  </div>
-                </>
-              )}
-            </>
-          )}
-
-          {/* Step 1: Property + dates */}
-          {step === 1 && (
-            <>
-              <div>
-                <label className={labelClass}>Propiedad</label>
-                <select value={form.propertyId} onChange={(e) => handleSelectProperty(e.target.value)} className={inputClass}>
-                  <option value="" disabled>
-                    Selecciona una propiedad
-                  </option>
-                  {properties.map((property) => (
-                    <option key={property.id} value={property.id}>
-                      {property.name} — {property.city} {property.status === 'OCUPADA' ? '(ocupada)' : ''}
-                    </option>
-                  ))}
-                </select>
-                {selectedProperty?.status === 'OCUPADA' && (
-                  <p className="text-amber-600 text-xs mt-1.5">
-                    Esta propiedad ya figura como ocupada. Verifica que no tenga otro contrato activo vigente.
-                  </p>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className={labelClass}>Fecha de inicio</label>
-                  <input
-                    type="date"
-                    value={form.startDate}
-                    onChange={(e) => setForm({ ...form, startDate: e.target.value })}
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Duración (meses)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={form.durationMonths}
-                    onChange={(e) => setForm({ ...form, durationMonths: e.target.value })}
-                    className={inputClass}
-                  />
-                </div>
-              </div>
-              <div>
-                <label className={labelClass}>Día de pago (1-31)</label>
-                <input
-                  type="number"
-                  min="1"
-                  max="31"
-                  value={form.paymentDay}
-                  onChange={(e) => setForm({ ...form, paymentDay: e.target.value })}
-                  className={inputClass}
-                />
-                <p className="text-xs text-[#586270] mt-1">Los pagos se vencen en este día de cada mes</p>
-              </div>
-            </>
-          )}
-
-          {/* Step 2: Rent & deposit */}
-          {step === 2 && (
-            <>
-              {selectedProperty && (
-                <p className="text-xs text-[#586270] bg-[#F5F1E8] rounded-lg px-3 py-2">
-                  Precio de lista de {selectedProperty.name}: ${Number(selectedProperty.rentalPrice).toLocaleString('es-MX')}
-                  /mes. Puedes ajustar la renta pactada para este contrato específico.
-                </p>
-              )}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className={labelClass}>Renta mensual pactada</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={form.monthlyRent}
-                    onChange={(e) => setForm({ ...form, monthlyRent: e.target.value })}
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Depósito en garantía</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={form.depositAmount}
-                    onChange={(e) => setForm({ ...form, depositAmount: e.target.value })}
-                    className={inputClass}
-                  />
-                </div>
-              </div>
-              <label className="flex items-center gap-2 text-sm text-[#173A5F]">
-                <input
-                  type="checkbox"
-                  checked={form.waterIncluded}
-                  onChange={(e) => setForm({ ...form, waterIncluded: e.target.checked })}
-                  className="rounded"
-                />
-                Agua incluida en la renta
-              </label>
-              <p className="text-xs text-[#586270]">
-                Se creará automáticamente un pago mensual pendiente por este monto durante todo el plazo del
-                contrato.
-              </p>
-            </>
-          )}
-
-          {/* Step 3: Representative + template */}
-          {step === 3 && (
-            <>
-              <div>
-                <label className={labelClass}>Representante (quién firma)</label>
-                <select
-                  value={form.representativeId}
-                  onChange={(e) => setForm({ ...form, representativeId: e.target.value })}
-                  className={inputClass}
-                >
-                  <option value="">Sin asignar</option>
-                  {representatives.map((rep) => (
-                    <option key={rep.id} value={rep.id}>
-                      {rep.fullName} {rep.position ? `— ${rep.position}` : ''}
-                    </option>
-                  ))}
-                </select>
-                {representatives.length === 0 && (
-                  <p className="text-[#586270] text-xs mt-1.5">
-                    No hay representantes activos. Puedes agregarlos en Configuración → Representantes.
-                  </p>
-                )}
-              </div>
-              <div>
-                <label className={labelClass}>Plantilla de contrato</label>
-                <select
-                  value={form.templateId}
-                  onChange={(e) => setForm({ ...form, templateId: e.target.value })}
-                  className={inputClass}
-                >
-                  <option value="">Sin plantilla (no se podrá generar PDF)</option>
-                  {templates.map((tpl) => (
-                    <option key={tpl.id} value={tpl.id}>
-                      {tpl.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </>
-          )}
-
-          {/* Step 4: Conditions */}
-          {step === 4 && (
-            <>
-              <label className="flex items-center gap-2 text-sm text-[#173A5F]">
-                <input
-                  type="checkbox"
-                  checked={form.autoRenewal}
-                  onChange={(e) => setForm({ ...form, autoRenewal: e.target.checked })}
-                  className="rounded"
-                />
-                Renovación automática al finalizar
-              </label>
-              {selectedProperty?.propertyType === 'HOUSE' && (
-                <label className="flex items-center gap-2 text-sm text-[#173A5F]">
-                  <input
-                    type="checkbox"
-                    checked={form.hasParking}
-                    onChange={(e) => setForm({ ...form, hasParking: e.target.checked })}
-                    className="rounded"
-                  />
-                  Establecer espacio de estacionamiento
-                </label>
-              )}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className={labelClass}>Penalización por retraso (%)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    placeholder="Ej: 2"
-                    value={form.latePaymentPercentage}
-                    onChange={(e) => setForm({ ...form, latePaymentPercentage: e.target.value })}
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Cargo máximo por daños</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={form.maxDamageCharge}
-                    onChange={(e) => setForm({ ...form, maxDamageCharge: e.target.value })}
-                    className={inputClass}
-                  />
-                </div>
-              </div>
-              <div>
-                <label className={labelClass}>Política de devolución de depósito</label>
-                <textarea
-                  value={form.depositReturnDescription}
-                  onChange={(e) => setForm({ ...form, depositReturnDescription: e.target.value })}
-                  rows={2}
-                  placeholder="Ej: 100% si la propiedad se entrega en buen estado, 50% si hay daños menores, 0% si hay daños mayores."
-                  className={inputClass}
-                />
-              </div>
-            </>
-          )}
-
-          {/* Step 5: Review */}
-          {step === 5 && (() => {
-            // Calculate end date for display
-            const startDate = new Date(form.startDate);
-            const endDate = new Date(startDate);
-            endDate.setMonth(endDate.getMonth() + Number(form.durationMonths));
-            const endDateStr = endDate.toISOString().split('T')[0];
-
-            return (
-            <div className="space-y-1">
-              {[
-                ['Inquilino', selectedTenant?.fullName ?? '—'],
-                ['Propiedad', selectedProperty?.name ?? '—'],
-                ['Vigencia', `${form.startDate} — ${endDateStr} (${form.durationMonths} meses)`],
-                ['Día de pago', `Día ${form.paymentDay} de cada mes`],
-                ['Renta mensual', `$${Number(form.monthlyRent || 0).toLocaleString('es-MX')}`],
-                ['Depósito', `$${Number(form.depositAmount || 0).toLocaleString('es-MX')}`],
-                ['Agua incluida', form.waterIncluded ? 'Sí' : 'No'],
-                ...(selectedProperty?.propertyType === 'HOUSE'
-                  ? [['Estacionamiento', form.hasParking ? 'Sí, 1 cajón' : 'No']]
-                  : []),
-                ['Representante', selectedRepresentative?.fullName ?? 'Sin asignar'],
-                ['Plantilla', selectedTemplate?.name ?? 'Sin plantilla'],
-                ['Renovación automática', form.autoRenewal ? 'Sí' : 'No'],
-              ].map(([label, value]) => (
-                <div key={label} className="flex justify-between py-2 border-b border-[#A7B0BB]/30 last:border-0 text-sm">
-                  <span className="text-[#586270]">{label}</span>
-                  <span className="text-[#173A5F] font-medium text-right">{value}</span>
-                </div>
-              ))}
-              {error && <p className="text-red-600 text-sm pt-2">{error}</p>}
-            </div>
-            );
-          })()}
+      <div className="min-h-[100dvh] flex flex-col">
+        <NavigationBar title="Nuevo contrato" subtitle={`Paso ${step + 1} de ${STEP_LABELS.length}`} onBack={handleBack} />
+        <div
+          role="progressbar"
+          aria-label="Progreso del contrato"
+          aria-valuemin={1}
+          aria-valuemax={STEP_LABELS.length}
+          aria-valuenow={step + 1}
+          className="mx-auto flex w-full max-w-xl gap-1.5 px-4 pt-1"
+        >
+          {STEP_LABELS.map((label, i) => (
+            <span key={label} className={`h-1 flex-1 rounded-full transition-colors ${i <= step ? 'bg-accent-fill' : 'bg-neutral/40'}`} />
+          ))}
         </div>
 
+        <main className="flex-1 w-full max-w-xl mx-auto px-4 py-5 space-y-6">
+          <h2 className="text-[28px] leading-[34px] font-bold tracking-tight text-heading">
+            {step === 0 && showNewTenantForm ? 'Inquilino nuevo' : STEP_LABELS[step]}
+          </h2>
+
+          {isLoadingData ? <ListSkeleton /> : renderStep()}
+          <FormError>{error}</FormError>
         </main>
 
-        {!(step === 0 && showNewTenantForm) && (
-          <footer className="sticky bottom-0 bg-white border-t border-[#DDD9CF] px-4 py-3.5 pb-[calc(env(safe-area-inset-bottom)+0.875rem)] z-30 shadow-[0_-2px_10px_rgba(23,58,95,0.06)]">
-            <div className="max-w-xl mx-auto flex gap-3">
-              {step > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setStep(step - 1)}
-                  className="flex-1 py-3.5 px-4 rounded-[8px] border border-[#A7B0BB] bg-white text-sm font-bold text-[#173A5F] hover:bg-[#F5F1E8] transition-all"
-                >
-                  Atrás
-                </button>
-              )}
-              {step < STEP_LABELS.length - 1 ? (
-                <button
-                  type="button"
-                  onClick={() => setStep(step + 1)}
-                  disabled={!canProceed()}
-                  className="flex-[2] py-3.5 px-4 rounded-[8px] bg-[#173A5F] text-white text-sm font-bold hover:bg-[#122e4c] active:scale-[0.99] transition-all flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  <span>Siguiente</span>
-                  <span className="material-symbols-outlined text-[19px]">arrow_forward</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleSubmit}
-                  disabled={isSubmitting}
-                  className="flex-[2] py-3.5 px-4 rounded-[8px] bg-[#2D9E6B] text-white text-sm font-bold hover:bg-[#258257] active:scale-[0.99] transition-all flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  <span className="material-symbols-outlined text-[19px]">task_alt</span>
-                  <span>{isSubmitting ? 'Creando...' : 'Crear contrato'}</span>
-                </button>
-              )}
-            </div>
-          </footer>
-        )}
+        <ActionBar>
+          {step === 0 && showNewTenantForm ? (
+            <button type="button" onClick={handleCreateTenant} disabled={!newTenant.fullName || isCreatingTenant} className={`${btnPrimary} flex-1`}>
+              {isCreatingTenant ? 'Creando…' : 'Crear y seleccionar'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={isLastStep ? handleSubmit : () => setStep(step + 1)}
+              disabled={isLastStep ? isSubmitting : !canProceed()}
+              className={`${btnPrimary} flex-1`}
+            >
+              {isLastStep ? (isSubmitting ? 'Creando…' : 'Crear contrato') : 'Continuar'}
+            </button>
+          )}
+        </ActionBar>
       </div>
     </ProtectedRoute>
   );
+
+  function renderStep() {
+    switch (step) {
+      case 0:
+        return showNewTenantForm ? renderNewTenant() : renderTenantPicker();
+      case 1:
+        return (
+          <>
+            <FormSection
+              footer={
+                selectedProperty?.status === 'OCUPADA' ? (
+                  <span className="text-warning">Ya figura como ocupada. Verifica que no tenga otro contrato vigente.</span>
+                ) : undefined
+              }
+            >
+              <SelectField
+                label="Propiedad"
+                value={form.propertyId}
+                onChange={handleSelectProperty}
+                placeholder="Elegir"
+                options={properties.map((p) => ({ value: p.id, label: p.status === 'OCUPADA' ? `${p.name} (ocupada)` : p.name }))}
+              />
+            </FormSection>
+            <FormSection title="Fechas" footer="Los pagos vencen ese día de cada mes.">
+              <TextField label="Inicio" type="date" value={form.startDate} onChange={(startDate) => setForm({ ...form, startDate })} />
+              <TextField
+                label="Duración"
+                type="number"
+                inputMode="numeric"
+                min="1"
+                suffix="meses"
+                value={form.durationMonths}
+                onChange={(durationMonths) => setForm({ ...form, durationMonths })}
+              />
+              <TextField
+                label="Día de pago"
+                type="number"
+                inputMode="numeric"
+                min="1"
+                max="31"
+                value={form.paymentDay}
+                onChange={(paymentDay) => setForm({ ...form, paymentDay })}
+              />
+            </FormSection>
+          </>
+        );
+      case 2:
+        return (
+          <FormSection
+            footer={
+              selectedProperty &&
+              `El precio de lista de ${selectedProperty.name} es $${Number(selectedProperty.rentalPrice).toLocaleString('es-MX')}. Se creará un pago pendiente por la renta pactada en cada mes del contrato.`
+            }
+          >
+            <MoneyField label="Renta mensual" value={form.monthlyRent} onChange={(monthlyRent) => setForm({ ...form, monthlyRent })} />
+            <MoneyField label="Depósito" value={form.depositAmount} onChange={(depositAmount) => setForm({ ...form, depositAmount })} />
+            <SwitchField label="Agua incluida" checked={form.waterIncluded} onChange={(waterIncluded) => setForm({ ...form, waterIncluded })} />
+          </FormSection>
+        );
+      case 3:
+        return (
+          <FormSection
+            footer={
+              representatives.length === 0
+                ? 'No hay representantes activos. Agrégalos en Ajustes › Representantes.'
+                : 'Sin representante o sin plantilla el contrato se guarda, pero no se puede generar el PDF.'
+            }
+          >
+            <SelectField
+              label="Representante"
+              value={form.representativeId}
+              onChange={(representativeId) => setForm({ ...form, representativeId })}
+              placeholder="Sin asignar"
+              options={representatives.map((r) => ({ value: r.id, label: r.position ? `${r.fullName} — ${r.position}` : r.fullName }))}
+            />
+            <SelectField
+              label="Plantilla"
+              value={form.templateId}
+              onChange={(templateId) => setForm({ ...form, templateId })}
+              placeholder="Sin plantilla"
+              options={templates.map((t) => ({ value: t.id, label: t.name }))}
+            />
+          </FormSection>
+        );
+      case 4:
+        return (
+          <>
+            <FormSection>
+              <SwitchField
+                label="Renovación automática"
+                detail="Al terminar el plazo"
+                checked={form.autoRenewal}
+                onChange={(autoRenewal) => setForm({ ...form, autoRenewal })}
+              />
+              {selectedProperty?.propertyType === 'HOUSE' && (
+                <SwitchField
+                  label="Estacionamiento"
+                  detail="Asigna un cajón en el contrato"
+                  checked={form.hasParking}
+                  onChange={(hasParking) => setForm({ ...form, hasParking })}
+                />
+              )}
+            </FormSection>
+            <FormSection title="Penalizaciones">
+              <TextField
+                label="Por retraso"
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="0.1"
+                placeholder="0"
+                suffix="%"
+                value={form.latePaymentPercentage}
+                onChange={(latePaymentPercentage) => setForm({ ...form, latePaymentPercentage })}
+              />
+              <MoneyField label="Máximo por daños" value={form.maxDamageCharge} onChange={(maxDamageCharge) => setForm({ ...form, maxDamageCharge })} />
+            </FormSection>
+            <FormSection title="Devolución del depósito">
+              <TextAreaField
+                label="Política de devolución del depósito"
+                hideLabel
+                rows={3}
+                value={form.depositReturnDescription}
+                onChange={(depositReturnDescription) => setForm({ ...form, depositReturnDescription })}
+                placeholder="100% si se entrega en buen estado, 50% con daños menores, 0% con daños mayores."
+              />
+            </FormSection>
+          </>
+        );
+      default:
+        return renderReview();
+    }
+  }
+
+  function renderTenantPicker() {
+    return (
+      <>
+        <SearchField value={tenantSearch} onChange={setTenantSearch} placeholder="Nombre o teléfono" />
+        <FormSection>
+          <ListRow icon="person_add" iconClass="bg-accent-fill" label="Inquilino nuevo" onClick={() => setShowNewTenantForm(true)} />
+        </FormSection>
+        {filteredTenants.length === 0 ? (
+          <EmptyState icon="search_off" title="Sin resultados" />
+        ) : (
+          <FormSection>
+            {filteredTenants.map((t) => (
+              <ChoiceRow
+                key={t.id}
+                label={t.fullName}
+                detail={t.phone || 'Sin teléfono'}
+                selected={form.tenantId === t.id}
+                onSelect={() => setForm((prev) => ({ ...prev, tenantId: t.id }))}
+              />
+            ))}
+          </FormSection>
+        )}
+      </>
+    );
+  }
+
+  function renderNewTenant() {
+    return (
+      <FormSection>
+        <TextField
+          label="Nombre"
+          placeholder="Nombre completo"
+          value={newTenant.fullName}
+          onChange={(fullName) => setNewTenant({ ...newTenant, fullName })}
+          autoCapitalize="words"
+          autoComplete="off"
+        />
+        <PhoneField label="Teléfono" value={newTenant.phone ?? ''} onChange={(phone) => setNewTenant({ ...newTenant, phone })} />
+        <TextField
+          label="Email"
+          type="email"
+          placeholder="Opcional"
+          value={newTenant.email ?? ''}
+          onChange={(email) => setNewTenant({ ...newTenant, email })}
+          autoCapitalize="none"
+          autoComplete="off"
+        />
+        <TextField
+          label="INE o CURP"
+          value={newTenant.idDocument ?? ''}
+          onChange={(idDocument) => setNewTenant({ ...newTenant, idDocument })}
+          autoCapitalize="characters"
+          autoCorrect="off"
+        />
+      </FormSection>
+    );
+  }
+
+  function renderReview() {
+    const endDate = new Date(form.startDate);
+    endDate.setMonth(endDate.getMonth() + Number(form.durationMonths));
+    const pesos = (value: string) => `$${Number(value || 0).toLocaleString('es-MX')}`;
+    return (
+      <>
+        <FormSection>
+          <ValueRow label="Inquilino">{selectedTenant?.fullName ?? '—'}</ValueRow>
+          <ValueRow label="Propiedad">{selectedProperty?.name ?? '—'}</ValueRow>
+        </FormSection>
+        <FormSection title="Plazo">
+          <ValueRow label="Inicio">{formatDate(form.startDate)}</ValueRow>
+          <ValueRow label="Término">{formatDate(endDate.toISOString())}</ValueRow>
+          <ValueRow label="Duración">{form.durationMonths} meses</ValueRow>
+          <ValueRow label="Día de pago">{form.paymentDay} de cada mes</ValueRow>
+        </FormSection>
+        <FormSection title="Montos">
+          <ValueRow label="Renta mensual">{pesos(form.monthlyRent)}</ValueRow>
+          <ValueRow label="Depósito">{pesos(form.depositAmount)}</ValueRow>
+        </FormSection>
+        <FormSection title="Condiciones">
+          <ValueRow label="Agua incluida">{form.waterIncluded ? 'Sí' : 'No'}</ValueRow>
+          {selectedProperty?.propertyType === 'HOUSE' && <ValueRow label="Estacionamiento">{form.hasParking ? '1 cajón' : 'No'}</ValueRow>}
+          <ValueRow label="Renovación automática">{form.autoRenewal ? 'Sí' : 'No'}</ValueRow>
+        </FormSection>
+        <FormSection title="Firma">
+          <ValueRow label="Representante">{selectedRepresentative?.fullName ?? 'Sin asignar'}</ValueRow>
+          <ValueRow label="Plantilla">{selectedTemplate?.name ?? 'Sin plantilla'}</ValueRow>
+        </FormSection>
+      </>
+    );
+  }
 }

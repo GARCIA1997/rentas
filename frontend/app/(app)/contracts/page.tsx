@@ -1,32 +1,25 @@
 'use client';
 
-// Markup portado de Stitch: design/stitch/contracts.html ("Listado de Contratos").
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { useAuth } from '@/hooks/useAuth';
 import { contractsApi, Contract, ContractRenewalAlert } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
-import { MainHeader } from '@/components/StitchHeader';
-import { Fab } from '@/components/Fab';
+import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
+import { EmptyState, FilterChips, ListSkeleton, SearchField } from '@/components/ios/Controls';
+import { FormError } from '@/components/ios/Form';
 
 type Filter = 'ALL' | 'ACTIVE' | 'RENEW' | 'DRAFT' | 'FINISHED' | 'CANCELLED';
 const money = (n: number | string) => `$${Number(n).toLocaleString('es-MX')}`;
-const initials = (name?: string) =>
-  (name ?? '—')
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase();
 const contractFolio = (c: Pick<Contract, 'id'>) => `CTR-${c.id.slice(-6).toUpperCase()}`;
 
 const badge: Record<Contract['status'], { label: string; cls: string }> = {
-  DRAFT: { label: 'Borrador', cls: 'bg-[#FEF3C7] text-[#92400E]' },
-  ACTIVE: { label: 'Activo', cls: 'bg-[#E8F5E9] text-[#2D9E6B]' },
-  EXPIRED: { label: 'Finalizado', cls: 'bg-[#f1eee5] text-[#43474e]' },
-  AUTO_RENEWAL_PENDING: { label: 'Por renovar', cls: 'bg-[#FEF3C7] text-[#92400E]' },
-  CANCELLED: { label: 'Cancelado', cls: 'bg-[#FDECEA] text-[#C0392B]' },
+  DRAFT: { label: 'Borrador', cls: 'bg-warning/12 text-warning' },
+  ACTIVE: { label: 'Activo', cls: 'bg-accent/12 text-accent' },
+  EXPIRED: { label: 'Finalizado', cls: 'bg-fill text-subtle' },
+  AUTO_RENEWAL_PENDING: { label: 'Por renovar', cls: 'bg-warning/12 text-warning' },
+  CANCELLED: { label: 'Cancelado', cls: 'bg-danger/10 text-danger' },
 };
 
 export default function ContractsPage() {
@@ -61,14 +54,15 @@ export default function ContractsPage() {
     FINISHED: (c) => c.status === 'EXPIRED',
     CANCELLED: (c) => c.status === 'CANCELLED',
   };
-  const chips: { key: Filter; label: string }[] = [
-    { key: 'ALL', label: 'Todos' },
-    { key: 'ACTIVE', label: 'Activos' },
-    { key: 'RENEW', label: 'Por renovar' },
-    { key: 'DRAFT', label: 'Borrador' },
-    { key: 'FINISHED', label: 'Finalizados' },
-    { key: 'CANCELLED', label: 'Cancelados' },
+  const options: [Filter, string][] = [
+    ['ALL', 'Todos'],
+    ['ACTIVE', 'Activos'],
+    ['RENEW', 'Por renovar'],
+    ['DRAFT', 'Borrador'],
+    ['FINISHED', 'Finalizados'],
+    ['CANCELLED', 'Cancelados'],
   ];
+  const chips = options.map(([value, label]) => ({ value, label, count: contracts.filter(matches[value]).length }));
 
   const q = query.trim().toLowerCase();
   const list = contracts
@@ -78,152 +72,81 @@ export default function ContractsPage() {
 
   return (
     <ProtectedRoute requiredRole="ADMIN">
-      <MainHeader>
-        <div className="pt-1 sm:pt-0">
-          <h1 className="font-sans text-headline-sm text-white font-semibold mt-3 sm:mt-0">Contratos de Arrendamiento</h1>
-          <p className="font-sans text-body-sm text-[#73777f] mt-0.5">
-            {contracts.length} {contracts.length === 1 ? 'contrato registrado' : 'contratos registrados'} · {activeCount} {activeCount === 1 ? 'activo' : 'activos'}
-          </p>
-          <div className="mt-3 flex items-center gap-2">
-            <div className="relative flex-1">
-              <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[20px] text-[#43474e]">search</span>
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                className="w-full bg-white text-[#1c1c16] placeholder:text-[#73777f] text-body-md font-sans pl-10 pr-3 py-2 rounded-lg border-0 focus:ring-2 focus:ring-[#2D9E6B] focus:outline-none shadow-sm"
-                placeholder="Buscar por inquilino, propiedad, folio..."
-                type="search"
-              />
-            </div>
-          </div>
+      <NavigationBar
+        large
+        showAccount
+        title="Contratos"
+        subtitle={isLoading ? undefined : `${activeCount} ${activeCount === 1 ? 'activo' : 'activos'} de ${contracts.length}`}
+        actions={<BarButton isProminent icon="add" label="Nuevo contrato" href="/contracts/new" />}
+      >
+        <div className="space-y-2 pb-2">
+          <SearchField value={query} onChange={setQuery} placeholder="Inquilino, propiedad o folio" />
+          <FilterChips options={chips} value={filter} onChange={setFilter} label="Filtrar contratos" />
         </div>
-      </MainHeader>
+      </NavigationBar>
 
-      <main className="px-4 py-4 space-y-4 flex-1 max-w-md sm:max-w-5xl mx-auto w-full">
-        {error && <div className="bg-[#FDECEA] border border-[#F5C6C0] rounded-lg p-3 text-body-sm text-[#C0392B]">{error}</div>}
+      <main className="flex-1 w-full max-w-5xl mx-auto px-4 pt-2 space-y-4">
+        <FormError>{error}</FormError>
 
-        {/* Alerta ámbar de contratos por vencer */}
-        {renewalAlerts.length > 0 && (
-          <div className="bg-[#FFF8E7] border border-[#F3DEB2] rounded-lg p-3 flex items-center justify-between gap-3 shadow-[0_1px_3px_rgba(23,58,95,0.04)]">
-            <div className="flex items-start gap-2.5">
-              <span className="material-symbols-outlined text-[#D9822B] text-[22px] shrink-0 mt-0.5">schedule</span>
-              <div>
-                <h2 className="font-sans text-label-md text-[#945600] font-bold">
-                  {renewalAlerts.length} contrato{renewalAlerts.length > 1 ? 's' : ''} por renovar
-                </h2>
-                <p className="font-sans text-body-sm text-[#B36B00]">Vencen en los próximos 2 meses</p>
-              </div>
-            </div>
-            <button
-              onClick={() => setFilter('RENEW')}
-              className="px-2.5 py-1 text-label-sm font-sans bg-white border border-[#D9822B] text-[#D9822B] font-semibold rounded-lg shrink-0 hover:bg-[#FFF3D6] active:scale-95 transition"
-            >
-              Ver
-            </button>
-          </div>
+        {renewalAlerts.length > 0 && filter !== 'RENEW' && (
+          <button
+            type="button"
+            onClick={() => setFilter('RENEW')}
+            className="flex w-full items-center gap-3 rounded-xl bg-warning/12 px-4 py-3 text-left active:opacity-80"
+          >
+            <span className="material-symbols-outlined text-warning text-[24px]">schedule</span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[15px] leading-5 font-semibold text-warning">
+                {renewalAlerts.length} contrato{renewalAlerts.length > 1 ? 's' : ''} por renovar
+              </span>
+              <span className="block text-[13px] leading-[18px] text-subtle">Vencen en los próximos 2 meses</span>
+            </span>
+            <span className="material-symbols-outlined text-[20px] text-warning">chevron_right</span>
+          </button>
         )}
 
-        {/* Chips de filtro */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-4 px-4 no-scrollbar">
-          {chips.map((c) => (
-            <button
-              key={c.key}
-              onClick={() => setFilter(c.key)}
-              className={
-                filter === c.key
-                  ? 'bg-[#173a5f] text-white px-3 py-1.5 rounded-lg font-sans text-label-md shrink-0 shadow-sm'
-                  : 'bg-white text-[#002445] border border-[#A7B0BB]/40 px-3 py-1.5 rounded-lg font-sans text-label-md shrink-0 hover:border-[#173a5f] transition'
-              }
-            >
-              {c.label} ({contracts.filter(matches[c.key]).length})
-            </button>
-          ))}
-        </div>
-
         {isLoading ? (
-          <p className="text-body-sm text-[#73777f]">Cargando...</p>
+          <ListSkeleton />
         ) : list.length === 0 ? (
-          <div className="bg-white rounded-lg border border-[#A7B0BB]/30 p-6 text-center text-body-sm text-[#73777f]">
-            {contracts.length === 0 ? 'Aún no hay contratos registrados.' : 'Ningún contrato coincide con el filtro.'}
-          </div>
+          contracts.length === 0 ? (
+            <EmptyState icon="description" title="Aún no hay contratos">Toca + para crear el primero.</EmptyState>
+          ) : (
+            <EmptyState icon="search_off" title="Sin resultados">Prueba con otro filtro o búsqueda.</EmptyState>
+          )
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <ul className="overflow-hidden rounded-xl bg-surface divide-y divide-line">
             {list.map((c) => {
               const renew = isRenew(c);
               const b = renew && c.status === 'ACTIVE' ? badge.AUTO_RENEWAL_PENDING : badge[c.status];
               const days = daysById.get(c.id);
               return (
-                <article key={c.id} className="bg-white rounded-lg border border-[#A7B0BB]/30 p-4 shadow-[0_1px_3px_rgba(23,58,95,0.05)]">
-                  <div className="flex items-center justify-between pb-3 border-b border-[#A7B0BB]/20">
-                    <div className="flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-[18px] text-[#43474e]">description</span>
-                      <span className="font-sans text-label-md text-[#43474e] font-bold">{contractFolio(c)}</span>
-                    </div>
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-label-sm font-sans font-semibold ${b.cls}`}>{b.label}</span>
-                  </div>
-                  <div className="mt-3 flex items-start gap-3">
-                    <div
-                      className={`w-10 h-10 rounded-full font-bold flex items-center justify-center shrink-0 font-sans text-label-md ${
-                        c.status === 'ACTIVE' && !renew ? 'bg-[#2D9E6B]/15 text-[#2D9E6B]' : 'bg-[#173A5F]/10 text-[#002445]'
-                      }`}
-                    >
-                      {initials(c.tenant?.fullName)}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <h3 className="font-sans text-headline-sm text-[#1c1c16] font-semibold truncate">{c.tenant?.fullName ?? 'Pendiente'}</h3>
-                      <p className="font-sans text-body-sm text-[#43474e] flex items-center gap-1 mt-0.5 truncate">
-                        <span className="material-symbols-outlined text-[16px] text-[#73777f]">apartment</span>
-                        {c.property?.name ?? '—'}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="mt-3 bg-[#f7f3ea] rounded-lg p-2.5 space-y-1.5 border border-[#A7B0BB]/20">
-                    <div className="flex justify-between items-center text-body-sm font-sans">
-                      <span className="text-[#43474e]">Vigencia:</span>
-                      <span className="text-[#1c1c16] font-medium">
-                        {formatDate(c.startDate)} – {c.endDate ? formatDate(c.endDate) : '—'}
+                <li key={c.id}>
+                  <Link href={`/contracts/${c.id}`} className="flex items-center gap-3 px-4 py-3 active:bg-fill transition-colors">
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline justify-between gap-2">
+                        <span className="truncate text-[17px] leading-[22px] font-semibold text-heading">{c.tenant?.fullName ?? 'Pendiente'}</span>
+                        <span className="shrink-0 text-[15px] text-heading tabular-nums">{money(c.monthlyRent)}</span>
                       </span>
-                    </div>
-                    <div className="flex justify-between items-center text-body-sm font-sans">
-                      {renew && days !== undefined ? (
-                        <span className="text-[#D9822B] font-medium flex items-center gap-1">
-                          <span className="material-symbols-outlined text-[14px]">warning</span> Vence en {days} días
-                        </span>
-                      ) : c.status === 'DRAFT' ? (
-                        <span className="text-[#92400E] font-medium">Pendiente de firma</span>
-                      ) : (
-                        <span className="text-[#43474e]">{c.durationMonths} meses de contrato</span>
-                      )}
-                      <span className="text-[#002445] font-bold text-label-lg font-sans">
-                        {money(c.monthlyRent)} MXN<span className="text-xs font-normal text-[#43474e]">/mes</span>
+                      <span className="block truncate text-[15px] leading-5 text-muted">{c.property?.name ?? '—'}</span>
+                      <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-[18px] text-muted">
+                        <span className={`rounded-full px-2 py-0.5 font-semibold ${b.cls}`}>{b.label}</span>
+                        {renew && days !== undefined ? (
+                          <span className="text-warning">Vence en {days} días</span>
+                        ) : (
+                          <span>
+                            {formatDate(c.startDate)} – {c.endDate ? formatDate(c.endDate) : '—'}
+                          </span>
+                        )}
                       </span>
-                    </div>
-                  </div>
-                  <div className="mt-3 flex gap-2">
-                    <Link
-                      href={`/contracts/${c.id}`}
-                      className="w-full bg-[#173a5f] text-white py-2 rounded-lg font-sans text-label-md font-semibold hover:opacity-95 active:scale-95 transition-transform flex items-center justify-center gap-1.5 shadow-sm"
-                    >
-                      <span>Ver detalle</span>
-                      <span className="material-symbols-outlined text-[16px]">chevron_right</span>
-                    </Link>
-                    {renew && c.status === 'ACTIVE' && (
-                      <Link
-                        href={`/contracts/${c.id}/renew`}
-                        className="shrink-0 px-3 bg-white border border-[#D9822B] text-[#D9822B] py-2 rounded-lg font-sans text-label-md font-semibold hover:bg-[#FFF3D6] flex items-center justify-center gap-1"
-                      >
-                        <span className="material-symbols-outlined text-[16px]">autorenew</span>
-                        Renovar
-                      </Link>
-                    )}
-                  </div>
-                </article>
+                    </span>
+                    <span className="material-symbols-outlined text-[20px] text-muted">chevron_right</span>
+                  </Link>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
       </main>
-      <Fab icon="add" label="Nuevo contrato" href="/contracts/new" />
     </ProtectedRoute>
   );
 }
