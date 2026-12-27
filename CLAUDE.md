@@ -848,6 +848,9 @@ Los campos del contrato viven en `components/contracts/`: los comparten el asist
   filtro en memoria; se borra al entrar o salir de la cuenta) y se actualizan por detrás; `AppShell`
   recupera el scroll. La sección abierta de un detalle va en la URL con `useTabParam`.
 - Abrir y volver con el botón se animan; el gesto de atrás no, porque iOS ya pone la suya.
+- **Deslizar hacia abajo actualiza** (`usePullToRefresh(cargar)`), porque la app instalada no tiene cómo
+  recargar. Va en pantallas que muestran datos, nunca en formularios. `cargar` no debe pintar el
+  esqueleto; el gesto sólo avisa del error si la promesa rechaza.
 - **Regresar hace pop, no push.** Usar `useAppNavigation()`: `goBack(padre)` para volver y
   `finishTo(href)` al terminar una tarea, para que el gesto de atrás no regrese al formulario ya
   enviado. Nunca `router.push` para volver. `lib/navigationStack.ts` lleva la cuenta.

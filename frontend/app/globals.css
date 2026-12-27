@@ -210,6 +210,15 @@ body {
     border-bottom-color: var(--c-glass-edge);
   }
 
+  /* Deslizar para actualizar: baja el contenido y la barra se queda fija. `--pull` lo mueve
+     components/ios/PullToRefresh.tsx; sin gesto no hay `translate`, que atraparía a los `fixed`. */
+  [data-pull] > :not(.nav-bar, .pull-indicator) {
+    translate: 0 var(--pull);
+  }
+  [data-pull="settling"] > :not(.nav-bar, .pull-indicator) {
+    transition: translate 0.25s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
   /* Los controles nativos de fecha traen su propio ancho mínimo en iOS y se salen de la fila. */
   input[type="date"] {
     -webkit-appearance: none;

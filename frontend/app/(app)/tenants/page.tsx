@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useScreenState } from '@/hooks/useScreenState';
 import { hasScreenState } from '@/lib/screenState';
 import { tenantsApi, Tenant } from '@/lib/api';
@@ -30,16 +31,23 @@ export default function TenantsPage() {
   const [filter, setFilter] = useScreenState<Filter>('tenants.filter', 'ALL');
   const [query, setQuery] = useScreenState('tenants.query', '');
 
-  useEffect(() => {
+  const load = async () => {
     if (!token) return;
-    Promise.all([tenantsApi.list(token), tenantsApi.listArchived(token)])
+    await Promise.all([tenantsApi.list(token), tenantsApi.listArchived(token)])
       .then(([current, old]) => {
+        setError('');
         setTenants(current);
         setArchived(old);
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Error al cargar inquilinos'))
       .finally(() => setIsLoading(false));
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+  usePullToRefresh(load);
 
   const withContract = tenants.filter((t) => (t.contracts?.length ?? 0) > 0);
   const noPortal = tenants.filter((t) => !t.userId);

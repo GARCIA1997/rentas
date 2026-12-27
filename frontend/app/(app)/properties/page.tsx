@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { PropertyFormModal } from '@/components/PropertyFormModal';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useScreenState } from '@/hooks/useScreenState';
 import { hasScreenState } from '@/lib/screenState';
 import { propertiesApi, Property } from '@/lib/api';
@@ -37,6 +38,7 @@ export default function PropertiesPage() {
       const [current, old] = await Promise.all([propertiesApi.list(token), propertiesApi.listArchived(token)]);
       setProperties(current);
       setArchived(old);
+      setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al cargar propiedades');
     } finally {
@@ -48,6 +50,7 @@ export default function PropertiesPage() {
     loadProperties();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+  usePullToRefresh(loadProperties);
 
   const occupied = properties.filter((p) => p.status === 'OCUPADA').length;
   const free = properties.filter((p) => p.status === 'LIBRE').length;

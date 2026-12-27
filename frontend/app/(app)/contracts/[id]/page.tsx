@@ -11,6 +11,7 @@ import { ChoiceRow, Form, FormError, FormSection, SwitchField, TextAreaField, Va
 import { ListSkeleton } from '@/components/ios/Controls';
 import { btnDestructive, btnNeutral, btnPrimary } from '@/components/ios/buttons';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useToast } from '@/components/ToastProvider';
 import { useConfirm } from '@/components/ConfirmProvider';
 import {
@@ -208,18 +209,22 @@ export default function ContractDetailPage() {
     }
   };
 
-  useEffect(() => {
+  const loadPayments = async () => {
     if (!token || !contractId) return;
-    rentPaymentsApi
-      .list(token)
-      .then((all) => setPayments(all.filter((p) => p.contractId === contractId)))
-      .catch(() => setPayments([]));
+    const all = await rentPaymentsApi.list(token);
+    setPayments(all.filter((p) => p.contractId === contractId));
+  };
+
+  useEffect(() => {
+    loadPayments().catch(() => setPayments([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, contractId, contract?.signedAt]);
 
   useEffect(() => {
     loadContract();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, contractId]);
+  usePullToRefresh(() => Promise.all([loadContract({ silent: true }), loadPayments()]));
 
   const handleGeneratePdf = async () => {
     if (!token) return;

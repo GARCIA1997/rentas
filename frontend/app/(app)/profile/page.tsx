@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useScreenState } from '@/hooks/useScreenState';
 import { hasScreenState } from '@/lib/screenState';
 import { useTabParam } from '@/hooks/useTabParam';
@@ -41,16 +42,23 @@ function TenantProfile() {
 
   const loadReports = (authToken: string) => meApi.getMyReports(authToken).then(setReports);
 
-  useEffect(() => {
+  const load = async () => {
     if (!token) return;
-    Promise.all([meApi.getTenant(token), meApi.getContracts(token), meApi.getPayments(token), loadReports(token)])
+    await Promise.all([meApi.getTenant(token), meApi.getContracts(token), meApi.getPayments(token), loadReports(token)])
       .then(([tenantData, contractsData, paymentsData]) => {
         setTenant(tenantData);
         setContracts(contractsData);
         setPayments(paymentsData);
-      })
+      });
+  };
+
+  useEffect(() => {
+    load()
+      .catch(() => {})
       .finally(() => setIsLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+  usePullToRefresh(load);
 
   const handleSubmitReport = async () => {
     if (!token || !reportDescription.trim()) return;

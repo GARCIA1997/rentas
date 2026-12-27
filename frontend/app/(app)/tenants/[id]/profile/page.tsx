@@ -9,6 +9,7 @@ import { TenantAccessSection } from '@/components/TenantAccessSection';
 import { PayPaymentModal } from '@/components/PayPaymentModal';
 import { PaymentDetailModal } from '@/components/PaymentDetailModal';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useTabParam } from '@/hooks/useTabParam';
 import {
   tenantsApi,
@@ -78,6 +79,7 @@ export default function TenantProfilePage() {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, tenantId]);
+  usePullToRefresh(() => loadData({ silent: true }));
 
   // Las fotos del INE se sirven por una ruta autenticada de admin, no una URL pública —
   // hay que traerlas como blob con el header de auth y armar un object URL, igual que

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { reportsApi, MaintenanceReport, MaintenanceReportStatus } from '@/lib/api';
 import { NavigationBar } from '@/components/ios/NavigationBar';
 import { EmptyState, FilterChips, ListSkeleton, SearchField } from '@/components/ios/Controls';
@@ -20,13 +21,17 @@ export default function ReportsInboxPage() {
   const [filter, setFilter] = useState<Filter>('OPEN');
   const [query, setQuery] = useState('');
 
+  const load = async () => {
+    if (token) setReports(await reportsApi.list(token));
+  };
+
   useEffect(() => {
-    if (!token) return;
-    reportsApi
-      .list(token)
-      .then(setReports)
+    load()
+      .catch(() => {})
       .finally(() => setIsLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+  usePullToRefresh(load);
 
   const matches = (r: MaintenanceReport, f: Filter) =>
     f === 'ALL' ? true : f === 'OPEN' ? r.status !== 'CLOSED' : r.status === f;

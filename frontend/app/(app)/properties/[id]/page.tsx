@@ -7,6 +7,7 @@ import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { ExpenseFormModal } from '@/components/ExpenseFormModal';
 import { PropertyFormModal } from '@/components/PropertyFormModal';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useTabParam } from '@/hooks/useTabParam';
 import {
   propertiesApi,
@@ -71,11 +72,12 @@ export default function PropertyDetailPage() {
   const [isArchiving, setIsArchiving] = useState(false);
   const [tab, setTab] = useTabParam(SECTIONS, 'resumen');
 
-  const loadProperty = (options?: { silent?: boolean }) => {
+  const loadProperty = async (options?: { silent?: boolean }) => {
     if (!token || !id) return;
     if (!options?.silent) setIsLoading(true);
-    Promise.all([propertiesApi.getDetail(id, token), rentPaymentsApi.list(token), expensesApi.list({ propertyId: id }, token)])
+    return Promise.all([propertiesApi.getDetail(id, token), rentPaymentsApi.list(token), expensesApi.list({ propertyId: id }, token)])
       .then(([prop, pays, propertyExpenses]) => {
+        setError('');
         setExpenses(propertyExpenses);
         setProperty(prop);
         setPayments(pays.filter((p) => p.propertyId === id).sort((a, b) => +new Date(b.dueDate) - +new Date(a.dueDate)));
@@ -90,6 +92,7 @@ export default function PropertyDetailPage() {
     loadProperty();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, id]);
+  usePullToRefresh(() => loadProperty({ silent: true }));
 
   const handleDelete = async () => {
     if (!token || !property) return;

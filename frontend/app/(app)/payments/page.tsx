@@ -6,6 +6,7 @@ import { PayPaymentModal } from '@/components/PayPaymentModal';
 import { PaymentDetailModal } from '@/components/PaymentDetailModal';
 import { ProofReviewModal } from '@/components/ProofReviewModal';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useScreenState } from '@/hooks/useScreenState';
 import { hasScreenState } from '@/lib/screenState';
 import { useToast } from '@/components/ToastProvider';
@@ -74,6 +75,7 @@ export default function PaymentsPage() {
   useEffect(() => {
     loadPayments({ silent: hasScreenState('payments.list') });
   }, [loadPayments]);
+  usePullToRefresh(() => loadPayments({ silent: true }));
 
   const handleShareReceipt = async (payment: RentPayment) => {
     if (!token) return;

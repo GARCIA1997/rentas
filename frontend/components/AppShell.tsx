@@ -8,6 +8,7 @@ import { markPopState, trackNavigation } from '@/lib/navigationStack';
 import { getScreenState, saveScreenState } from '@/lib/screenState';
 import { BrandLogo } from '@/components/BrandLogo';
 import { NotificationBell } from './NotificationBell';
+import { PullToRefresh } from './ios/PullToRefresh';
 
 interface TabItem {
   href: string;
@@ -115,10 +116,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="flex-1 flex flex-col min-w-0 overflow-x-clip">
         <div
           ref={contentRef}
-          className={`flex-1 flex flex-col min-w-0 sm:pb-6 has-[[data-bottom-bar]]:pb-0 ${
+          className={`relative flex-1 flex flex-col min-w-0 sm:pb-6 has-[[data-bottom-bar]]:pb-0 ${
             isTabRoot ? 'pb-[var(--tabbar-space)]' : 'pb-[calc(env(safe-area-inset-bottom)+1.5rem)]'
           }`}
         >
+          <PullToRefresh contentRef={contentRef} />
           {children}
         </div>
       </div>

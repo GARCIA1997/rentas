@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useScreenState } from '@/hooks/useScreenState';
 import { hasScreenState } from '@/lib/screenState';
 import {
@@ -70,9 +71,9 @@ function AdminDashboard() {
   const [activeContracts, setActiveContracts] = useScreenState('home.activeContracts', 0);
   const [isLoading, setIsLoading] = useState(() => !hasScreenState('home.stats'));
 
-  useEffect(() => {
+  const load = async () => {
     if (!token) return;
-    Promise.all([
+    await Promise.all([
       dashboardApi.stats(token),
       dashboardApi.paymentStats(token),
       contractsApi.getRenewalAlerts(token),
@@ -85,9 +86,16 @@ function AdminDashboard() {
         setRenewalAlerts(alerts);
         setPayments(pays);
         setActiveContracts(contracts.filter((c) => c.status === 'ACTIVE').length);
-      })
+      });
+  };
+
+  useEffect(() => {
+    load()
+      .catch(() => {})
       .finally(() => setIsLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+  usePullToRefresh(load);
 
   // Próximos cobros: los pendientes más cercanos (vencidos primero) + lo pagado más reciente.
   const upcoming = payments
@@ -197,16 +205,23 @@ function TenantDashboard() {
   const [isLoading, setIsLoading] = useState(() => !hasScreenState('me.contract'));
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
-  useEffect(() => {
+  const load = async () => {
     if (!token) return;
-    Promise.all([meApi.getTenant(token), meApi.getPayments(token), meApi.getContracts(token)])
+    await Promise.all([meApi.getTenant(token), meApi.getPayments(token), meApi.getContracts(token)])
       .then(([t, p, c]) => {
         setTenant(t);
         setPayments(p);
         setContract(c.find((x) => x.status === 'ACTIVE') ?? null);
-      })
+      });
+  };
+
+  useEffect(() => {
+    load()
+      .catch(() => {})
       .finally(() => setIsLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+  usePullToRefresh(load);
 
   const handleDownloadReceipt = async (id: string) => {
     if (!token) return;
