@@ -269,7 +269,11 @@ main()
   })
   .finally(async () => {
     server.close();
-    if (created.tenantId) await prisma.tenant.delete({ where: { id: created.tenantId } });
+    if (created.tenantId) {
+      await prisma.rentPayment.deleteMany({ where: { tenantId: created.tenantId } });
+      await prisma.contract.deleteMany({ where: { tenantId: created.tenantId } });
+      await prisma.tenant.delete({ where: { id: created.tenantId } });
+    }
     if (created.propertyId) await prisma.property.delete({ where: { id: created.propertyId } });
     await prisma.whatsAppMessage.deleteMany({});
     await releaseLease('a');

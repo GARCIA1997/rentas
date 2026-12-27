@@ -9,6 +9,7 @@
 import { app, prisma } from '../src/index.js';
 import { expireFinishedContracts } from '../src/services/contractService.js';
 import { addDays, mexicoToday } from '../src/utils/mexicoDate.js';
+import { checkHistoryProtection } from './history-protection.js';
 
 const PORT = Number(process.env.SMOKE_PORT || 4599);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -165,7 +166,11 @@ const checkCollections = async (token) => {
     const ended = await api(`/api/contracts/${contractId}`, { token });
     check('expira al día siguiente', ended.body?.status === 'EXPIRED', ended.body?.status);
   } finally {
-    if (created.tenantId) await prisma.tenant.delete({ where: { id: created.tenantId } });
+    if (created.tenantId) {
+      await prisma.rentPayment.deleteMany({ where: { tenantId: created.tenantId } });
+      await prisma.contract.deleteMany({ where: { tenantId: created.tenantId } });
+      await prisma.tenant.delete({ where: { id: created.tenantId } });
+    }
     if (created.propertyId) await prisma.property.delete({ where: { id: created.propertyId } });
     if (created.userId) await prisma.user.delete({ where: { id: created.userId } });
   }
@@ -207,6 +212,8 @@ const main = async () => {
 
     const stats = await api('/api/dashboard/stats', { token });
     check('GET /api/dashboard/stats responde 200', stats.status === 200, `status ${stats.status}`);
+
+    await checkHistoryProtection({ api, check, token });
 
     console.log('\n▶ plantillas de contrato');
     const templates = await api('/api/contract-templates', { token });
