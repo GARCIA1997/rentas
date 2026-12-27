@@ -33,7 +33,7 @@ const tenantTabs: TabItem[] = [
 // Pantallas de tarea sin tab bar: conversación de un reporte, asistentes y captura del INE.
 // Su salida es el botón atrás de cada una.
 const FULLSCREEN_ROUTE_PATTERN =
-  /^\/(profile\/reports\/[^/]+|tenants\/[^/]+\/reports\/[^/]+|contracts\/new|contracts\/[^/]+\/renew|tenants\/new)$/;
+  /^\/(profile\/reports\/[^/]+|tenants\/[^/]+\/reports\/[^/]+|contracts\/new|contracts\/[^/]+\/renew|contracts\/[^/]+\/handovers\/[^/]+|tenants\/new)$/;
 
 const sideLink = 'flex items-center gap-3 px-3 min-h-11 rounded-lg text-[15px] font-medium transition-colors';
 

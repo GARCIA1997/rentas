@@ -1,15 +1,11 @@
-import { randomUUID } from 'crypto';
-import fs from 'fs/promises';
-import path from 'path';
-import sharp from 'sharp';
 import { prisma } from '../db/prisma.js';
 import { mexicoToday } from '../utils/mexicoDate.js';
 import { getMyTenant } from './meService.js';
 import { notifyAdmins, notifyUsers } from './notificationService.js';
 import { recordTransaction } from './rentPaymentService.js';
+import { isPdf, normalizePhoto, removeUpload, saveUpload, uploadPath } from './uploadStorage.js';
 
-const PROOFS_DIR = path.join(process.cwd(), 'uploads', 'payment-proofs');
-const MAX_LONG_EDGE = 2000;
+const FOLDER = 'payment-proofs';
 
 const includeRelations = {
   payment: {
@@ -27,22 +23,13 @@ const includeRelations = {
 
 const money = (amount) => `$${Number(amount).toLocaleString('es-MX')}`;
 
-// Se decide por el contenido, no por el tipo que declara el cliente. Las imágenes se
-// recodifican, lo que además descarta la ubicación GPS del EXIF.
 const prepareFile = async (buffer) => {
-  if (buffer.subarray(0, 5).toString('latin1') === '%PDF-') {
-    return { buffer, mimeType: 'application/pdf', extension: 'pdf' };
-  }
-  try {
-    const image = await sharp(buffer)
-      .rotate()
-      .resize(MAX_LONG_EDGE, MAX_LONG_EDGE, { fit: 'inside', withoutEnlargement: true })
-      .jpeg({ quality: 82, mozjpeg: true })
-      .toBuffer();
-    return { buffer: image, mimeType: 'image/jpeg', extension: 'jpg' };
-  } catch {
-    throw { status: 400, message: 'El comprobante debe ser una imagen o un PDF válido' };
-  }
+  if (isPdf(buffer)) return { buffer, mimeType: 'application/pdf', extension: 'pdf' };
+  const image = await normalizePhoto(buffer, {
+    maxEdge: 2000,
+    message: 'El comprobante debe ser una imagen o un PDF válido',
+  });
+  return { buffer: image, mimeType: 'image/jpeg', extension: 'jpg' };
 };
 
 export const submitProof = async (userId, paymentId, { file, amount, paidAt }) => {
@@ -66,10 +53,7 @@ export const submitProof = async (userId, paymentId, { file, amount, paidAt }) =
   }
 
   const { buffer, mimeType, extension } = await prepareFile(file.buffer);
-  const fileName = `${randomUUID()}.${extension}`;
-  const filePath = path.join(PROOFS_DIR, fileName);
-  await fs.mkdir(PROOFS_DIR, { recursive: true });
-  await fs.writeFile(filePath, buffer);
+  const fileName = await saveUpload(FOLDER, buffer, extension);
 
   let proof;
   try {
@@ -86,7 +70,7 @@ export const submitProof = async (userId, paymentId, { file, amount, paidAt }) =
       });
     });
   } catch (error) {
-    await fs.rm(filePath, { force: true });
+    await removeUpload(FOLDER, fileName);
     throw error;
   }
 
@@ -110,7 +94,7 @@ export const getProofFile = async (id) => {
   if (!proof) {
     throw { status: 404, message: 'Comprobante no encontrado' };
   }
-  return { filePath: path.join(PROOFS_DIR, proof.fileName), mimeType: proof.mimeType };
+  return { filePath: uploadPath(FOLDER, proof.fileName), mimeType: proof.mimeType };
 };
 
 // El cambio de estado condicionado a PENDING es el candado: si dos administradores
