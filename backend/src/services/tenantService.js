@@ -3,6 +3,7 @@ import path from 'path';
 import { prisma } from '../db/prisma.js';
 import { normalizeIneImageForStorage } from './imagePreprocessor.js';
 import { recordAudit } from './auditService.js';
+import { currentContract } from '../utils/currentContract.js';
 import { optOut } from '../whatsapp/outbox.js';
 
 const UPLOADS_DIR = path.join(process.cwd(), 'uploads', 'tenants');
@@ -13,17 +14,19 @@ const activeContractInclude = {
   contracts: {
     where: { status: 'ACTIVE' },
     include: { property: { select: { id: true, name: true, city: true } } },
-    orderBy: { startDate: 'desc' },
-    take: 1,
   },
 };
 
+// El frontend toma contracts[0] como el contrato vigente.
+const withCurrentContract = (tenant) => ({ ...tenant, contracts: [currentContract(tenant.contracts)].filter(Boolean) });
+
 export const listTenants = async ({ isArchived = false } = {}) => {
-  return prisma.tenant.findMany({
+  const tenants = await prisma.tenant.findMany({
     where: { archivedAt: isArchived ? { not: null } : null },
     include: activeContractInclude,
     orderBy: { createdAt: 'desc' },
   });
+  return tenants.map(withCurrentContract);
 };
 
 export const getTenant = async (id) => {
@@ -36,7 +39,7 @@ export const getTenant = async (id) => {
     throw { status: 404, message: 'Inquilino no encontrado' };
   }
 
-  return tenant;
+  return withCurrentContract(tenant);
 };
 
 // Links a tenant record to a self-registered user account when their phone

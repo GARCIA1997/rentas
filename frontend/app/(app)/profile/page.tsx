@@ -8,6 +8,7 @@ import { useScreenState } from '@/hooks/useScreenState';
 import { hasScreenState } from '@/lib/screenState';
 import { useTabParam } from '@/hooks/useTabParam';
 import { handoverLabels, meApi, MyTenant, Contract, RentPayment, MaintenanceReport, getBalance, getPaymentLabel, getPaymentsDue, getScheduledPayments } from '@/lib/api';
+import { currentContract } from '@/lib/contractTerm';
 import { formatDate } from '@/lib/formatDate';
 import { useToast } from '@/components/ToastProvider';
 import { formatMoney } from '@/lib/formatMoney';
@@ -128,7 +129,7 @@ function TenantProfile() {
     [paymentSegment, pendingPayments, scheduledPayments, paidPayments],
   );
 
-  const activeContract = contracts.find((c) => c.status === 'ACTIVE') ?? contracts[0];
+  const activeContract = currentContract(contracts) ?? contracts[0];
   // De todos los contratos: tras renovar, el acta de entrega se queda en el primero.
   const documents = contracts.flatMap((contract) => [
     ...(contract.signedCopy

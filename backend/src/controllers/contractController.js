@@ -1,5 +1,6 @@
 import { body, validationResult } from 'express-validator';
 import * as contractService from '../services/contractService.js';
+import { previewTransfer } from '../services/contractTransferService.js';
 import { stopAutoRenewal } from '../services/contractLifecycleService.js';
 
 // Shared between create/update: the terms that can be set/edited.
@@ -36,11 +37,17 @@ const termValidators = [
 const createValidators = [
   body('tenantId').notEmpty().withMessage('Elige un inquilino'),
   body('propertyId').notEmpty().withMessage('Elige una propiedad'),
+  body('transferredFromId').optional().isString(),
   ...termValidators,
 ];
 
 const cancelValidators = [
   body('reason').trim().notEmpty().withMessage('Escribe el motivo de la cancelación').isLength({ max: 1000 }).withMessage('El motivo no puede pasar de 1000 caracteres'),
+];
+
+const signValidators = [
+  body('includeDeposit').optional().isBoolean({ strict: true }).withMessage('Valor inválido'),
+  body('rentCredit').optional().isFloat({ min: 0, max: 9999999999 }).withMessage('El descuento no puede ser negativo').toFloat(),
 ];
 
 const runValidators = async (req, validators) => {
@@ -150,8 +157,12 @@ export const downloadPdf = async (req, res, next) => {
 
 export const markSigned = async (req, res, next) => {
   try {
-    // includeDeposit: casilla "Generar pago de depósito" del modal de firma (por defecto sí).
-    const contract = await contractService.markAsSigned(req.params.id, req.body.signedDigitallyPhone, req.body.includeDeposit !== false);
+    const errors = await runValidators(req, signValidators);
+    if (!errors.isEmpty()) {
+      return res.status(422).json({ errors: errors.array() });
+    }
+    const { signedDigitallyPhone, includeDeposit, rentCredit } = req.body;
+    const contract = await contractService.markAsSigned(req.params.id, { signedDigitallyPhone, includeDeposit, rentCredit });
     res.json(contract);
   } catch (error) {
     next(error);
@@ -167,6 +178,15 @@ export const cancel = async (req, res, next) => {
 
     const contract = await contractService.cancelContract(req.params.id, req.body.reason);
     res.json(contract);
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Lo que pasará con el contrato anterior al firmar un cambio de propiedad
+export const getTransfer = async (req, res, next) => {
+  try {
+    res.json(await previewTransfer(req.params.id));
   } catch (error) {
     next(error);
   }

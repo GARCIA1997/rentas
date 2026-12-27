@@ -1,4 +1,5 @@
 import { prisma } from '../db/prisma.js';
+import { currentContract } from '../utils/currentContract.js';
 import path from 'path';
 import { generateReceiptPdf } from './rentPaymentService.js';
 
@@ -13,8 +14,6 @@ export const getMyTenant = async (userId) => {
         include: {
           property: { select: { id: true, name: true, address: true, city: true, propertyType: true } },
         },
-        orderBy: { startDate: 'desc' },
-        take: 1,
       },
     },
   });
@@ -24,7 +23,7 @@ export const getMyTenant = async (userId) => {
   }
 
   const { contracts, ...tenantFields } = tenant;
-  return { ...tenantFields, currentProperty: contracts[0]?.property ?? null };
+  return { ...tenantFields, currentProperty: currentContract(contracts)?.property ?? null };
 };
 
 export const getMyContracts = async (userId) => {

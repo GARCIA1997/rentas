@@ -6,6 +6,8 @@ import Link from 'next/link';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { Modal } from '@/components/Modal';
 import { ContractEditModal } from '@/components/contracts/ContractEditModal';
+import { SignedModal } from '@/components/contracts/SignedModal';
+import { TransferRows } from '@/components/contracts/TransferRows';
 import { LegalWarnings } from '@/components/contracts/LegalWarnings';
 import { ChoiceRow, Form, FormError, FormSection, SwitchField, TextAreaField, ValueRow, useFormId } from '@/components/ios/Form';
 import { ListSkeleton } from '@/components/ios/Controls';
@@ -35,7 +37,7 @@ const waLink = (phone: string) => `https://wa.me/52${phone.replace(/\D/g, '').sl
 // Elegible para renovar: ACTIVE y termina dentro de 2 meses, contando el último día (mismo
 // criterio que el backend).
 function isRenewable(contract: Contract) {
-  if (contract.status !== 'ACTIVE' || !contract.endDate) return false;
+  if (contract.status !== 'ACTIVE' || !contract.endDate || contract.transferredTo?.length) return false;
   const limit = new Date();
   limit.setMonth(limit.getMonth() + 2);
   return daysUntil(contract.endDate) >= 0 && new Date(contract.endDate) <= limit;
@@ -95,6 +97,7 @@ function ContractCancelModal({
         <p className="flex items-start gap-2.5 rounded-xl bg-danger/10 px-4 py-3 text-[15px] leading-5 text-danger">
           <span className="material-symbols-outlined text-[20px]">warning</span>
           Se eliminarán las rentas sin pagar, también las vencidas, y la propiedad quedará libre. Los pagos ya registrados se conservan.
+          {contract.transferredFrom && ` El contrato de ${contract.transferredFrom.property.name} sigue terminado: cancelar no lo reactiva.`}
         </p>
         <FormSection title="Motivo" footer={`${reason.length} de 1000 caracteres`}>
           <TextAreaField
@@ -117,63 +120,6 @@ function ContractCancelModal({
           <ValueRow label="Máximo por daños">{contract.penaltyRules?.maxDamageCharge ? money(contract.penaltyRules.maxDamageCharge) : 'Sin definir'}</ValueRow>
         </FormSection>
       </Form>
-    </Modal>
-  );
-}
-
-function SignedModal({
-  contract,
-  isOpen,
-  onClose,
-  onSigned,
-}: {
-  contract: Contract;
-  isOpen: boolean;
-  onClose: () => void;
-  onSigned: () => void;
-}) {
-  const { token } = useAuth();
-  const { showToast } = useToast();
-  const [digital, setDigital] = useState(true);
-  const [includeDeposit, setIncludeDeposit] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
-
-  const submit = async () => {
-    if (!token) return;
-    setIsSaving(true);
-    try {
-      await contractsApi.markSigned(contract.id, digital, token, includeDeposit);
-      showToast('Contrato marcado como firmado.', 'success');
-      onSigned();
-      onClose();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error al marcar como firmado', 'error');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title="¿Cómo se firmó?"
-      action={{ label: isSaving ? 'Guardando…' : 'Confirmar', onClick: submit, disabled: isSaving }}
-    >
-      <div className="space-y-6">
-        <FormSection>
-          <ChoiceRow label="Digital, por teléfono" detail="El inquilino firmó desde su teléfono" selected={digital} onSelect={() => setDigital(true)} />
-          <ChoiceRow label="Física, en papel" detail="Ambas partes firmaron el documento impreso" selected={!digital} onSelect={() => setDigital(false)} />
-        </FormSection>
-        <FormSection footer={`Al confirmar se genera el calendario completo de ${contract.durationMonths} pagos.`}>
-          <SwitchField
-            label="Cobrar depósito"
-            detail={`Crea un pago por ${money(contract.depositAmount)}`}
-            checked={includeDeposit}
-            onChange={setIncludeDeposit}
-          />
-        </FormSection>
-      </div>
     </Modal>
   );
 }
@@ -318,6 +264,7 @@ export default function ContractDetailPage() {
   const canCancel = contract.status === 'ACTIVE';
   const canDelete = contract.status === 'DRAFT';
   const canRenew = isRenewable(contract);
+  const canTransfer = ['ACTIVE', 'EXPIRED'].includes(contract.status) && !contract.transferredTo?.length;
 
   const rentPayments = payments
     .filter((p) => p.paymentType !== 'DEPOSIT' && !p.lateFeeForId && !p.settlementId)
@@ -392,6 +339,8 @@ export default function ContractDetailPage() {
               </p>
             </article>
           )}
+
+          <TransferRows contract={contract} />
 
           <LegalWarnings warnings={contract.legalWarnings ?? []} />
 
@@ -648,6 +597,12 @@ export default function ContractDetailPage() {
                 Renovar contrato
               </button>
             )}
+            {canTransfer && (
+              <button type="button" onClick={() => router.push(`/contracts/new?from=${contract.id}`)} className={btnNeutral}>
+                <span className="material-symbols-outlined text-[22px]">move_down</span>
+                Cambiar de propiedad
+              </button>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
@@ -696,7 +651,7 @@ export default function ContractDetailPage() {
         onClose={() => setIsCancelOpen(false)}
         onCancelled={() => loadContract({ silent: true })}
       />
-      <SignedModal contract={contract} isOpen={isSignedOpen} onClose={() => setIsSignedOpen(false)} onSigned={() => loadContract({ silent: true })} />
+      {isSignedOpen && <SignedModal contract={contract} onClose={() => setIsSignedOpen(false)} onSigned={() => loadContract({ silent: true })} />}
     </ProtectedRoute>
   );
 }

@@ -1,9 +1,10 @@
 import { prisma } from '../db/prisma.js';
-import { settleDeposit } from '../utils/depositSettlement.js';
+import { settleDeposit, splitRefund } from '../utils/depositSettlement.js';
 import { formatMoney } from '../utils/formatMoney.js';
 import { addDays, mexicoToday } from '../utils/mexicoDate.js';
 import { recordAudit } from './auditService.js';
 import { contractChain } from './contractChain.js';
+import { lockProperties } from './contractLock.js';
 import { buildSettlementHtml } from './depositSettlementPdf.js';
 import { getMyTenant } from './meService.js';
 import { notifyUsers } from './notificationService.js';
@@ -28,6 +29,19 @@ const contractSelect = {
   representative: { select: { fullName: true } },
   handovers: { where: { type: 'DEVOLUCION', closedAt: { not: null } } },
   renewedContracts: { where: { status: 'DRAFT' }, select: { id: true } },
+  transferredTo: {
+    where: { status: { not: 'CANCELLED' } },
+    select: {
+      id: true,
+      tenantId: true,
+      propertyId: true,
+      status: true,
+      startDate: true,
+      depositAmount: true,
+      property: { select: { name: true } },
+      rentPayments: { where: { paymentType: 'DEPOSIT' }, select: { id: true, amountDue: true, amountPaid: true, settlementId: true } },
+    },
+  },
   settlement: true,
 };
 
@@ -55,6 +69,14 @@ const present = ({ settlement, handovers, depositReturnPolicy }) => {
   };
 };
 
+/** El contrato de la nueva propiedad, si puede recibir lo que sobre de este depósito. */
+const transferTarget = ({ transferredTo: [next] }) => {
+  if (next?.status !== 'ACTIVE' || Number(next.depositAmount) === 0) return null;
+  const [deposit] = next.rentPayments;
+  const pending = deposit ? deposit.amountDue.minus(deposit.amountPaid) : next.depositAmount;
+  return { ...next, deposit, pending: Number(pending) };
+};
+
 /**
  * Estado de cuenta al devolver el inmueble, de toda la cadena de renovaciones. `blockers` son
  * decisiones sobre dinero que la app no puede tomar sola y hay que resolver antes.
@@ -72,7 +94,11 @@ const buildStatement = async (client, contract) => {
   });
 
   const deposits = payments.filter(({ paymentType }) => paymentType === 'DEPOSIT');
-  const isAfterReturn = ({ paymentType, dueDate }) => paymentType === 'RENT' && dueDate > handover.date;
+  // En un cambio de propiedad la renta se debe hasta el día previo al nuevo contrato, aunque las
+  // llaves se entreguen antes: al firmarlo ya se descontaron los días sin usar.
+  const [next] = contract.transferredTo;
+  const lastRentDay = next ? addDays(next.startDate, -1) : handover.date;
+  const isAfterReturn = ({ paymentType, dueDate }) => paymentType === 'RENT' && dueDate > lastRentDay;
   const unpaid = payments.filter(({ paymentType, status }) => paymentType !== 'DEPOSIT' && status !== 'PAID');
   const futureRents = payments.filter((payment) => isAfterReturn(payment));
   const debts = unpaid.filter((payment) => !isAfterReturn(payment));
@@ -80,6 +106,9 @@ const buildStatement = async (client, contract) => {
   const blockers = [];
   if (contract.renewedContracts.length > 0) {
     blockers.push('Este contrato tiene una renovación en borrador. Elimínala antes de liquidar.');
+  }
+  if (next?.status === 'DRAFT') {
+    blockers.push(`El cambio a ${next.property.name} sigue en borrador. Fírmalo o elimínalo antes de liquidar.`);
   }
   for (const rent of futureRents.filter(({ status, amountPaid }) => status !== 'PAID' && amountPaid.gt(0))) {
     blockers.push(
@@ -90,6 +119,7 @@ const buildStatement = async (client, contract) => {
     blockers.push('Hay un comprobante de pago por revisar. Apruébalo o recházalo en Pagos.');
   }
 
+  const target = transferTarget(contract);
   const deduction = Number(handover.depositDeduction ?? 0);
   const statement = {
     returnDate: handover.date,
@@ -109,6 +139,7 @@ const buildStatement = async (client, contract) => {
       .filter(({ status }) => status === 'PAID')
       .reduce((sum, { amountPaid }) => sum + Number(amountPaid), 0),
     voidedRents: futureRents.filter(({ status }) => status !== 'PAID').length,
+    transfer: target && { contractId: target.id, property: target.property.name, pending: target.pending },
     blockers,
   };
   return { statement, deposits, voidedRentIds: futureRents.filter(({ status }) => status !== 'PAID').map(({ id }) => id) };
@@ -125,10 +156,7 @@ export const getSettlement = async (contractId) => {
 
 // El mismo candado que la firma y la prórroga: ninguna corre mientras se cierran las cuentas.
 const lockContract = async (tx, id) => {
-  await tx.$queryRaw`
-    SELECT "Property"."id" FROM "Property"
-    JOIN "Contract" ON "Contract"."propertyId" = "Property"."id"
-    WHERE "Contract"."id" = ${id} FOR UPDATE`;
+  await lockProperties(tx, id);
   return findContract(tx, id);
 };
 
@@ -159,14 +187,37 @@ const closeDeposits = async (tx, deposits, settlementId) => {
 };
 
 /**
+ * Deja registrado el depósito de la nueva propiedad y le abona lo que se traspasa. Lo que falte
+ * queda por cobrar. No es dinero nuevo: por eso el abono lleva el método DEPOSITO.
+ */
+const fundNextDeposit = async (tx, target, { amount, createdBy, settlementId }) => {
+  const today = mexicoToday();
+  const deposit =
+    target.deposit ??
+    (await tx.rentPayment.create({
+      data: {
+        contractId: target.id,
+        tenantId: target.tenantId,
+        propertyId: target.propertyId,
+        amountDue: target.depositAmount,
+        dueDate: target.startDate > today ? target.startDate : today,
+        paymentMethod: 'MANUAL',
+        paymentType: 'DEPOSIT',
+      },
+    }));
+  if (amount > 0) await recordTransaction(tx, deposit.id, { amount, method: 'DEPOSITO', createdBy, settlementId });
+};
+
+/**
  * Cierra las cuentas del contrato: cobra los descuentos, los cubre junto con los adeudos usando
  * el depósito, termina el contrato y libera la propiedad. `expectedRefund` es lo que vio el
  * administrador; si entretanto cambió algún pago, no se liquida con otro importe.
- * `waivesDepositBalance` confirma que lo que falta del depósito no se recibió.
+ * `waivesDepositBalance` confirma que lo que falta del depósito no se recibió, y
+ * `transfersDeposit` pasa lo que sobre al contrato de la nueva propiedad en vez de devolverlo.
  */
 export const createSettlement = async (
   contractId,
-  { depositHeld, deductions, expectedRefund, waivesDepositBalance },
+  { depositHeld, deductions, expectedRefund, waivesDepositBalance, transfersDeposit },
   userId
 ) => {
   const contract = await prisma.$transaction(async (tx) => {
@@ -183,7 +234,12 @@ export const createSettlement = async (
       throw { status: 400, field: 'depositHeld', message: 'Indica cuánto recibiste de depósito' };
     }
     const result = settleDeposit(held, [...statement.debts, ...deductions]);
-    if (result.refund !== Number(expectedRefund)) {
+    const target = transferTarget(locked);
+    if (transfersDeposit && !target) {
+      throw { status: 409, message: 'No hay un contrato vigente en otra propiedad al cual pasar el depósito' };
+    }
+    const { transferred, refund } = splitRefund(result.refund, transfersDeposit ? target.pending : 0);
+    if (refund !== Number(expectedRefund)) {
       throw { status: 409, message: 'Los pagos de este contrato cambiaron. Revisa de nuevo el resultado antes de liquidar.' };
     }
 
@@ -192,7 +248,8 @@ export const createSettlement = async (
         contractId,
         depositHeld: held,
         appliedAmount: result.applied,
-        refundAmount: result.refund,
+        transferredAmount: transferred,
+        refundAmount: refund,
         lines: result.lines.map(({ concept, amount, applied }) => ({ concept, amount, applied })),
         createdBy: userId,
       },
@@ -208,6 +265,7 @@ export const createSettlement = async (
         });
       }
     }
+    if (target) await fundNextDeposit(tx, target, { amount: transferred, createdBy: userId, settlementId: settlement.id });
     await closeDeposits(tx, deposits, settlement.id);
     await tx.rentPayment.deleteMany({ where: { id: { in: voidedRentIds } } });
     await endContract(tx, locked, statement.returnDate);
@@ -216,7 +274,7 @@ export const createSettlement = async (
       action: 'DEPOSIT_SETTLED',
       entityType: 'Contract',
       entityId: contractId,
-      summary: `Liquidó el depósito de ${describe(locked)}: recibido ${formatMoney(held)}, descontado ${formatMoney(result.applied)}, por devolver ${formatMoney(result.refund)}`,
+      summary: `Liquidó el depósito de ${describe(locked)}: recibido ${formatMoney(held)}, descontado ${formatMoney(result.applied)}, ${transferred > 0 ? `traspasado a ${target.property.name} ${formatMoney(transferred)}, ` : ''}por devolver ${formatMoney(result.refund)}`,
     });
     return locked;
   });
@@ -246,7 +304,8 @@ const notifyTenant = async ({ tenant }, type, message) => {
 
 /**
  * Deshace los importes para corregirlos. El contrato sigue terminado y la propiedad libre: el
- * inmueble ya se devolvió, y eso no cambia por haber sumado mal.
+ * inmueble ya se devolvió, y eso no cambia por haber sumado mal. El depósito de la nueva
+ * propiedad se queda como cobro pendiente, listo para volver a recibir el traspaso.
  */
 export const deleteSettlement = async (contractId) =>
   prisma.$transaction(async (tx) => {
@@ -259,8 +318,11 @@ export const deleteSettlement = async (contractId) =>
 
     const transactions = await tx.paymentTransaction.findMany({
       where: { settlementId: settlement.id },
-      select: { paymentId: true },
+      select: { paymentId: true, payment: { select: { paymentType: true, settlementId: true } } },
     });
+    if (transactions.some(({ payment }) => payment.paymentType === 'DEPOSIT' && payment.settlementId)) {
+      throw { status: 409, message: 'El depósito traspasado ya se liquidó en el contrato de la nueva propiedad. Deshaz primero esa liquidación.' };
+    }
     await tx.paymentTransaction.deleteMany({ where: { settlementId: settlement.id } });
 
     const deductions = await tx.rentPayment.findMany({
