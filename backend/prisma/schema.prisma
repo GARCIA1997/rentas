@@ -156,6 +156,8 @@ model Tenant {
   // sólo vía endpoints autenticados de admin (nunca públicas, son datos personales sensibles).
   ineFrontUrl           String?
   ineBackUrl            String?
+  // Consentimiento para recibir avisos por WhatsApp. null = no autorizó, no se le envía nada.
+  whatsappOptInAt       DateTime?
   createdAt             DateTime    @default(now())
   updatedAt             DateTime    @updatedAt
 
@@ -165,6 +167,7 @@ model Tenant {
   rentPayments          RentPayment[]
   maintenanceReports    MaintenanceReport[]
   invites               RegistrationInvite[]
+  whatsappMessages      WhatsAppMessage[]
 
   @@index([userId])
   @@index([status])
@@ -397,4 +400,85 @@ model RegistrationInvite {
 
   @@index([token])
   @@index([tenantId])
+}
+
+enum WhatsAppMessageKind {
+  PAYMENT_UPCOMING
+  PAYMENT_OVERDUE
+  PAYMENT_RECEIPT
+  CONTRACT_SIGNED
+  CONTRACT_EXPIRING
+  REPORT_UPDATE
+  TEST
+}
+
+enum WhatsAppMessageStatus {
+  QUEUED
+  SENDING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  UNCONFIRMED // el worker murió a media entrega: pudo salir o no, no se reenvía solo
+  CANCELLED // dejó de aplicar antes de salir (ya pagó, retiró el consentimiento, caducó)
+}
+
+enum WhatsAppSessionStatus {
+  UNLINKED
+  PAIRING
+  CONNECTING
+  CONNECTED
+  LOGGED_OUT
+  BLOCKED
+}
+
+enum WhatsAppCommand {
+  LINK
+  UNLINK
+}
+
+// Cola de salida (outbox). La API sólo inserta aquí, en la misma transacción que el cambio
+// de negocio; quien envía es el worker (src/whatsappWorker.js).
+model WhatsAppMessage {
+  id                    String      @id @default(cuid())
+  tenantId              String?     // null sólo en el mensaje de prueba
+  kind                  WhatsAppMessageKind
+  body                  String      @db.Text
+  // Id del pago, contrato o reporte del que habla. Sin FK: apunta a tablas distintas según kind.
+  referenceId           String?
+  hasDocument           Boolean     @default(false) // el PDF se genera al enviar, no se guarda aquí
+  phone                 String?     // sólo prueba; para inquilinos se lee el teléfono vigente al enviar
+  dedupeKey             String      @unique
+  status                WhatsAppMessageStatus @default(QUEUED)
+  attempts              Int         @default(0)
+  queuedAt              DateTime    @default(now())
+  nextAttemptAt         DateTime    @default(now())
+  providerMessageId     String?     @unique
+  lastError             String?
+  sentAt                DateTime?
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  tenant                Tenant?     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
+  @@index([tenantId])
+  @@index([createdAt])
+}
+
+// Fila única (id = "default"): el estado del número vinculado y el canal entre API y worker.
+// Las credenciales de WhatsApp NO viven aquí, sino en el SQLite del worker.
+model WhatsAppSession {
+  id                    String      @id @default("default")
+  enabled               Boolean     @default(false) // interruptor general de envíos a inquilinos
+  status                WhatsAppSessionStatus @default(UNLINKED)
+  phone                 String?
+  qr                    String?     @db.Text
+  pairingCode           String?
+  lastError             String?
+  command               WhatsAppCommand?
+  commandPhone          String?     // LINK con código en vez de QR
+  workerId              String?     // arrendamiento: un solo worker por número
+  heartbeatAt           DateTime?
+  updatedAt             DateTime    @updatedAt
 }

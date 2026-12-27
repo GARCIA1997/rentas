@@ -13,6 +13,7 @@ router.get('/:id/ine-back', tenantController.getIneBack);
 router.get('/:id/reports', tenantController.getReports);
 router.post('/', tenantController.uploadIneImages, tenantController.create);
 router.put('/:id', tenantController.update);
+router.put('/:id/whatsapp-consent', tenantController.updateWhatsAppConsent);
 router.delete('/:id', tenantController.remove);
 
 export default router;

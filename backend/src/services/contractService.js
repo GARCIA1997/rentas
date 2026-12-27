@@ -1,11 +1,12 @@
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db/prisma.js';
 import fs from 'fs';
 import path from 'path';
 import { renderTemplate, buildContractVariables, generatePdfBuffer } from './pdfService.js';
 import { calculateSuggestedRent, isContractRenewalEligible } from '../utils/rentCalculation.js';
 import { checkStatutoryCompliance } from '../db/legalFramework.js';
+import { enqueue } from '../whatsapp/outbox.js';
+import { contractSignedMessage, isBackfilled } from '../whatsapp/messages.js';
 
-const prisma = new PrismaClient();
 const UPLOADS_DIR = path.join(process.cwd(), 'uploads', 'contracts');
 
 const ensureUploadsDir = () => {
@@ -345,6 +346,10 @@ export const markAsSigned = async (id, signedDigitallyPhone, includeDeposit = tr
     });
 
     await tx.property.update({ where: { id: contract.propertyId }, data: { status: 'OCUPADA' } });
+
+    if (!isBackfilled(signed.startDate, signed.signedAt)) {
+      await enqueue([contractSignedMessage(signed)], tx);
+    }
 
     return signed;
   });

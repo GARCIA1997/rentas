@@ -18,8 +18,8 @@ el sistema acepta hoy, ver `frontend/lib/api.ts:VALID_CITIES`). Cubre el ciclo c
 5. Renovación manual de contratos con sugerencia de aumento de renta.
 6. Portal del inquilino: cada inquilino con cuenta ve su contrato, su historial de pagos y
    descarga sus propios recibos/contrato.
-7. Envío de recibos/contratos al inquilino por WhatsApp (`wa.me` deep link, no hay API de
-   WhatsApp Business — es un link que abre WhatsApp con el mensaje precargado).
+7. Avisos automáticos al inquilino por WhatsApp (recibos, recordatorios, contratos, reportes)
+   con un worker aparte — ver "WhatsApp". Los botones que abren `wa.me` siguen como envío a mano.
 
 Hay un solo rol administrador de facto (`ADMIN`) más los inquilinos (`INQUILINO`); no hay
 multi-tenancy entre distintos administradores/dueños de propiedades.
@@ -262,6 +262,14 @@ PUT    /me/notifications/read-all  ← mismo endpoint para admin e inquilino, ca
 
 POST   /me/push-subscriptions      ← guarda una suscripción Web Push del dispositivo actual
 DELETE /me/push-subscriptions      ← la da de baja (body: { endpoint })
+
+PUT    /tenants/:id/whatsapp-consent   ← { optIn } — sin esto no se le envía nada
+
+GET    /whatsapp/status        ← todo /whatsapp es sólo admin; incluye el QR (no-store)
+POST   /whatsapp/link | /whatsapp/unlink     ← órdenes al worker; link acepta { phone } para código
+PUT    /whatsapp/settings      ← { enabled }, interruptor general
+POST   /whatsapp/test          ← mensaje al teléfono del propio admin
+GET    /whatsapp/messages      POST /whatsapp/messages/:id/retry
 
 GET    /health                 ← sin auth, usado por el healthcheck de deploy
 ```
@@ -599,7 +607,8 @@ se dispare al importar `app` en los tests ni en el smoke test.
   `status` sólo se recalcula al escribir el registro (crear/editar, ver
   `computeStatus()` en `rentPaymentService.js`), así que un pago sin tocar puede seguir
   marcado `PENDING` mucho después de su fecha límite. El scheduler compara `dueDate`
-  contra la fecha actual directamente, igual que haría un `PUT` que lo tocara.
+  contra `mexicoToday()`, no contra el instante actual: `dueDate` se guarda a medianoche UTC,
+  y comparar con `now` a las 9:00 daba por vencido un pago el mismo día en que tocaba pagarlo.
   `paidDate: null` es el filtro de "todavía debe algo" — coherente con que el único
   camino que marca un pago como pagado (`markAsPaid`) siempre pone `amountPaid` y
   `paidDate` juntos, nunca uno sin el otro.
@@ -609,6 +618,48 @@ se dispare al importar `app` en los tests ni en el smoke test.
 - Reusa el mismo par notificación-in-app + Web Push que `reportService.js`
   (`NotificationLog` + `sendPushToUsers`), bajo `NotificationType.PAYMENT_REMINDER`
   (existía en el enum desde la migración inicial, sin conectar hasta ahora).
+
+## WhatsApp: cola en Postgres + worker de Baileys
+
+La API **nunca habla con WhatsApp**: inserta en `WhatsAppMessage` (outbox) dentro de la misma
+transacción que el cambio de negocio, y `src/whatsappWorker.js`, un contenedor aparte, envía.
+Si WhatsApp se cae, cobrar sigue funcionando.
+
+| Archivo (`backend/src/whatsapp/`) | Responsabilidad |
+|---|---|
+| `messages.js` | Texto y clave de idempotencia de cada aviso (puro) |
+| `policy.js` | Horario 8–20 h, pausa de 8–20 s, tope diario, reintentos, caducidad (puro) |
+| `outbox.js` | Encolar, tomar, marcar estados, acuses, baja |
+| `deliver.js` | Entrega un mensaje: revalida, arma el PDF y llama al proveedor |
+| `baileysProvider.js` | **Único que conoce Baileys.** Para pasar a WhatsApp Cloud API se reemplaza éste |
+| `session.js` | Fila única `WhatsAppSession`: estado, órdenes de la API y arrendamiento del worker |
+
+Qué se encola: recibo al liquidar un pago (`rentPaymentService`), contrato al firmar
+(`contractService`), respuestas y cambios de estatus de un reporte (`reportService`), y a las
+9:00 los pagos próximos/vencidos y el fin de contrato a 60 y 30 días (`whatsappNoticeService`).
+
+**Tres candados antes de que salga algo**: el contenedor sólo existe con
+`COMPOSE_PROFILES=whatsapp`; `WhatsAppSession.enabled` nace en `false`; y cada inquilino necesita
+`whatsappOptInAt`. La prueba al admin es lo único que ignora los dos últimos.
+
+- **La idempotencia es `dedupeKey` único**, no una marca en `RentPayment`. Repetir un evento o el
+  cron no duplica; mover el vencimiento o volver a registrar un pago revertido sí genera otro.
+- **Un mensaje interrumpido queda `UNCONFIRMED` y no se reenvía solo**: no se sabe si llegó.
+- **Se revalida al enviar**: si ya pagó, revirtió, retiró la autorización o pasaron 72 h, se cancela.
+- **Registrar pagos o contratos viejos no avisa** (`isBackfilled`): poner al día el sistema no es
+  un evento para el inquilino.
+- **Nunca dos workers con el mismo número**: se desconectan entre sí y corrompen la sesión. Por eso
+  el arrendamiento con latido; tras una caída brusca el siguiente espera 45 s.
+- **La sesión vive en el volumen `ksared_whatsapp_session`, no en Postgres**, para que un respaldo
+  de la base no permita enviar como el número. Quien copie ese volumen sí puede.
+- El sqlite es `node:sqlite`, incluido en Node ≥ 22.13: por eso la imagen dejó Node 20.
+- Baileys no es oficial y el número puede ser bloqueado. Está fijado a versión exacta; antes de
+  subirla, probar con otro número y revisar sus avisos de seguridad.
+
+`npm run test:whatsapp` prueba todo contra Postgres con un proveedor falso (vacía la cola de esa
+base). Encenderlo: `COMPOSE_PROFILES=whatsapp` en el `.env`, `up -d`, y Ajustes → WhatsApp.
+Apagarlo: `docker compose ... stop whatsapp` además de quitar la variable, porque `up -d` no
+detiene un contenedor cuyo perfil se desactivó.
 
 ## Colorimetría y sistema de diseño (iOS 27)
 
@@ -698,7 +749,7 @@ que otra aplicación (Kredired) que **no es de este repo y nunca se toca** desde
 | | Kredired (ajeno) | ksared (este repo) |
 |---|---|---|
 | Carpeta en el VPS | `~/kredired` | `~/ksared` (= `DEPLOY_PATH`) |
-| Contenedores | `kredired-app-1`, `kredired-db-1` | `ksared_postgres`, `ksared_backend`, `ksared_frontend` |
+| Contenedores | `kredired-app-1`, `kredired-db-1` | `ksared_postgres`, `ksared_backend`, `ksared_frontend`, `ksared_whatsapp` (opcional) |
 | Puertos de host (127.0.0.1) | 3000, 5432 | 3001 (frontend), 4001 (backend), 5433 (postgres) |
 | Vhost nginx | `/etc/nginx/sites-available/kredired` | `/etc/nginx/sites-available/ksared` |
 | Certificado SSL | `kredired.cloud` | `ksared.kredired.cloud` |

@@ -15,6 +15,7 @@ import rentPaymentRoutes from './routes/rentPayments.js';
 import meRoutes from './routes/me.js';
 import inviteRoutes from './routes/invites.js';
 import reportRoutes from './routes/reports.js';
+import whatsappRoutes from './routes/whatsapp.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { startScheduler } from './scheduler.js';
 
@@ -49,6 +50,7 @@ app.use('/api/rent-payments', rentPaymentRoutes);
 app.use('/api/me', meRoutes);
 app.use('/api/invites', inviteRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/whatsapp', whatsappRoutes);
 
 // 404 handler
 app.use((req, res) => {

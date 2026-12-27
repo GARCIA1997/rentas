@@ -1,7 +1,7 @@
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../db/prisma.js';
 import { buildReceiptHtml, generatePdfBuffer } from './pdfService.js';
-
-const prisma = new PrismaClient();
+import { enqueue } from '../whatsapp/outbox.js';
+import { isBackfilled, receiptMessage } from '../whatsapp/messages.js';
 
 const includeRelations = {
   tenant: { select: { id: true, fullName: true, phone: true } },
@@ -60,6 +60,17 @@ export const createPayment = async (data) => {
   });
 };
 
+// Guarda el cambio y, si con él el pago quedó liquidado, encola su recibo en la misma
+// transacción. `whatsappQueued` le dice a la app que ya no hace falta enviarlo a mano.
+const saveAndQueueReceipt = (existing, data) =>
+  prisma.$transaction(async (tx) => {
+    const payment = await tx.rentPayment.update({ where: { id: existing.id }, data, include: includeRelations });
+    const justPaid = existing.status !== 'PAID' && payment.status === 'PAID';
+    if (!justPaid || isBackfilled(payment.dueDate, payment.createdAt)) return payment;
+    const queued = await enqueue([receiptMessage(payment)], tx);
+    return { ...payment, whatsappQueued: queued > 0 };
+  });
+
 export const updatePayment = async (id, data) => {
   const existing = await getPayment(id);
 
@@ -68,19 +79,15 @@ export const updatePayment = async (id, data) => {
   const dueDate = data.dueDate ?? existing.dueDate;
   const paidDate = data.paidDate !== undefined ? (data.paidDate ? new Date(data.paidDate) : null) : existing.paidDate;
 
-  return prisma.rentPayment.update({
-    where: { id },
-    data: {
-      amountDue,
-      amountPaid,
-      dueDate: new Date(dueDate),
-      paidDate,
-      paymentMethod: data.paymentMethod,
-      paymentType: data.paymentType,
-      notes: data.notes,
-      status: computeStatus(amountDue, amountPaid, dueDate, paidDate),
-    },
-    include: includeRelations,
+  return saveAndQueueReceipt(existing, {
+    amountDue,
+    amountPaid,
+    dueDate: new Date(dueDate),
+    paidDate,
+    paymentMethod: data.paymentMethod,
+    paymentType: data.paymentType,
+    notes: data.notes,
+    status: computeStatus(amountDue, amountPaid, dueDate, paidDate),
   });
 };
 
@@ -93,15 +100,11 @@ export const markAsPaid = async (id, paymentMethod) => {
   const existing = await getPayment(id);
   const paidDate = new Date();
 
-  return prisma.rentPayment.update({
-    where: { id },
-    data: {
-      amountPaid: existing.amountDue,
-      paidDate,
-      paymentMethod: paymentMethod ?? existing.paymentMethod,
-      status: 'PAID',
-    },
-    include: includeRelations,
+  return saveAndQueueReceipt(existing, {
+    amountPaid: existing.amountDue,
+    paidDate,
+    paymentMethod: paymentMethod ?? existing.paymentMethod,
+    status: 'PAID',
   });
 };
 
