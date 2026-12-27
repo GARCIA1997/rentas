@@ -74,7 +74,7 @@ export function InventoryFields({ terms, setTerms }: TermsProps) {
                   options={CONDITIONS.map((value) => ({ value, label: value }))}
                 />
                 <MoneyField
-                  label="Valor aproximado"
+                  label="Valor por pieza"
                   name={`inventory[${i}].value`}
                   placeholder="Opcional"
                   value={row.value}

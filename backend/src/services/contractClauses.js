@@ -143,7 +143,7 @@ const signatures = (landlord, tenant) => `
 
 const inventoryTable = (inventory, formatCurrency) => `
   <table class="annex-table">
-    <thead><tr><th>#</th><th>Artículo</th><th>Cant.</th><th>Estado</th><th>Valor</th><th>Observaciones</th></tr></thead>
+    <thead><tr><th>#</th><th>Artículo</th><th>Cant.</th><th>Estado</th><th>Valor c/u</th><th>Observaciones</th></tr></thead>
     <tbody>${inventory
       .map(
         ({ name, quantity, condition, value, notes }, i) =>

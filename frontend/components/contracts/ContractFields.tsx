@@ -66,14 +66,15 @@ export function KindFields({
       {propertyType === 'HOUSE' && (
         <SwitchField label="Se renta amueblada" checked={terms.isFurnished} onChange={set('isFurnished')} />
       )}
-      <SelectField
-        label="Plantilla"
-        name="templateId"
-        value={terms.templateId}
-        onChange={set('templateId')}
-        options={templates.map((t) => ({ value: t.id, label: t.name }))}
-        required
-      />
+      {templates.length > 1 && (
+        <SelectField
+          label="Plantilla"
+          name="templateId"
+          value={terms.templateId}
+          onChange={set('templateId')}
+          options={templates.map((t) => ({ value: t.id, label: t.name }))}
+        />
+      )}
     </FormSection>
   );
 }
@@ -96,7 +97,7 @@ export function AmountFields({ terms, setTerms, listPrice }: TermsProps & { list
       {terms.isFurnished && (
         <FormSection footer="Es parte de la renta total, no un cobro extra. En Michoacán la ley pide un contrato aparte para los muebles, y ahí aparece este monto.">
           <MoneyField
-            label="De eso, por los muebles"
+            label="Por los muebles"
             name="furnitureRent"
             max={Math.max(0, Number(terms.monthlyRent) - 0.01)}
             value={terms.furnitureRent}

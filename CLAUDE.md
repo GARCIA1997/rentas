@@ -56,14 +56,14 @@ rentas/
 │   │   ├── middleware/              # authenticateJWT, requireAdmin, requireTenant, errorHandler
 │   │   ├── db/
 │   │   │   ├── seed.js              # datos iniciales — credenciales del admin por env vars
-│   │   │   ├── contractTemplates.js # las 3 plantillas HTML de contrato (ver Contratos)
+│   │   │   ├── contractTemplates.js # las 4 plantillas HTML de contrato (ver Contratos)
 │   │   │   └── legalFramework.js    # fundamento legal por jurisdicción (ver Marco Legal)
 │   │   ├── utils/rentCalculation.js # sugerencia de renta, elegibilidad de renovación
 │   │   └── assets/icon.png          # logo embebido como data-URI en los PDFs
 │   ├── scripts/
 │   │   ├── smoke-test.js            # integración end-to-end contra Postgres real (usa `app`)
 │   │   ├── audit-contract-templates.js  # detecta/corrige contratos con plantilla equivocada
-│   │   └── preview-contract-pdf.js  # genera PDFs de muestra de las 3 plantillas
+│   │   └── preview-contract-pdf.js  # genera PDFs de muestra de cada plantilla y estado
 │   └── src/**/*.test.js             # unit tests junto al código que prueban
 │
 ├── frontend/
@@ -128,6 +128,7 @@ Comandos backend relevantes (`backend/package.json`):
 - `npm test` / `npm run test:ci` — unit tests (`node --test "src/**/*.test.js"`)
 - `npm run test:smoke` — integración contra una base ya migrada y sembrada
 - `npm run lint` / `npm run lint:fix`
+- `npm run db:templates` — actualiza en la base sólo las plantillas de contrato
 - `npm run db:seed`, `prisma:migrate`, `prisma:studio`
 
 Frontend: `npm run dev`, `npm run build`, `npm run lint`, `npx tsc --noEmit`.
@@ -236,6 +237,7 @@ GET    /contract-templates
 
 GET    /contracts/renewal-alerts   ← DEBE ir antes de /contracts/:id (colisión de rutas)
 GET    /contracts | /contracts/:id
+POST   /contracts/legal-check      ← avisos legales de un contrato aún sin crear
 POST   /contracts              PUT /contracts/:id             DELETE /contracts/:id
 POST   /contracts/:id/generate-pdf     GET /contracts/:id/pdf
 POST   /contracts/:id/mark-signed
@@ -293,24 +295,25 @@ PUT    /whatsapp/settings      ← { enabled }, interruptor general
 POST   /whatsapp/test          ← mensaje al teléfono del propio admin
 GET    /whatsapp/messages      POST /whatsapp/messages/:id/retry
 
+GET    /legal/profile          ← público: responsable de los datos personales
+PUT    /legal/profile          ← sólo admin
+
 GET    /health                 ← sin auth, usado por el healthcheck de deploy
 ```
 
 ## Contratos: generación de PDF y plantillas
 
-Tres plantillas HTML en `backend/src/db/contractTemplates.js`, sembradas por `seed.js`,
+Cuatro plantillas HTML en `backend/src/db/contractTemplates.js`, sembradas por `seed.js`,
 renderizadas con reemplazo simple de placeholders `{{variable}}` (`renderTemplate()` en
 `pdfService.js` — no es un motor de templates real, es un `.replace` con regex).
 
 **⚠️ El HTML que se renderiza vive en la base de datos (`ContractTemplate.templateContent`),
-no se lee del archivo en cada generación.** `generateContractPdf()` busca la plantilla por
-`contract.templateUsed` y usa lo que está en la tabla — editar `contractTemplates.js` no
-tiene ningún efecto en los PDFs hasta correr `npm run db:seed` (el seed hace `upsert` con
-`update: { templateContent: ... }`, así que sí actualiza plantillas existentes, no sólo
-crea nuevas). **`deploy.yml` sólo corre `prisma migrate deploy`, nunca `db:seed`** — tras
-mergear un cambio al HTML de una plantilla hay que correr el seed a mano en el VPS
-(`docker compose -f docker-compose.prod.yml --env-file .env run --rm backend npm run
-db:seed`) o el cambio queda sin efecto en producción indefinidamente, en silencio.
+no se lee del archivo en cada generación.** Editar `contractTemplates.js` no tiene efecto hasta
+correr `npm run db:templates`; `deploy.yml` lo hace en cada despliegue, después de migrar. No usar
+`db:seed` en producción para eso: también reescribe las propiedades de ejemplo.
+
+**El PDF de un contrato firmado no se regenera** (`generateContractPdf`): se conserva el texto que
+se firmó. Todo dato capturado pasa por `escapeHtml` antes de entrar al HTML.
 
 Los datos del tenant que llegan al PDF son los que el `select` de Prisma en
 `contractService.js` (`includeRelations.tenant`) decide traer — campos que existen en la
@@ -320,6 +323,8 @@ hace varias versiones, pero ausentes del `select` hasta que se agregaron explíc
 
 - **`CASA_TEMPLATE`** — casa habitación (`propertyType: 'HOUSE'`).
 - **`LOCAL_TEMPLATE`** — local comercial (`propertyType: 'LOCAL'`).
+- **`AMUEBLADA_TEMPLATE`** — casa amueblada (`HOUSE` + `isFurnished`). Comparte `houseTemplate()`
+  con la de casa, para no corregir dos veces el clausulado. Ver "Casa amueblada".
 - **`COAHUAYANA_TEMPLATE`** — versión enriquecida con inventario, reglas de convivencia,
   estacionamiento y testigo (`propertyType: null`, agnóstica — se puede asignar a cualquiera).
 
@@ -333,6 +338,17 @@ agua está incluida, si hay penalización pactada, si el contrato se renueva aut
 `PUPPETEER_EXECUTABLE_PATH` en el Dockerfile del backend, necesario porque Alpine + el Chromium
 que trae Puppeteer no son compatibles de forma confiable).
 
+Las cláusulas que cambian por entidad o por mobiliario se arman en `services/contractClauses.js`;
+lo demás en `buildContractVariables()`.
+
+### Casa amueblada
+
+`Contract.isFurnished` + `inventory` (`[{name, quantity, condition, value, notes}]`) +
+`furnitureRent`, que es **parte** de `monthlyRent`, no un cobro extra. En Michoacán la Ley
+Inquilinaria (art. 13) pide que los muebles vayan en contrato por separado: el mismo PDF trae dos
+instrumentos con sus firmas, y renta y depósito se reparten (`splitFurnitureAmounts`). En Colima es
+un contrato con anexo. La plantilla y `isFurnished` deben coincidir (`resolveTemplateForProperty`).
+
 ### Marco legal (`backend/src/db/legalFramework.js`)
 
 El arrendamiento es materia **local** en México — lo rige el código civil de cada estado, no el
@@ -343,25 +359,33 @@ federal. `resolveJurisdiction(city)` mapea la ciudad de la propiedad a su entida
 | Coahuayana de Hidalgo | Michoacán de Ocampo | **Ley Inquilinaria** especial para vivienda |
 | Villa de Álvarez, Colima | Colima | Sólo Código Civil estatal |
 
-**Verificado contra texto oficial** (agosto 2026): el articulado de Colima (arts. 2288, 2296,
-2302, 2315, 2370, 2379) y la Ley Inquilinaria de Michoacán completa (arts. 1-27). **El Código
-Civil del Estado de Michoacán se cita sólo por nombre, sin número de artículo** — no se localizó
-su texto legible y el archivo lo deja documentado explícitamente para no inventar una cita falsa.
+**Fuentes, fechas y qué falta cotejar: encabezado de `legalFramework.js`** (consultadas el 27 de
+diciembre de 2026). ⚠️ La Ley Inquilinaria que circula en ordenjuridico.gob.mx es la de 1986 y está
+superada: la vigente es la reformada en 2010 y 2016. Reglas de Michoacán para vivienda:
+- Depósito: máximo 1 mes (art. 15). Fiador permitido (el art. 16 se derogó).
+- Aumento de renta: una vez al año y hasta 10% (art. 4).
+- Duración mínima de 1 año, forzosa sólo para el arrendador; el inquilino sale avisando con 2 meses
+  ante dos testigos o fedatario (art. 14).
+- Rescisión sólo por las causas del art. 31: **dos rentas consecutivas**, no una.
+- Registrar el contrato ante la Oficina Rentística es optativo.
 
-La Ley Inquilinaria de Michoacán es **de orden público e irrenunciable** (art. 2) y aplica sólo
-a vivienda. Impone topes que la app hace cumplir en `checkStatutoryCompliance()`:
-- Depósito en garantía: máximo 1 mes de renta (art. 15).
-- Duración mínima: 1 año, forzosa sólo para el arrendador — el inquilino puede terminar
-  anticipado avisando con 2 meses (art. 14). El clausulado de casa habitación en Michoacán
-  refleja esto (`term_binding_text` en `pdfService.js`), no pacta plazo forzoso para ambas partes.
-- El último recibo presume el pago de rentas anteriores (art. 10) — no al revés.
+`checkStatutoryCompliance()` revisa depósito, duración, aumento y renta de los muebles; el asistente
+lo muestra antes de crear (`POST /contracts/legal-check`) y `getContract()` en `legalWarnings`.
+Avisa, no bloquea.
 
-`getContract()` adjunta `legalWarnings: string[]` a cada contrato (p. ej. "el depósito excede el
-tope legal"); el frontend lo muestra como aviso en `/contracts/[id]`, no bloquea el guardado.
+**Con renovación automática el contrato sigue mes a mes**, con la misma renta, hasta renovar o avisar
+con dos meses (`autoRenewalText`). La cláusula y lo que hace la app se cambian juntas.
 
-**Pendiente de verificar con un abogado local** antes de usar en firma real: el articulado
-específico del Código Civil de Michoacán, y confirmar que la Ley Inquilinaria de 1986 (única
-versión consultada íntegra) no fue modificada de fondo por la reforma de 2016.
+**Pendiente:** revisión de un abogado antes de usar los textos en firma real.
+
+### Páginas legales públicas (`/legal`)
+
+Términos de uso, aviso de privacidad y Reglas Generales, sin sesión. El contrato cita las reglas por
+versión (`/legal/reglas/2026-12-27`): **una versión publicada no se edita**, se agrega otra en
+`frontend/lib/legal/rules.ts` y se cambia `RULES_VERSION` en `lib/legal/version.ts` y en
+`backend/src/db/legalPages.js` (una prueba compara las dos). El responsable de los datos vive en
+`LegalProfile` y se captura en Ajustes › Datos legales, nunca en el repo, que es público.
+**Si la app empieza a guardar o compartir otro dato, el aviso de privacidad cambia en el mismo PR.**
 
 ## Escaneo del INE (alta de inquilinos)
 
@@ -522,7 +546,7 @@ sufijo "BIS" o sin ordinal fijo en vez de renumerar las cláusulas existentes.
   regla viviera dentro de ese texto, un admin que personalizara la convivencia la borraría sin
   querer.
 
-Como con cualquier cambio a `contractTemplates.js`, **hay que correr `npm run db:seed`** para que
+Como con cualquier cambio a `contractTemplates.js`, **hay que correr `npm run db:templates`** para que
 tome efecto — ver la nota de arriba sobre dónde vive el HTML real.
 
 ## Reportes de mantenimiento: conversación + Web Push
@@ -618,7 +642,7 @@ detalle porque:
   `NEXT_PUBLIC_API_URL`. Si sólo se pone en `environment:` sin pasar por `build.args`, el bundle
   del navegador nunca la ve y `isSupported` queda en `false` sin error visible.
 - **Antes de operar con inquilinos reales, generar un par de llaves VAPID propio para el VPS**
-  y ponerlo en el `.env` de producción — igual que el recordatorio existente de que hay que
+  y ponerlo en el `.env` de producción —
   correr `db:seed` a mano tras cambiar una plantilla, esto es fácil de dejar en los valores de
   desarrollo por descuido y que el push simplemente no llegue en producción, en silencio (cae al
   camino sin-VAPID descrito arriba, que no falla, sólo no manda nada).
@@ -750,6 +774,8 @@ en claro. Era justo la razón por la que el tema oscuro no hacía nada antes.
 `accent`/`warning`/`danger` son colores de **texto**; para un fondo sólido con texto blanco van
 `accent-fill`/`warning-fill`/`danger-fill`. En oscuro el texto se aclara y el relleno no puede.
 
+Los campos del contrato viven en `components/contracts/`: los comparten el asistente y la hoja de edición.
+
 ### Componentes (`frontend/components/ios/`)
 
 | Componente | Uso |
@@ -806,6 +832,7 @@ dentro de `DEPLOY_PATH` en el VPS:
 git pull origin main
 docker compose -f docker-compose.prod.yml --env-file .env build
 docker compose -f docker-compose.prod.yml --env-file .env run --rm backend npx prisma migrate deploy
+docker compose -f docker-compose.prod.yml --env-file .env run --rm backend npm run db:templates
 docker compose -f docker-compose.prod.yml --env-file .env up -d
 ```
 
@@ -852,6 +879,7 @@ ssh deploy@187.127.248.213
 cd ~/ksared && git pull
 docker compose -f docker-compose.prod.yml --env-file .env build
 docker compose -f docker-compose.prod.yml --env-file .env run --rm backend npx prisma migrate deploy
+docker compose -f docker-compose.prod.yml --env-file .env run --rm backend npm run db:templates
 docker compose -f docker-compose.prod.yml --env-file .env up -d
 ```
 
