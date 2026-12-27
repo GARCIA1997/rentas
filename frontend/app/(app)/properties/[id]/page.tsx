@@ -436,7 +436,7 @@ export default function PropertyDetailPage() {
                   <ListRow
                     key={e.id}
                     label={e.description || expenseCategoryLabels[e.category]}
-                    detail={`${expenseCategoryLabels[e.category]} · ${formatDate(e.date)}`}
+                    detail={e.description ? `${expenseCategoryLabels[e.category]} · ${formatDate(e.date)}` : formatDate(e.date)}
                     value={money(e.amount)}
                     onClick={() => setExpenseForm({ expense: e })}
                   />

@@ -157,9 +157,9 @@ export default function PaymentsPage() {
   return (
     <ProtectedRoute requiredRole="ADMIN">
       <NavigationBar large showAccount title="Pagos" actions={<BarButton icon="bar_chart" label="Reportes financieros" href="/reports" />}>
-        <section aria-label={`Recaudación de ${monthStats.label}`} className="mb-3 rounded-xl bg-surface p-4">
+        <section aria-label={`Cobranza de ${monthStats.label}`} className="mb-3 rounded-xl bg-surface p-4">
           <div className="flex items-baseline justify-between text-[13px] text-muted">
-            <span>Recaudado · {monthStats.label}</span>
+            <span>Cobranza de lo que vence en {monthStats.label}</span>
             <span className="tabular-nums">{monthStats.pct}%</span>
           </div>
           <p className="mt-0.5 text-[28px] leading-[34px] font-bold tracking-tight text-heading tabular-nums">
