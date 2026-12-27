@@ -642,8 +642,7 @@ detalle porque:
   `NEXT_PUBLIC_API_URL`. Si sólo se pone en `environment:` sin pasar por `build.args`, el bundle
   del navegador nunca la ve y `isSupported` queda en `false` sin error visible.
 - **Antes de operar con inquilinos reales, generar un par de llaves VAPID propio para el VPS**
-  y ponerlo en el `.env` de producción —
-  correr `db:seed` a mano tras cambiar una plantilla, esto es fácil de dejar en los valores de
+  y ponerlo en el `.env` de producción: es fácil de dejar en los valores de
   desarrollo por descuido y que el push simplemente no llegue en producción, en silencio (cae al
   camino sin-VAPID descrito arriba, que no falla, sólo no manda nada).
 
