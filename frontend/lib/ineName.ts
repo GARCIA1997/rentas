@@ -32,9 +32,11 @@ export function mergeNames(
   const isCovered = sameLength || (mrz.truncated && frontWords.length > mrzWords.length);
   if (isCovered && mrzWords.every(matches)) return { value: front, verified: true };
 
-  // Con las mismas palabras se corrige sólo la que difiere, para no perder la Ñ de las otras.
+  // Con las mismas palabras se corrige sólo la que difiere, para no perder la Ñ de las otras. Y
+  // sólo si mide lo mismo (una letra confundida): si no, el MRZ también se leyó mal o viene cortado.
   if (sameLength) {
-    const value = mrzWords.map((word, index) => (matches(word, index) ? frontWords[index] : word)).join(' ');
+    const isLetterSwap = (word: string, index: number) => !matches(word, index) && word.length === frontWords[index].length;
+    const value = mrzWords.map((word, index) => (isLetterSwap(word, index) ? word : frontWords[index])).join(' ');
     return { value, verified: false };
   }
   return { value: mrz.truncated ? front : mrz.fullName, verified: false };

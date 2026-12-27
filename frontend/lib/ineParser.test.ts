@@ -109,6 +109,11 @@ test('dos fechas verificadas que se contradicen piden revisión', () => {
   assert.equal(result.warnings.length, 1);
 });
 
+test('un MRZ mal leído no estropea un nombre bien leído del frente', () => {
+  const merged = mergeNames('MUÑOZ HERNANDEZ MARIA GUADALUPE', { fullName: 'MUNOZ HERNANDEZ MARTIA GUADA', truncated: false });
+  assert.deepEqual(merged, { value: 'MUÑOZ HERNANDEZ MARIA GUADALUPE', verified: false });
+});
+
 test('la M del reverso no acusa contradicción: puede ser masculino o mujer', () => {
   assert.deepEqual(parse(buildMrz({ sex: 'M' })).warnings, []);
   assert.equal(parse(buildMrz({ sex: 'H' })).warnings.length, 1);
