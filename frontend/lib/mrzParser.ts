@@ -16,7 +16,6 @@
 //   Línea 3: [0:30] apellidos<<nombres, relleno con '<'
 
 export interface MrzResult {
-  documentNumber?: string;
   birthDate?: string; // ISO yyyy-mm-dd
   expiryDate?: string; // ISO yyyy-mm-dd
   sex?: 'H' | 'M';
@@ -24,6 +23,10 @@ export interface MrzResult {
   lastName?: string;
   firstName?: string;
   fullName?: string;
+  /** El nombre llenó los 30 caracteres, así que puede estar cortado. */
+  nameTruncated?: boolean;
+  /** Código de Identificación de Credencial: los 9 dígitos del número de documento. */
+  cic?: string;
   /** Cuántas de las 3 líneas se localizaron. La 3 (nombres) sirve incluso sola. */
   linesFound: number;
   /** Dígitos verificadores que cuadraron, por campo. */
@@ -149,7 +152,9 @@ const padLine = (line: string) =>
     : line.padEnd(MRZ_LINE_LENGTH, '<');
 
 /** La línea de nombres es la única sin verificador, pero es la más valiosa y la más legible. */
-function parseNameLine(line: string): { lastName?: string; firstName?: string; fullName?: string } {
+function parseNameLine(
+  line: string,
+): Pick<MrzResult, 'lastName' | 'firstName' | 'fullName' | 'nameTruncated'> {
   const cleaned = coerceAlpha(line).replace(/<+$/, '');
 
   // El separador entre apellidos y nombres es '<<'. Si el OCR se comió uno de los dos
@@ -180,6 +185,7 @@ function parseNameLine(line: string): { lastName?: string; firstName?: string; f
     lastName: lastName || undefined,
     firstName: firstName || undefined,
     fullName: fullName || undefined,
+    nameTruncated: line.length >= MRZ_LINE_LENGTH && !line.endsWith('<'),
   };
 }
 
@@ -214,10 +220,12 @@ export function extractMrzData(ocrText: string): MrzResult | null {
   if (line1) {
     result.linesFound++;
     const padded = padLine(line1);
-    const documentNumber = padded.slice(5, 14).replace(/</g, '');
-    if (documentNumber) {
-      result.documentNumber = documentNumber;
-      result.checksums.documentNumber = verifyCheckDigit(padded.slice(5, 14), padded[14]);
+    // En el INE el número de documento es el CIC, siempre numérico: eso permite corregir
+    // letras antes de comprobar el verificador.
+    const cic = coerceNumeric(padded.slice(5, 14));
+    if (cic.length === 9) {
+      result.cic = cic;
+      result.checksums.documentNumber = verifyCheckDigit(cic, padded[14]);
     }
   }
 
@@ -253,15 +261,4 @@ export function extractMrzData(ocrText: string): MrzResult | null {
   }
 
   return result.linesFound > 0 ? result : null;
-}
-
-/**
- * El CURP no forma parte del estándar TD1, pero el INE lo imprime en el reverso
- * junto al MRZ (y en el frente). Su formato es tan específico que se puede cazar
- * con regex en cualquier parte del texto sin ancla de etiqueta.
- */
-export function findCurpAnywhere(text: string): string | null {
-  const flat = text.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const match = flat.match(/[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z\d]\d/);
-  return match ? match[0] : null;
 }

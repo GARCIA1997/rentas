@@ -1,27 +1,14 @@
-// Funciones puras sobre texto OCR crudo del INE (credencial para votar). No dependen del
-// motor de OCR usado (tesseract.js) ni de React — sólo reciben el texto ya reconocido.
-//
-// La fecha de nacimiento se deriva de la CURP en vez de buscarla por la etiqueta
-// "FECHA DE NACIMIENTO": la CURP es matcheable por regex sin importar el layout/ruido
-// del OCR, mientras que el valor junto a una etiqueta depende de que el OCR haya
-// preservado el orden de líneas correctamente.
+// Interpreta el texto que el OCR sacó de la credencial. Funciones puras: no dependen del motor
+// de OCR ni de React.
 
-import type { MrzResult } from './mrzParser';
+import { birthDateFromCurp, findCurp, parseBirthDigits, toDigit, toLetter, type CurpReading } from './curp.ts';
+import { mergeNames } from './ineName.ts';
+import type { MrzResult } from './mrzParser.ts';
 
-export interface ParsedIneData {
-  fullName?: string;
-  curp?: string;
-  birthDate?: string; // ISO yyyy-mm-dd
-  address?: string;
-  idDocument?: string; // Clave de elector
-  confidence?: 'high' | 'medium' | 'low'; // Nivel de confianza de la lectura
-}
-
-// CURP tiene formato muy específico: 4 letras + 6 dígitos (AAMMDD) + 1 letra (sexo) + 5 letras + 1 letra/dígito + 1 dígito
 const CURP_REGEX = /[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z\d]\d/;
-
-// Clave de elector: 6 letras + 8 dígitos + 1 letra (sexo) + 3 dígitos
+// 6 letras + AAMMDD + 2 dígitos de entidad + sexo + 3 dígitos.
 const CLAVE_ELECTOR_REGEX = /[A-Z]{6}\d{8}[HM]\d{3}/;
+const CLAVE_ELECTOR_LENGTH = 18;
 
 const stripNonAlnum = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
@@ -32,110 +19,33 @@ const toLines = (rawText: string) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-const findTokenNearLabel = (lines: string[], label: string, minLen: number): string | null => {
-  const idx = lines.findIndex((line) => line.includes(label));
-  if (idx === -1) return null;
+const normalizeClaveElector = (value: string) =>
+  [...value]
+    .map((char, index) => {
+      if (index < 6) return toLetter(char);
+      return index === 14 ? char : toDigit(char);
+    })
+    .join('');
 
-  // El valor puede quedar pegado a la etiqueta en la misma línea, o caer en la
-  // siguiente — el layout varía según qué tan bien el OCR separó los bloques.
-  const sameLine = lines[idx].split(label)[1] ?? '';
-  const candidates = [sameLine, lines[idx + 1] ?? ''];
-  for (const candidate of candidates) {
-    const token = stripNonAlnum(candidate);
-    if (token.length >= minLen) return token;
+/** Clave de elector: con su etiqueta si se leyó, o por su forma en cualquier parte del frente. */
+export function extractClaveElector(rawText: string): string | null {
+  const flat = stripNonAlnum(rawText);
+  const labelEnd = flat.indexOf('ELECTOR');
+  const starts = labelEnd === -1 ? [] : [labelEnd + 'ELECTOR'.length];
+  for (let start = 0; start + CLAVE_ELECTOR_LENGTH <= flat.length; start++) starts.push(start);
+
+  for (const start of starts) {
+    const candidate = normalizeClaveElector(flat.slice(start, start + CLAVE_ELECTOR_LENGTH));
+    if (CLAVE_ELECTOR_REGEX.test(candidate) && parseBirthDigits(candidate.slice(6, 12))) return candidate;
   }
   return null;
-};
-
-// La CURP tiene un tipo fijo por posición, y eso permite corregir las confusiones
-// clásicas del OCR sin adivinar: donde la norma exige dígito, una "O" sólo puede ser
-// un 0; donde exige letra, un "0" sólo puede ser O.
-//
-//   0-3  letras   4-9 dígitos (AAMMDD)   10 H/M   11-15 letras   16 letra o dígito   17 dígito
-const LETTER_FROM_DIGIT: Record<string, string> = {
-  '0': 'O', '1': 'I', '5': 'S', '8': 'B', '6': 'G', '2': 'Z', '4': 'A',
-};
-const DIGIT_FROM_LETTER: Record<string, string> = {
-  O: '0', Q: '0', D: '0', I: '1', L: '1', S: '5', B: '8', G: '6', Z: '2', A: '4',
-};
-
-/** Año de nacimiento a partir de AAMMDD, resolviendo el siglo por plausibilidad. */
-function inferBirthYear(yy: number): number {
-  const currentYear = new Date().getFullYear();
-  return 2000 + yy > currentYear ? 1900 + yy : 2000 + yy;
 }
 
-export function normalizeCurp(curp: string): string {
-  const chars = curp.split('');
-  const forceLetter = (index: number) => {
-    const char = chars[index];
-    if (/\d/.test(char)) chars[index] = LETTER_FROM_DIGIT[char] ?? char;
-  };
-  const forceDigit = (index: number) => {
-    const char = chars[index];
-    if (/[A-Z]/.test(char)) chars[index] = DIGIT_FROM_LETTER[char] ?? char;
-  };
-
-  for (let i = 0; i <= 3; i++) forceLetter(i);
-  for (let i = 4; i <= 9; i++) forceDigit(i);
-  for (let i = 11; i <= 15; i++) forceLetter(i);
-  forceDigit(17);
-
-  // La posición 16 admite letra Y dígito, así que por tipo no se puede corregir —
-  // y es justo donde el OCR confunde 0 con O. Se resuelve aplicando la regla de la
-  // norma al revés: como el siglo ya se deduce por la edad, y la norma dice que los
-  // nacidos antes de 2000 llevan dígito ahí y los de 2000 en adelante llevan letra,
-  // el siglo determina de qué tipo tiene que ser ese carácter.
-  const yy = parseInt(chars.slice(4, 6).join(''), 10);
-  if (!Number.isNaN(yy)) {
-    if (inferBirthYear(yy) < 2000) forceDigit(16);
-    else forceLetter(16);
-  }
-
-  return chars.join('');
-}
-
-export function extractCurp(rawText: string): string | null {
-  const flat = stripNonAlnum(rawText);
-  const match = flat.match(CURP_REGEX);
-  return match ? normalizeCurp(match[0]) : null;
-}
-
-/**
- * Deriva la fecha de nacimiento de las posiciones 4-9 de la CURP (AAMMDD).
- *
- * El siglo NO se toma del diferenciador de la posición 16 aunque la norma lo codifique
- * ahí (dígito = 1900s, letra = 2000s). Ese carácter es justo donde el OCR confunde 0
- * con O, y equivocarlo mueve la fecha un siglo entero en silencio: una credencial de
- * 1985 se registraría como 2085. Se resuelve por plausibilidad, que no depende de
- * ningún carácter suelto: si interpretarlo como 20xx da una fecha futura, es 19xx.
- */
-export function deriveBirthDateFromCurp(curp: string): string | null {
-  const normalized = normalizeCurp(curp);
-  if (!CURP_REGEX.test(normalized) || normalized.length !== 18) return null;
-
-  const yy = parseInt(normalized.slice(4, 6), 10);
-  const month = parseInt(normalized.slice(6, 8), 10);
-  const day = parseInt(normalized.slice(8, 10), 10);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-
-  const year = inferBirthYear(yy);
-
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
-
-export function extractClaveElector(rawText: string): string | null {
-  const lines = toLines(rawText);
-  const token = findTokenNearLabel(lines, 'CLAVE DE ELECTOR', 13);
-  if (!token) return null;
-
-  // Buscar el patrón específico de clave de elector
-  const match = token.match(CLAVE_ELECTOR_REGEX);
-  if (match) return match[0];
-
-  // Fallback: buscar cualquier secuencia de 13+ caracteres alfanuméricos
-  const fallbackMatch = token.match(/[A-Z0-9]{13,18}/);
-  return fallbackMatch ? fallbackMatch[0].slice(0, 18) : null;
+/** "VIGENCIA 2024 - 2034" del frente: la credencial vence el último día de ese año. */
+function extractFrontExpiry(rawText: string): string | null {
+  const match = rawText.toUpperCase().match(/VIGENCIA\D{0,10}(20\d{2})(?:\D{1,5}(20\d{2}))?/);
+  const year = match?.[2] ?? match?.[1];
+  return year ? `${year}-12-31` : null;
 }
 
 const ADDRESS_STOP_LABELS = [
@@ -298,149 +208,101 @@ export function extractFullName(rawText: string): string | null {
   return null;
 }
 
-// Combina el texto OCR de ambos lados de la credencial. La clave de elector y el
-// domicilio normalmente sólo están en el frente; la CURP puede aparecer en cualquiera
-// de los dos lados según el formato de la credencial.
-//
-// Nota: el OCR del INE es desafiante porque los campos están en un layout específico
-// con códigos de barras, QR y hologramas. Se mejora con cada captura; si el OCR falla,
-// los campos se dejan en blanco para que el usuario los rellene manualmente.
-export function parseIneText(frontText: string, backText = ''): ParsedIneData {
-  const combined = `${frontText}\n${backText}`;
-
-  // Extraer campos individuales
-  const fullName = extractFullName(frontText);
-  const address = extractAddress(frontText);
-  const idDocument = extractClaveElector(frontText);
-
-  // Buscar CURP con mayor tolerancia — puede estar entre ruido de códigos de barras
-  let curp = extractCurp(combined);
-  if (!curp) {
-    // Intento alternativo: buscar el patrón CURP incluso si hay caracteres raros alrededor
-    const curpMatch = combined.match(/[A-Z]{4}\d{6}[HM][A-Z]{5}[\w]{2}\d/);
-    if (curpMatch) {
-      curp = curpMatch[0].substring(0, 18);
-    }
-  }
-
-  // Derivar fecha de nacimiento si se encontró CURP
-  const birthDate = curp ? deriveBirthDateFromCurp(curp) : undefined;
-
-  // Calcular nivel de confianza basado en cuántos campos se extrajeron exitosamente
-  let confidence: 'high' | 'medium' | 'low' = 'low';
-  const fieldsFound = [fullName, curp, birthDate, address, idDocument].filter(Boolean).length;
-  if (fieldsFound >= 4) confidence = 'high';
-  else if (fieldsFound >= 2) confidence = 'medium';
-
-  return {
-    fullName: fullName ?? undefined,
-    curp: curp ?? undefined,
-    birthDate: birthDate ?? undefined,
-    address: address ?? undefined,
-    idDocument: idDocument ?? undefined,
-    confidence,
-  };
-}
-
-/** De dónde salió cada campo, para poder marcar en la UI qué es confiable. */
-export type FieldSource = 'mrz' | 'curp' | 'ocr';
-
-export interface ParsedIneResult extends ParsedIneData {
-  sources: Partial<Record<'fullName' | 'curp' | 'birthDate' | 'address' | 'idDocument', FieldSource>>;
-  /** El MRZ trae dígitos verificadores: si cuadran, la fecha es dato duro, no una lectura. */
-  mrzVerified: boolean;
-}
+export type FieldName = 'fullName' | 'curp' | 'birthDate' | 'address' | 'idDocument';
 
 /**
- * Fusiona el resultado completo del OCR en los campos del formulario.
- *
- * Prioridad deliberada por campo, según qué fuente es confiable para cada uno:
- *   - nombre       → MRZ (línea 3, tipografía OCR-B) antes que el frente
- *   - nacimiento   → MRZ con verificador; si no, se deriva de la CURP; al final el frente
- *   - CURP         → regex en cualquier lado (su formato es autovalidante)
- *   - domicilio    → sólo el frente, no existe en el MRZ
- *   - clave elector→ sólo el frente
+ * `verified`: lo respalda un dígito verificador o coincide en las dos caras.
+ * `review`: se leyó, pero nada lo confirma.
  */
-export function parseIneData(ocr: {
-  frontText: string;
-  backText?: string;
-  mrzText?: string;
-  mrz?: MrzResult | null;
-  curp?: string | null;
-}): ParsedIneResult {
-  const frontText = ocr.frontText ?? '';
-  const backText = ocr.backText ?? '';
+export type FieldStatus = 'verified' | 'review';
+
+export interface ParsedIneResult {
+  fullName?: string;
+  curp?: string;
+  birthDate?: string; // ISO yyyy-mm-dd
+  address?: string;
+  idDocument?: string; // Clave de elector
+  ineExpiryDate?: string; // ISO yyyy-mm-dd
+  ineCic?: string;
+  statuses: Partial<Record<FieldName, FieldStatus>>;
+  confidence: 'high' | 'medium' | 'low';
+  /** Contradicciones y vigencia vencida, ya redactadas para mostrarse. */
+  warnings: string[];
+}
+
+export const emptyIneResult: ParsedIneResult = { statuses: {}, confidence: 'low', warnings: [] };
+
+const statusOf = (verified: boolean): FieldStatus => (verified ? 'verified' : 'review');
+
+/** Fusiona las lecturas de ambas caras y comprueba que no se contradigan. */
+export function parseIneData(
+  ocr: {
+    frontText: string;
+    backText?: string;
+    mrzText?: string;
+    mrz?: MrzResult | null;
+    curp?: CurpReading | null;
+  },
+  today = new Date().toLocaleDateString('en-CA'),
+): ParsedIneResult {
+  const { frontText } = ocr;
   const mrz = ocr.mrz ?? null;
+  const warnings: string[] = [];
+  const statuses: ParsedIneResult['statuses'] = {};
 
-  const sources: ParsedIneResult['sources'] = {};
+  const curp = ocr.curp ?? findCurp(`${frontText}\n${ocr.backText ?? ''}\n${ocr.mrzText ?? ''}`);
+  const curpBirthDate = curp ? birthDateFromCurp(curp.value) : null;
+  const mrzBirthDate = mrz?.birthDate ?? null;
+  const isMrzDateVerified = Boolean(mrzBirthDate && mrz?.checksums.birthDate);
 
-  // --- CURP: su propio formato la valida, así que se acepta de donde salga, pero
-  // siempre pasa por el normalizador: `findCurpAnywhere` (en mrzParser) devuelve la
-  // coincidencia cruda, sin la corrección posicional que arregla los O/0 del OCR.
-  const rawCurp = ocr.curp ?? extractCurp(`${frontText}\n${backText}\n${ocr.mrzText ?? ''}`);
-  const curp = rawCurp ? normalizeCurp(rawCurp) : null;
-  if (curp) sources.curp = 'curp';
+  const datesConflict = Boolean(isMrzDateVerified && curpBirthDate && curpBirthDate !== mrzBirthDate);
+  if (datesConflict) warnings.push('La fecha de la CURP no coincide con la del reverso. Revisa ambas.');
+  const sexConflict = Boolean(isMrzDateVerified && curp && mrz?.sex && curp.value[10] !== mrz.sex);
+  if (sexConflict) warnings.push('El sexo de la CURP no coincide con el del reverso. Revisa la CURP.');
 
-  // --- Nombre: el MRZ gana porque su tipografía está hecha para máquinas, pero sólo si
-  // lo que salió de ahí realmente parece un nombre. Ambas fuentes pasan por el mismo
-  // filtro, y si ninguna lo pasa el campo se deja VACÍO a propósito: un nombre
-  // equivocado acaba firmado en un contrato, uno vacío se ve y se llena.
-  let fullName: string | null = null;
-  if (mrz?.fullName && looksLikePersonName(mrz.fullName)) {
-    fullName = mrz.fullName;
-    sources.fullName = 'mrz';
-  } else {
-    const fromFront = extractFullName(frontText);
-    if (fromFront) {
-      fullName = fromFront;
-      sources.fullName = 'ocr';
-    } else if (mrz?.fullName) {
-      // Último recurso: el MRZ dio algo que no pasó el filtro (probablemente parcial),
-      // pero el frente no dio nada. Se ofrece marcado como lectura del MRZ para que el
-      // admin lo corrija en vez de teclear todo.
-      fullName = mrz.fullName;
-      sources.fullName = 'mrz';
-    }
-  }
+  if (curp) statuses.curp = statusOf(curp.verified && !datesConflict && !sexConflict);
 
-  // --- Nacimiento: MRZ verificado > CURP > MRZ sin verificar.
   let birthDate: string | null = null;
-  if (mrz?.birthDate && mrz.checksums.birthDate) {
-    birthDate = mrz.birthDate;
-    sources.birthDate = 'mrz';
-  } else if (curp) {
-    birthDate = deriveBirthDateFromCurp(curp);
-    if (birthDate) sources.birthDate = 'curp';
-  }
-  if (!birthDate && mrz?.birthDate) {
-    birthDate = mrz.birthDate;
-    sources.birthDate = 'mrz';
+  if (isMrzDateVerified) birthDate = mrzBirthDate;
+  else birthDate = curpBirthDate ?? mrzBirthDate;
+  const isBirthDateVerified = !datesConflict && (isMrzDateVerified || Boolean(curp?.verified && curpBirthDate));
+  if (birthDate) statuses.birthDate = statusOf(isBirthDateVerified);
+
+  const mrzName = mrz?.fullName ? { fullName: mrz.fullName, truncated: Boolean(mrz.nameTruncated) } : null;
+  const name = mergeNames(extractFullName(frontText), mrzName);
+  if (name) statuses.fullName = statusOf(name.verified && looksLikePersonName(name.value));
+
+  // La clave de elector no tiene dígito verificador, pero repite la fecha y el sexo.
+  const idDocument = extractClaveElector(frontText);
+  if (idDocument) {
+    const sameDate = parseBirthDigits(idDocument.slice(6, 12)) === birthDate;
+    const sameSex = !curp || curp.value[10] === idDocument[14];
+    statuses.idDocument = statusOf(isBirthDateVerified && sameDate && sameSex);
   }
 
   const address = extractAddress(frontText);
-  if (address) sources.address = 'ocr';
+  if (address) statuses.address = 'review';
 
-  const idDocument = extractClaveElector(frontText);
-  if (idDocument) sources.idDocument = 'ocr';
+  const ineExpiryDate = (mrz?.checksums.expiryDate && mrz.expiryDate) || extractFrontExpiry(frontText);
+  if (ineExpiryDate && ineExpiryDate < today) {
+    warnings.push('Esta credencial ya venció. Pide una identificación vigente.');
+  }
 
-  // La confianza pesa el MRZ verificado por encima del conteo de campos: dos campos
-  // salidos de un MRZ que cuadra valen más que cinco adivinados del frente.
-  const fieldsFound = [fullName, curp, birthDate, address, idDocument].filter(Boolean).length;
-  const mrzVerified = Boolean(mrz && (mrz.checksums.birthDate || mrz.checksums.documentNumber));
-
-  let confidence: 'high' | 'medium' | 'low' = 'low';
-  if (mrzVerified && fieldsFound >= 3) confidence = 'high';
-  else if (fieldsFound >= 4) confidence = 'high';
-  else if (fieldsFound >= 2) confidence = 'medium';
+  const keyStatuses = [statuses.fullName, statuses.curp, statuses.birthDate];
+  let confidence: ParsedIneResult['confidence'] = 'low';
+  if (keyStatuses.every((status) => status === 'verified')) confidence = 'high';
+  else if (Object.keys(statuses).length > 0) confidence = 'medium';
 
   return {
-    fullName: fullName ?? undefined,
-    curp: curp ?? undefined,
+    fullName: name?.value,
+    curp: curp?.value,
     birthDate: birthDate ?? undefined,
     address: address ?? undefined,
     idDocument: idDocument ?? undefined,
+    ineExpiryDate: ineExpiryDate || undefined,
+    ineCic: mrz?.checksums.documentNumber ? mrz.cic : undefined,
+    statuses,
     confidence,
-    sources,
-    mrzVerified,
+    warnings,
   };
 }

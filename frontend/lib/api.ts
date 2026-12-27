@@ -1,6 +1,7 @@
 // Import de sólo-tipo: se borra al compilar, así que no introduce un ciclo real con
 // authContext (que sí importa este módulo en tiempo de ejecución).
 import type { User } from './authContext';
+import { daysUntil } from './formatDate';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
@@ -190,6 +191,8 @@ export interface Tenant {
   address?: string | null;
   curp?: string | null;
   birthDate?: string | null;
+  ineExpiryDate?: string | null;
+  ineCic?: string | null;
   ineFrontUrl?: string | null;
   ineBackUrl?: string | null;
   createdAt: string;
@@ -425,6 +428,47 @@ export const contractsApi = {
 
 // ---- Rent Payments ----
 
+export type PaymentMethod = 'MANUAL' | 'TRANSFERENCIA' | 'EFECTIVO' | 'CHEQUE';
+
+export const paymentMethodLabels: Record<PaymentMethod, string> = {
+  MANUAL: 'Manual',
+  TRANSFERENCIA: 'Transferencia',
+  EFECTIVO: 'Efectivo',
+  CHEQUE: 'Cheque',
+};
+
+/** Un abono. amountPaid, paidDate y status del pago se derivan de estos en el backend. */
+export interface PaymentTransaction {
+  id: string;
+  amount: string;
+  method: PaymentMethod;
+  paidAt: string;
+  notes?: string | null;
+}
+
+export interface PaymentProof {
+  id: string;
+  amount: string;
+  paidAt: string;
+  createdAt: string;
+  mimeType?: string;
+  status?: 'PENDING' | 'APPROVED' | 'REJECTED';
+  rejectionReason?: string | null;
+}
+
+export interface PendingProof extends PaymentProof {
+  mimeType: string;
+  payment: {
+    id: string;
+    amountDue: string;
+    amountPaid: string;
+    dueDate: string;
+    paymentType: RentPayment['paymentType'];
+    tenant: { id: string; fullName: string };
+    property: { id: string; name: string };
+  };
+}
+
 export interface RentPayment {
   id: string;
   contractId: string;
@@ -433,8 +477,9 @@ export interface RentPayment {
   amountDue: string;
   amountPaid: string;
   dueDate: string;
+  /** Día en que quedó liquidado; null mientras tenga saldo. */
   paidDate?: string | null;
-  paymentMethod: 'MANUAL' | 'TRANSFERENCIA' | 'EFECTIVO' | 'CHEQUE';
+  paymentMethod: PaymentMethod;
   paymentType?: 'RENT' | 'DEPOSIT' | 'EXTRA';
   paymentNumber?: number | null;
   totalPaymentsInContract?: number | null;
@@ -445,14 +490,19 @@ export interface RentPayment {
   tenant?: { id: string; fullName: string; phone?: string | null };
   property?: { id: string; name: string; address: string; city: string };
   contract?: { id: string; penaltyRules?: PenaltyRules | null; status?: Contract['status'] };
+  /** Presente si este cobro es el recargo por mora de otra renta. */
+  lateFeeForId?: string | null;
+  lateFee?: { id: string; amountDue: string; status?: RentPayment['status'] } | null;
+  proofs?: PaymentProof[];
+  // Sólo en el detalle (GET /rent-payments/:id) y en el portal del inquilino.
+  transactions?: PaymentTransaction[];
+  suggestedLateFee?: { amount: number; months: number; percentage: number } | null;
 }
 
 export interface RentPaymentInput {
   contractId: string;
   dueDate: string;
   amountDue: number;
-  amountPaid?: number;
-  paidDate?: string | null;
   paymentMethod: RentPayment['paymentMethod'];
   notes?: string;
 }
@@ -463,37 +513,36 @@ export const paymentTypeLabels: Record<NonNullable<RentPayment['paymentType']>, 
   EXTRA: 'Extra',
 };
 
+export const getPaymentLabel = (payment: RentPayment) =>
+  payment.lateFeeForId ? 'Recargo por mora' : paymentTypeLabels[payment.paymentType ?? 'RENT'];
+
+export const getBalance = (payment: Pick<RentPayment, 'amountDue' | 'amountPaid'>) =>
+  Number(payment.amountDue) - Number(payment.amountPaid || 0);
+
 // Every payment that isn't fully paid yet (overdue or still pending, any due
 // date), oldest first — the "Programados" bucket used by both the tenant
-// profile and the main payments page. Payments whose contract is no longer
-// in force (cancelled or expired) are excluded — there's nothing to collect
-// on a contract that's already over, even if a stale schedule entry exists.
+// profile and the main payments page. Cancelled contracts are excluded; expired ones
+// are not — a contract reaching its end date doesn't erase what is still owed.
 export function getPendingPayments(payments: RentPayment[]): RentPayment[] {
   return payments
     .filter((p) => p.status !== 'PAID')
-    .filter((p) => p.contract?.status !== 'CANCELLED' && p.contract?.status !== 'EXPIRED')
+    .filter((p) => p.contract?.status !== 'CANCELLED')
     .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
 }
 
 export function getPaymentsDue(payments: RentPayment[]): RentPayment[] {
-  const now = new Date();
-  const sevenDaysFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-
   return payments
     .filter((p) => p.status !== 'PAID')
-    .filter((p) => p.contract?.status !== 'CANCELLED' && p.contract?.status !== 'EXPIRED')
-    .filter((p) => new Date(p.dueDate) <= sevenDaysFromNow)
+    .filter((p) => p.contract?.status !== 'CANCELLED')
+    .filter((p) => daysUntil(p.dueDate) <= 7)
     .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
 }
 
 export function getScheduledPayments(payments: RentPayment[]): RentPayment[] {
-  const now = new Date();
-  const sevenDaysFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-
   return payments
     .filter((p) => p.status !== 'PAID')
-    .filter((p) => p.contract?.status !== 'CANCELLED' && p.contract?.status !== 'EXPIRED')
-    .filter((p) => new Date(p.dueDate) > sevenDaysFromNow)
+    .filter((p) => p.contract?.status !== 'CANCELLED')
+    .filter((p) => daysUntil(p.dueDate) > 7)
     .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
 }
 
@@ -506,7 +555,7 @@ export const withEffectiveStatus = (p: RentPayment): RentPayment => {
   // Misma regla que computeStatus() del backend, evaluada hoy y no al último guardado.
   let status: RentPayment['status'];
   if (p.paidDate && Number(p.amountPaid) >= Number(p.amountDue)) status = 'PAID';
-  else if (new Date(p.dueDate) < new Date()) status = 'OVERDUE';
+  else if (daysUntil(p.dueDate) < 0) status = 'OVERDUE';
   else status = 'PENDING';
   return status === p.status ? p : { ...p, status };
 };
@@ -520,6 +569,20 @@ export const rentPaymentsApi = {
   update: (id: string, data: Partial<RentPaymentInput>, token: string) =>
     apiCall(`/api/rent-payments/${id}`, { method: 'PUT', body: JSON.stringify(data), token }) as Promise<RentPayment>,
   remove: (id: string, token: string) => apiCall(`/api/rent-payments/${id}`, { method: 'DELETE', token }),
+  addTransaction: (
+    id: string,
+    data: { amount: number; method: PaymentMethod; paidAt: string; notes?: string },
+    token: string,
+  ) =>
+    (
+      apiCall(`/api/rent-payments/${id}/transactions`, { method: 'POST', body: JSON.stringify(data), token }) as Promise<RentPayment>
+    ).then(withEffectiveStatus),
+  removeTransaction: (id: string, transactionId: string, token: string) =>
+    apiCall(`/api/rent-payments/${id}/transactions/${transactionId}`, { method: 'DELETE', token }) as Promise<RentPayment>,
+  revert: (id: string, token: string) =>
+    apiCall(`/api/rent-payments/${id}/transactions`, { method: 'DELETE', token }) as Promise<RentPayment>,
+  chargeLateFee: (id: string, token: string) =>
+    apiCall(`/api/rent-payments/${id}/late-fee`, { method: 'POST', body: '{}', token }) as Promise<RentPayment>,
   markPaid: (id: string, paymentMethod: RentPayment['paymentMethod'], token: string) =>
     apiCall(`/api/rent-payments/${id}/mark-paid`, {
       method: 'POST',
@@ -555,13 +618,71 @@ export const rentPaymentsApi = {
   },
 };
 
+export const paymentProofsApi = {
+  listPending: (token: string) => apiCall('/api/payment-proofs', { token }) as Promise<PendingProof[]>,
+  approve: (id: string, token: string) =>
+    apiCall(`/api/payment-proofs/${id}/approve`, { method: 'POST', token }) as Promise<RentPayment>,
+  reject: (id: string, reason: string, token: string) =>
+    apiCall(`/api/payment-proofs/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason }), token }),
+  getFile: async (id: string, token: string) => {
+    const response = await fetch(`${API_URL}/api/payment-proofs/${id}/file`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) throw new Error('No se pudo abrir el comprobante');
+    return response.blob();
+  },
+};
+
+// ---- Gastos ----
+
+export type ExpenseCategory = 'MANTENIMIENTO' | 'SERVICIOS' | 'PREDIAL' | 'SEGURO' | 'COMISION' | 'OTRO';
+
+export const expenseCategoryLabels: Record<ExpenseCategory, string> = {
+  MANTENIMIENTO: 'Mantenimiento',
+  SERVICIOS: 'Servicios',
+  PREDIAL: 'Predial',
+  SEGURO: 'Seguro',
+  COMISION: 'Comisión',
+  OTRO: 'Otro',
+};
+
+export interface Expense {
+  id: string;
+  propertyId: string;
+  category: ExpenseCategory;
+  amount: string;
+  date: string;
+  description?: string | null;
+  property?: { id: string; name: string };
+}
+
+export interface ExpenseInput {
+  propertyId: string;
+  category: ExpenseCategory;
+  amount: number;
+  date: string;
+  description: string;
+}
+
+export const expensesApi = {
+  list: (filters: { propertyId?: string; from?: string }, token: string) =>
+    apiCall(`/api/expenses?${new URLSearchParams(filters)}`, { token }) as Promise<Expense[]>,
+  create: (data: ExpenseInput, token: string) =>
+    apiCall('/api/expenses', { method: 'POST', body: JSON.stringify(data), token }) as Promise<Expense>,
+  update: (id: string, data: ExpenseInput, token: string) =>
+    apiCall(`/api/expenses/${id}`, { method: 'PUT', body: JSON.stringify(data), token }) as Promise<Expense>,
+  remove: (id: string, token: string) => apiCall(`/api/expenses/${id}`, { method: 'DELETE', token }),
+};
+
 export function buildWhatsAppReminderUrl(payment: RentPayment): string {
   const phone = payment.tenant?.phone?.replace(/\D/g, '') ?? '';
   const dueDate = new Date(payment.dueDate).toLocaleDateString('es-MX', { timeZone: 'UTC' });
   const isOverdue = payment.status === 'OVERDUE';
+  const amount = getBalance(payment).toLocaleString('es-MX');
+  const concept = payment.lateFeeForId ? 'recargo por mora' : payment.paymentType === 'DEPOSIT' ? 'depósito' : 'renta';
   const message = isOverdue
-    ? `Hola ${payment.tenant?.fullName}, te recordamos que tu pago de renta de $${Number(payment.amountDue).toLocaleString('es-MX')} correspondiente a ${payment.property?.name} venció el ${dueDate}. Por favor realiza tu pago a la brevedad. ¡Gracias!`
-    : `Hola ${payment.tenant?.fullName}, te recordamos que tu pago de renta de $${Number(payment.amountDue).toLocaleString('es-MX')} correspondiente a ${payment.property?.name} vence el ${dueDate}. ¡Gracias!`;
+    ? `Hola ${payment.tenant?.fullName}, te recordamos que tu pago de ${concept} de $${amount} correspondiente a ${payment.property?.name} venció el ${dueDate}. Por favor realiza tu pago a la brevedad. ¡Gracias!`
+    : `Hola ${payment.tenant?.fullName}, te recordamos que tu pago de ${concept} de $${amount} correspondiente a ${payment.property?.name} vence el ${dueDate}. ¡Gracias!`;
   return `https://wa.me/52${phone}?text=${encodeURIComponent(message)}`;
 }
 
@@ -649,6 +770,22 @@ export const meApi = {
     downloadBlob(`${API_URL}/api/me/contracts/${id}/pdf`, token, `contrato-${id}.pdf`, 'No se pudo descargar el contrato'),
   downloadReceipt: (id: string, token: string) =>
     downloadBlob(`${API_URL}/api/me/payments/${id}/receipt`, token, `recibo-${id}.pdf`, 'No se pudo descargar el recibo'),
+  submitProof: async (paymentId: string, data: { file: File; amount: string; paidAt: string }, token: string) => {
+    const formData = new FormData();
+    formData.append('amount', data.amount);
+    formData.append('paidAt', data.paidAt);
+    formData.append('file', data.file);
+    const response = await fetch(`${API_URL}/api/me/payments/${paymentId}/proofs`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: formData,
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || error.errors?.[0]?.msg || 'No se pudo enviar el comprobante');
+    }
+    return response.json() as Promise<PaymentProof>;
+  },
   createReport: (description: string, token: string) =>
     apiCall('/api/me/reports', { method: 'POST', body: JSON.stringify({ description }), token }) as Promise<MaintenanceReport>,
   getMyReports: (token: string) => apiCall('/api/me/reports', { token }) as Promise<MaintenanceReport[]>,
@@ -714,7 +851,7 @@ export const reportsApi = {
 
 export interface Notification {
   id: string;
-  notificationType: 'PAYMENT_REMINDER' | 'PAYMENT_CONFIRMED' | 'CONTRACT_SIGNED' | 'REPORT_STATUS_CHANGED' | 'MAINTENANCE_REPORT';
+  notificationType: 'PAYMENT_REMINDER' | 'PAYMENT_CONFIRMED' | 'CONTRACT_SIGNED' | 'REPORT_STATUS_CHANGED' | 'MAINTENANCE_REPORT' | 'PAYMENT_PROOF' | 'CONTRACT_EXPIRED';
   whatsappMessage: string;
   sentAt: string;
   readAt?: string | null;
