@@ -6,6 +6,7 @@ import { NavigationBar } from '@/components/ios/NavigationBar';
 import { ListSkeleton } from '@/components/ios/Controls';
 import { Form, FormError, FormSection, ListRow, PhoneField, TextAreaField, TextField } from '@/components/ios/Form';
 import { btnPrimary } from '@/components/ios/buttons';
+import { CopyLegalLink } from '@/components/legal/CopyLegalLink';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/components/ToastProvider';
 import { legalApi, LegalProfile } from '@/lib/api';
@@ -71,8 +72,9 @@ export default function LegalProfilePage() {
             </button>
           </Form>
         )}
-        <FormSection title="Páginas públicas">
-          <ListRow label="Información legal" detail="Reglas generales, privacidad y términos" href="/legal" />
+        <FormSection title="Página pública" footer="Cualquiera con el enlace puede abrirla sin cuenta. Los contratos nuevos citan esta misma dirección.">
+          <ListRow icon="public" label="Ver la página" href="/legal" />
+          <CopyLegalLink />
         </FormSection>
       </main>
     </ProtectedRoute>
