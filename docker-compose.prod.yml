@@ -80,6 +80,34 @@ services:
     networks:
       - ksared_network
 
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      # Sin 'target': usa la etapa final 'runner' (build standalone de producción),
+      # no la etapa 'deps' que usa el compose de desarrollo.
+      #
+      # NEXT_PUBLIC_* se inlinea en el JS del navegador durante `next build`, adentro
+      # de la imagen — pasarlo sólo como `environment:` de abajo no alcanza, porque
+      # para entonces el bundle ya quedó compilado. Tiene que llegar como build arg.
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+        NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME}
+        NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${NEXT_PUBLIC_VAPID_PUBLIC_KEY}
+    container_name: ksared_frontend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME}
+      NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${NEXT_PUBLIC_VAPID_PUBLIC_KEY}
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      - backend
+    networks:
+      - ksared_network
+
   # Respaldo mensual cifrado de la base y de uploads/, fuera del VPS (ver "Respaldos" en
   # CLAUDE.md). Apagado por defecto: sólo arranca con COMPOSE_PROFILES=backup en el .env.
   # Aquí vive únicamente la llave pública: este servidor puede crear respaldos, no leerlos.
@@ -128,39 +156,11 @@ services:
     networks:
       - ksared_network
 
-  frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-      # Sin 'target': usa la etapa final 'runner' (build standalone de producción),
-      # no la etapa 'deps' que usa el compose de desarrollo.
-      #
-      # NEXT_PUBLIC_* se inlinea en el JS del navegador durante `next build`, adentro
-      # de la imagen — pasarlo sólo como `environment:` de abajo no alcanza, porque
-      # para entonces el bundle ya quedó compilado. Tiene que llegar como build arg.
-      args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
-        NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME}
-        NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${NEXT_PUBLIC_VAPID_PUBLIC_KEY}
-    container_name: ksared_frontend
-    restart: unless-stopped
-    environment:
-      NODE_ENV: production
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
-      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME}
-      NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${NEXT_PUBLIC_VAPID_PUBLIC_KEY}
-    ports:
-      - "127.0.0.1:3001:3000"
-    depends_on:
-      - backend
-    networks:
-      - ksared_network
-
 volumes:
-  ksared_db_data:
-  ksared_uploads:
   # Credenciales del destino de los respaldos (rclone.conf).
   ksared_backup_config:
+  ksared_db_data:
+  ksared_uploads:
 
 networks:
   ksared_network:
