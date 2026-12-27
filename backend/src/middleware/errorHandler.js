@@ -10,9 +10,9 @@ export const errorHandler = (err, req, res, _next) => {
     return res.status(404).json({ error: 'Ese registro ya no existe' });
   }
 
-  // Lo protege una llave foránea RESTRICT (p. ej. un contrato con acta o copia firmada).
+  // Llave foránea: último resguardo si algo se liga al registro mientras se está borrando.
   if (err.code === 'P2003') {
-    return res.status(409).json({ error: 'No se puede eliminar porque tiene documentos o historial ligados' });
+    return res.status(409).json({ error: 'No se puede completar: hay registros relacionados' });
   }
 
   // Validation errors

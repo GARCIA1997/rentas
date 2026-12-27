@@ -229,8 +229,9 @@ model Contract {
   updatedAt            DateTime       @updatedAt
 
   // Relations
-  tenant           Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  property         Property        @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  // Restrict a propósito: el historial de cobros nunca se borra en cascada.
+  tenant           Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  property         Property        @relation(fields: [propertyId], references: [id], onDelete: Restrict)
   representative   Representative? @relation(fields: [representativeId], references: [id], onDelete: SetNull)
   previousContract Contract?       @relation("ContractRenewal", fields: [previousContractId], references: [id], onDelete: SetNull)
   renewedContracts Contract[]      @relation("ContractRenewal")
@@ -314,14 +315,16 @@ model RentPayment {
   updatedAt               DateTime      @updatedAt
 
   // Relations
-  contract     Contract             @relation(fields: [contractId], references: [id], onDelete: Cascade)
-  tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  property     Property             @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  // Restrict a propósito: el historial de cobros nunca se borra en cascada.
+  contract     Contract             @relation(fields: [contractId], references: [id], onDelete: Restrict)
+  tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  property     Property             @relation(fields: [propertyId], references: [id], onDelete: Restrict)
   lateFeeFor   RentPayment?         @relation("LateFee", fields: [lateFeeForId], references: [id], onDelete: Cascade)
   lateFee      RentPayment?         @relation("LateFee")
   transactions PaymentTransaction[]
   proofs       PaymentProof[]
 
+  @@unique([contractId, paymentType, paymentNumber])
   @@index([contractId])
   @@index([tenantId])
   @@index([dueDate])

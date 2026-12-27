@@ -149,6 +149,13 @@ Frontend: `npm run dev`, `npm run build`, `npm run lint`, `npx tsc --noEmit`.
   reciba el clausulado de casa habitación (o viceversa) — pasó en producción antes de agregar
   esta validación. `resolveTemplateForProperty()` en `contractService.js` la hace cumplir al
   crear y al renovar; `scripts/audit-contract-templates.js [--fix]` audita/corrige lo existente.
+- **El historial de cobros no se borra en cascada.** `Contract` y `RentPayment` usan
+  `onDelete: Restrict` hacia propiedad, inquilino y contrato: una propiedad o un inquilino con
+  contratos no se elimina, y de los contratos sólo se eliminan los borradores sin pagos. Al
+  limpiar datos de prueba hay que borrar en orden: pagos, contratos y luego lo demás.
+- **La firma toma un candado** sobre la propiedad y el contrato (`lockForSigning`), así dos
+  toques no duplican el calendario, y rechaza empalmes con otro contrato activo
+  (`utils/contractOverlap.js`). `@@unique([contractId, paymentType, paymentNumber])` lo refuerza.
 - **`Contract.previousContractId`** enlaza una renovación con el contrato del que viene
   (auto-relación `ContractRenewal`). Una renovación es un contrato nuevo en `DRAFT`, no una
   edición del anterior.
