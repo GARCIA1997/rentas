@@ -22,6 +22,7 @@ import { ActionBar } from '@/components/ios/ActionBar';
 import { EmptyState, ListSkeleton, SearchField } from '@/components/ios/Controls';
 import { ChoiceRow, FormError, FormSection, ListRow, MoneyField, PhoneField, SelectField, SwitchField, TextAreaField, TextField, ValueRow } from '@/components/ios/Form';
 import { btnNeutral, btnPrimary } from '@/components/ios/buttons';
+import { termEnd } from '@/lib/contractTerm';
 import { formatDate } from '@/lib/formatDate';
 
 const STEP_LABELS = ['Inquilino', 'Propiedad y fechas', 'Renta y depósito', 'Firma y plantilla', 'Condiciones', 'Revisión'];
@@ -478,8 +479,6 @@ export default function NewContractWizardPage() {
   }
 
   function renderReview() {
-    const endDate = new Date(form.startDate);
-    endDate.setMonth(endDate.getMonth() + Number(form.durationMonths));
     const pesos = (value: string) => `$${Number(value || 0).toLocaleString('es-MX')}`;
     return (
       <>
@@ -489,7 +488,7 @@ export default function NewContractWizardPage() {
         </FormSection>
         <FormSection title="Plazo">
           <ValueRow label="Inicio">{formatDate(form.startDate)}</ValueRow>
-          <ValueRow label="Término">{formatDate(endDate.toISOString())}</ValueRow>
+          <ValueRow label="Término">{formatDate(termEnd(form.startDate, Number(form.durationMonths)))}</ValueRow>
           <ValueRow label="Duración">{form.durationMonths} meses</ValueRow>
           <ValueRow label="Día de pago">{form.paymentDay} de cada mes</ValueRow>
         </FormSection>

@@ -10,7 +10,7 @@ import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { EmptyState, FilterChips, ListSkeleton, SearchField } from '@/components/ios/Controls';
 import { FormError } from '@/components/ios/Form';
 
-type Filter = 'ALL' | 'HOUSE' | 'LOCAL' | 'OCUPADA' | 'LIBRE';
+type Filter = 'ALL' | 'HOUSE' | 'LOCAL' | 'OCUPADA' | 'LIBRE' | 'ARCHIVED';
 const money = (n: number | string) => `$${Number(n).toLocaleString('es-MX')}`;
 
 const STATUS: Record<Property['status'], { label: string; dot: string; text: string }> = {
@@ -22,6 +22,7 @@ const STATUS: Record<Property['status'], { label: string; dot: string; text: str
 export default function PropertiesPage() {
   const { token } = useAuth();
   const [properties, setProperties] = useState<Property[]>([]);
+  const [archived, setArchived] = useState<Property[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [error, setError] = useState('');
@@ -32,7 +33,9 @@ export default function PropertiesPage() {
     if (!token) return;
     setIsLoading(true);
     try {
-      setProperties(await propertiesApi.list(token));
+      const [current, old] = await Promise.all([propertiesApi.list(token), propertiesApi.listArchived(token)]);
+      setProperties(current);
+      setArchived(old);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al cargar propiedades');
     } finally {
@@ -54,12 +57,13 @@ export default function PropertiesPage() {
     { value: 'LOCAL', label: 'Locales', count: properties.filter((p) => p.propertyType === 'LOCAL').length },
     { value: 'OCUPADA', label: 'Ocupadas', count: occupied },
     { value: 'LIBRE', label: 'Libres', count: free },
+    ...(archived.length > 0 ? [{ value: 'ARCHIVED' as const, label: 'Archivadas', count: archived.length }] : []),
   ];
 
   const q = query.trim().toLowerCase();
-  const list = properties
+  const list = (filter === 'ARCHIVED' ? archived : properties)
     .filter((p) =>
-      filter === 'ALL' ? true : filter === 'HOUSE' || filter === 'LOCAL' ? p.propertyType === filter : p.status === filter
+      filter === 'ALL' || filter === 'ARCHIVED' ? true : filter === 'HOUSE' || filter === 'LOCAL' ? p.propertyType === filter : p.status === filter
     )
     .filter((p) =>
       q ? `${p.name} ${p.address} ${p.city} ${p.contracts?.[0]?.tenant.fullName ?? ''}`.toLowerCase().includes(q) : true
@@ -85,7 +89,7 @@ export default function PropertiesPage() {
         {isLoading ? (
           <ListSkeleton />
         ) : list.length === 0 ? (
-          properties.length === 0 ? (
+          properties.length === 0 && archived.length === 0 ? (
             <EmptyState icon="apartment" title="Aún no hay propiedades">Toca + para dar de alta la primera.</EmptyState>
           ) : (
             <EmptyState icon="search_off" title="Sin resultados">Prueba con otro filtro o búsqueda.</EmptyState>

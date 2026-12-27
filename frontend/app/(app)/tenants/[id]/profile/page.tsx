@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { TenantFormModal } from '@/components/TenantFormModal';
+import { TenantAccessSection } from '@/components/TenantAccessSection';
 import { PayPaymentModal } from '@/components/PayPaymentModal';
 import { PaymentDetailModal } from '@/components/PaymentDetailModal';
 import { useAuth } from '@/hooks/useAuth';
@@ -12,7 +13,6 @@ import {
   tenantsApi,
   contractsApi,
   rentPaymentsApi,
-  invitesApi,
   buildWhatsAppReminderUrl,
   shareReceiptOnWhatsApp,
   getBalance,
@@ -33,7 +33,7 @@ import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { useAppNavigation } from '@/hooks/useAppNavigation';
 import { ListSkeleton, SegmentedControl } from '@/components/ios/Controls';
 import { FormSection, SwitchField } from '@/components/ios/Form';
-import { btnCompact, btnCompactPrimary, btnDestructive } from '@/components/ios/buttons';
+import { btnCompact, btnCompactPrimary, btnDestructive, btnNeutral } from '@/components/ios/buttons';
 
 const contractStatusLabels: Record<Contract['status'], string> = {
   DRAFT: 'Borrador',
@@ -63,12 +63,11 @@ export default function TenantProfilePage() {
   const [segment, setSegment] = useState<'pending' | 'paid' | 'scheduled'>('pending');
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isArchiving, setIsArchiving] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [payTarget, setPayTarget] = useState<RentPayment | null>(null);
   const [sharingId, setSharingId] = useState<string | null>(null);
   const [revertingId, setRevertingId] = useState<string | null>(null);
-  const [inviteLink, setInviteLink] = useState<string | null>(null);
-  const [isCreatingInvite, setIsCreatingInvite] = useState(false);
   const [isSavingConsent, setIsSavingConsent] = useState(false);
 
   useEffect(() => {
@@ -150,6 +149,29 @@ export default function TenantProfilePage() {
     }
   };
 
+  const handleArchive = async (archived: boolean) => {
+    if (!token || !tenant) return;
+    if (archived) {
+      const confirmed = await confirm({
+        title: 'Archivar inquilino',
+        message: `${tenant.fullName} saldrá de las listas. Sus contratos y pagos se conservan y puedes restaurarlo cuando quieras.`,
+        confirmLabel: 'Archivar',
+      });
+      if (!confirmed) return;
+    }
+    setIsArchiving(true);
+    try {
+      await tenantsApi.setArchived(tenant.id, archived, token);
+      showToast(archived ? 'Inquilino archivado.' : 'Inquilino restaurado.', 'success');
+      if (archived) finishTo('/tenants');
+      else await loadData({ silent: true });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al archivar', 'error');
+    } finally {
+      setIsArchiving(false);
+    }
+  };
+
   const handleReminder = (payment: RentPayment) => {
     window.open(buildWhatsAppReminderUrl(payment), '_blank');
   };
@@ -196,25 +218,6 @@ export default function TenantProfilePage() {
     } finally {
       setIsSavingConsent(false);
     }
-  };
-
-  const handleCreateInvite = async () => {
-    if (!token || !tenant) return;
-    setIsCreatingInvite(true);
-    try {
-      const invite = await invitesApi.create({ role: 'INQUILINO', tenantId: tenant.id }, token);
-      setInviteLink(invite.link);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error al generar el link de registro', 'error');
-    } finally {
-      setIsCreatingInvite(false);
-    }
-  };
-
-  const handleCopyInviteLink = async () => {
-    if (!inviteLink) return;
-    await navigator.clipboard.writeText(inviteLink);
-    showToast('Link copiado', 'success');
   };
 
   const handleDownloadReceipt = async (payment: RentPayment) => {
@@ -307,6 +310,7 @@ export default function TenantProfilePage() {
           <p className="text-[15px] leading-5 text-muted">
             {activeContract?.property?.name ?? 'Sin contrato activo'}
             {tenant.status !== 'ACTIVE' && ` · ${tenant.status === 'EVICTED' ? 'Desalojado' : 'Finalizado'}`}
+            {tenant.archivedAt && ' · Archivado'}
           </p>
           {tenant.phone && (
             <div className="mt-4 grid w-full max-w-sm grid-cols-2 gap-3">
@@ -504,49 +508,21 @@ export default function TenantProfilePage() {
               </section>
             )}
 
-            {/* Acceso al portal */}
-            <section className="card-ksared p-4">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2">
-                  <span className="flex items-center justify-center w-7 h-7 rounded-lg bg-accent/10 text-accent">
-                    <span className="material-symbols-outlined text-base text-accent">vpn_key</span>
-                  </span>
-                  <h3 className="font-sans font-semibold text-sm text-heading">Acceso al portal inquilino</h3>
-                </div>
-                <span className={`w-2.5 h-2.5 rounded-full ring-4 ${tenant.userId ? 'bg-accent-fill ring-accent/20' : 'bg-neutral ring-line'}`}></span>
-              </div>
-              {tenant.userId ? (
-                <p className="text-xs text-heading/80">
-                  Estado: <strong className="text-accent">Activo</strong> • Inicia sesión con su teléfono.
-                </p>
-              ) : !tenant.phone ? (
-                <p className="text-xs text-heading/80">Agrega un teléfono al inquilino antes de generar su link de registro.</p>
-              ) : (
-                <>
-                  <p className="text-xs text-heading/80">
-                    Estado: <strong className="text-warning">Sin cuenta</strong> • Genera un link de un solo uso para que se registre.
-                  </p>
-                  {inviteLink ? (
-                    <div className="mt-3 flex items-center gap-2 bg-fill rounded-lg px-3 py-2 border border-line">
-                      <p className="text-xs text-heading truncate flex-1">{inviteLink}</p>
-                      <button onClick={handleCopyInviteLink} className="text-accent text-xs font-semibold shrink-0">
-                        Copiar
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="mt-3 flex gap-2">
-                      <button onClick={handleCreateInvite} disabled={isCreatingInvite} className={`${btnCompactPrimary} flex-1`} type="button">
-                        <span className="material-symbols-outlined text-sm">link</span> {isCreatingInvite ? 'Generando...' : 'Generar link de registro'}
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-            </section>
+            <TenantAccessSection tenant={tenant} onChanged={() => loadData({ silent: true })} />
 
-            <button type="button" onClick={handleDelete} disabled={isDeleting} className={btnDestructive}>
-              Eliminar inquilino
-            </button>
+            {tenant.archivedAt ? (
+              <button type="button" onClick={() => handleArchive(false)} disabled={isArchiving} className={btnNeutral}>
+                Restaurar inquilino
+              </button>
+            ) : contracts.length > 0 ? (
+              <button type="button" onClick={() => handleArchive(true)} disabled={isArchiving} className={btnNeutral}>
+                Archivar inquilino
+              </button>
+            ) : (
+              <button type="button" onClick={handleDelete} disabled={isDeleting} className={btnDestructive}>
+                Eliminar inquilino
+              </button>
+            )}
           </div>
         )}
 

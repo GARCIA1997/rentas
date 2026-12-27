@@ -99,6 +99,22 @@ export async function acceptInvite(token: string, payload: AdminInviteAcceptInpu
   }) as Promise<AuthResult>;
 }
 
+// ---- Contraseñas ----
+
+export interface PasswordResetDetails {
+  firstName: string;
+  phone: string;
+}
+
+export const passwordsApi = {
+  /** Cierra las demás sesiones; la respuesta trae la nueva para este dispositivo. */
+  change: (data: { currentPassword: string; newPassword: string }, token: string) =>
+    apiCall('/api/me/password', { method: 'PUT', body: JSON.stringify(data), token }) as Promise<AuthResult>,
+  getReset: (resetToken: string) => apiCall(`/api/password-resets/${resetToken}`) as Promise<PasswordResetDetails>,
+  reset: (resetToken: string, password: string) =>
+    apiCall(`/api/password-resets/${resetToken}`, { method: 'POST', body: JSON.stringify({ password }) }) as Promise<AuthResult>,
+};
+
 export interface CreateInviteInput {
   role: 'ADMIN' | 'INQUILINO';
   // Requerido cuando role = INQUILINO: a qué Tenant se liga el link.
@@ -148,6 +164,7 @@ export interface Property {
   bedrooms?: number | null;
   bathrooms?: number | null;
   maintenanceNotes?: string | null;
+  archivedAt?: string | null;
   createdAt: string;
   updatedAt: string;
   contracts?: PropertyActiveContract[];
@@ -162,10 +179,11 @@ export interface PropertyDetail extends Omit<Property, 'contracts'> {
   activeContract: PropertyDetailContract | null;
 }
 
-export type PropertyInput = Omit<Property, 'id' | 'ownerId' | 'createdAt' | 'updatedAt' | 'contracts'>;
+export type PropertyInput = Omit<Property, 'id' | 'ownerId' | 'archivedAt' | 'createdAt' | 'updatedAt' | 'contracts'>;
 
 export const propertiesApi = {
   list: (token: string) => apiCall('/api/properties', { token }) as Promise<Property[]>,
+  listArchived: (token: string) => apiCall('/api/properties?archived=true', { token }) as Promise<Property[]>,
   get: (id: string, token: string) => apiCall(`/api/properties/${id}`, { token }) as Promise<Property>,
   getDetail: (id: string, token: string) => apiCall(`/api/properties/${id}/detail`, { token }) as Promise<PropertyDetail>,
   create: (data: PropertyInput, token: string) =>
@@ -173,6 +191,8 @@ export const propertiesApi = {
   update: (id: string, data: Partial<PropertyInput>, token: string) =>
     apiCall(`/api/properties/${id}`, { method: 'PUT', body: JSON.stringify(data), token }),
   remove: (id: string, token: string) => apiCall(`/api/properties/${id}`, { method: 'DELETE', token }),
+  setArchived: (id: string, archived: boolean, token: string) =>
+    apiCall(`/api/properties/${id}/${archived ? 'archive' : 'unarchive'}`, { method: 'POST', token }),
 };
 
 // ---- Tenants ----
@@ -199,6 +219,9 @@ export interface Tenant {
   ineFrontUrl?: string | null;
   ineBackUrl?: string | null;
   whatsappOptInAt?: string | null;
+  archivedAt?: string | null;
+  /** Sólo en el detalle: estado de su cuenta del portal. */
+  user?: { status: 'ACTIVE' | 'INACTIVE' } | null;
   createdAt: string;
   updatedAt: string;
   contracts?: TenantActiveContract[];
@@ -206,11 +229,12 @@ export interface Tenant {
 
 export type TenantInput = Omit<
   Tenant,
-  'id' | 'userId' | 'createdAt' | 'updatedAt' | 'contracts' | 'ineFrontUrl' | 'ineBackUrl'
+  'id' | 'userId' | 'user' | 'archivedAt' | 'createdAt' | 'updatedAt' | 'contracts' | 'ineFrontUrl' | 'ineBackUrl'
 >;
 
 export const tenantsApi = {
   list: (token: string) => apiCall('/api/tenants', { token }) as Promise<Tenant[]>,
+  listArchived: (token: string) => apiCall('/api/tenants?archived=true', { token }) as Promise<Tenant[]>,
   get: (id: string, token: string) => apiCall(`/api/tenants/${id}`, { token }) as Promise<Tenant>,
   create: (data: TenantInput, token: string) =>
     apiCall('/api/tenants', { method: 'POST', body: JSON.stringify(data), token }) as Promise<Tenant>,
@@ -245,6 +269,12 @@ export const tenantsApi = {
   update: (id: string, data: Partial<TenantInput>, token: string) =>
     apiCall(`/api/tenants/${id}`, { method: 'PUT', body: JSON.stringify(data), token }),
   remove: (id: string, token: string) => apiCall(`/api/tenants/${id}`, { method: 'DELETE', token }),
+  setArchived: (id: string, archived: boolean, token: string) =>
+    apiCall(`/api/tenants/${id}/${archived ? 'archive' : 'unarchive'}`, { method: 'POST', token }),
+  setAccess: (id: string, enabled: boolean, token: string) =>
+    apiCall(`/api/tenants/${id}/access`, { method: 'PUT', body: JSON.stringify({ enabled }), token }),
+  createPasswordReset: (id: string, token: string) =>
+    apiCall(`/api/tenants/${id}/password-reset`, { method: 'POST', token }) as Promise<{ link: string; expiresAt: string }>,
   ineImageUrl: (tenantId: string, side: 'front' | 'back') => `${API_URL}/api/tenants/${tenantId}/ine-${side}`,
   setWhatsAppConsent: (id: string, optIn: boolean, token: string) =>
     apiCall(`/api/tenants/${id}/whatsapp-consent`, { method: 'PUT', body: JSON.stringify({ optIn }), token }) as Promise<Tenant>,
@@ -331,6 +361,8 @@ export interface Contract {
   documentUrl?: string | null;
   status: 'DRAFT' | 'ACTIVE' | 'EXPIRED' | 'AUTO_RENEWAL_PENDING' | 'CANCELLED';
   autoRenewal: boolean;
+  /** Meses que se agregan en cada prórroga automática. */
+  renewalPeriodMonths: number;
   cancellationReason?: string | null;
   cancelledAt?: string | null;
   createdAt: string;
@@ -407,6 +439,8 @@ export const contractsApi = {
       body: JSON.stringify({ reason }),
       token,
     }) as Promise<Contract>,
+  stopRenewal: (id: string, token: string) =>
+    apiCall(`/api/contracts/${id}/stop-renewal`, { method: 'POST', token }) as Promise<Contract>,
   getRenewalAlerts: (token: string) =>
     apiCall('/api/contracts/renewal-alerts', { token }) as Promise<ContractRenewalAlert[]>,
   initiateRenewal: (id: string, data: RenewalInput, token: string) =>
@@ -639,6 +673,22 @@ export const paymentProofsApi = {
     if (!response.ok) throw new Error('No se pudo abrir el comprobante');
     return response.blob();
   },
+};
+
+// ---- Bitácora ----
+
+export interface AuditEntry {
+  id: string;
+  createdAt: string;
+  actorName: string;
+  action: string;
+  entityType: string;
+  summary: string;
+}
+
+export const auditApi = {
+  list: (token: string, cursor?: string) =>
+    apiCall(`/api/audit${cursor ? `?cursor=${cursor}` : ''}`, { token }) as Promise<{ items: AuditEntry[]; nextCursor: string | null }>,
 };
 
 // ---- Gastos ----

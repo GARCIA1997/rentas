@@ -21,7 +21,8 @@ import {
   Representative,
   ContractTemplateSummary,
 } from '@/lib/api';
-import { formatDate } from '@/lib/formatDate';
+import { termEnd } from '@/lib/contractTerm';
+import { daysUntil, formatDate } from '@/lib/formatDate';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { useAppNavigation } from '@/hooks/useAppNavigation';
 
@@ -30,14 +31,13 @@ const money = (v: string | number) => `$${Number(v).toLocaleString('es-MX')}`;
 const monthShort = (iso: string) => new Date(iso).toLocaleDateString('es-MX', { month: 'short', timeZone: 'UTC' }).replace('.', '');
 const waLink = (phone: string) => `https://wa.me/52${phone.replace(/\D/g, '').slice(-10)}`;
 
-// Elegible para renovar: ACTIVE y termina dentro de 2 meses (mismo criterio que el backend).
+// Elegible para renovar: ACTIVE y termina dentro de 2 meses, contando el último día (mismo
+// criterio que el backend).
 function isRenewable(contract: Contract) {
   if (contract.status !== 'ACTIVE' || !contract.endDate) return false;
-  const now = new Date();
   const limit = new Date();
   limit.setMonth(limit.getMonth() + 2);
-  const end = new Date(contract.endDate);
-  return end > now && end <= limit;
+  return daysUntil(contract.endDate) >= 0 && new Date(contract.endDate) <= limit;
 }
 
 const statusLabels: Record<Contract['status'], string> = {
@@ -52,7 +52,8 @@ interface EditFormState {
   representativeId: string;
   templateId: string;
   startDate: string;
-  endDate: string;
+  durationMonths: string;
+  paymentDay: string;
   monthlyRent: string;
   depositAmount: string;
   waterIncluded: boolean;
@@ -90,7 +91,8 @@ function ContractEditModal({
       representativeId: contract.representativeId ?? '',
       templateId: contract.templateUsed ?? '',
       startDate: contract.startDate.slice(0, 10),
-      endDate: contract.endDate?.slice(0, 10) ?? '',
+      durationMonths: String(contract.durationMonths),
+      paymentDay: String(contract.paymentDay),
       monthlyRent: contract.monthlyRent,
       depositAmount: contract.depositAmount,
       waterIncluded: contract.waterIncluded,
@@ -117,7 +119,8 @@ function ContractEditModal({
         representativeId: form.representativeId || undefined,
         templateId: form.templateId || undefined,
         startDate: form.startDate,
-        endDate: form.endDate,
+        durationMonths: Number(form.durationMonths),
+        paymentDay: Number(form.paymentDay),
         monthlyRent: Number(form.monthlyRent),
         depositAmount: Number(form.depositAmount),
         waterIncluded: form.waterIncluded,
@@ -170,10 +173,34 @@ function ContractEditModal({
 
           <FormSection
             title="Vigencia"
-            footer="Cambiar las fechas no regenera el calendario de pagos ya creado; si hace falta, ajusta los pagos a mano."
+            footer={
+              form.startDate && Number(form.durationMonths) > 0
+                ? `Termina el ${formatDate(termEnd(form.startDate, Number(form.durationMonths)))}. Al guardar hay que volver a generar el PDF.`
+                : undefined
+            }
           >
             <TextField label="Inicio" type="date" value={form.startDate} onChange={(startDate) => setForm({ ...form, startDate })} required />
-            <TextField label="Fin" type="date" value={form.endDate} onChange={(endDate) => setForm({ ...form, endDate })} required />
+            <TextField
+              label="Duración"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={360}
+              suffix="meses"
+              value={form.durationMonths}
+              onChange={(durationMonths) => setForm({ ...form, durationMonths })}
+              required
+            />
+            <TextField
+              label="Día de pago"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={31}
+              value={form.paymentDay}
+              onChange={(paymentDay) => setForm({ ...form, paymentDay })}
+              required
+            />
           </FormSection>
 
           <FormSection title="Montos">
@@ -367,6 +394,7 @@ export default function ContractDetailPage() {
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isSignedOpen, setIsSignedOpen] = useState(false);
+  const [isStoppingRenewal, setIsStoppingRenewal] = useState(false);
   const [payments, setPayments] = useState<RentPayment[]>([]);
 
   const loadContract = async (options?: { silent?: boolean }) => {
@@ -422,7 +450,7 @@ export default function ContractDetailPage() {
     if (!token || !contract) return;
     const confirmed = await confirm({
       title: 'Eliminar contrato',
-      message: '¿Eliminar este contrato? Esta acción no se puede deshacer. También se eliminarán sus pagos programados.',
+      message: '¿Eliminar este contrato? Esta acción no se puede deshacer.',
       confirmLabel: 'Eliminar',
       destructive: true,
     });
@@ -435,6 +463,27 @@ export default function ContractDetailPage() {
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Error al eliminar', 'error');
       setIsDeleting(false);
+    }
+  };
+
+  const handleStopRenewal = async () => {
+    if (!token || !contract) return;
+    const confirmed = await confirm({
+      title: 'No prorrogar',
+      message: `El contrato terminará el ${contract.endDate ? formatDate(contract.endDate) : 'día previsto'} en vez de prorrogarse solo. Esto no le avisa al inquilino.`,
+      confirmLabel: 'No prorrogar',
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setIsStoppingRenewal(true);
+    try {
+      await contractsApi.stopRenewal(contract.id, token);
+      await loadContract({ silent: true });
+      showToast('El contrato ya no se prorrogará.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al detener la prórroga', 'error');
+    } finally {
+      setIsStoppingRenewal(false);
     }
   };
 
@@ -804,6 +853,11 @@ export default function ContractDetailPage() {
             {contract.documentUrl && (
               <button type="button" onClick={handleGeneratePdf} disabled={isGeneratingPdf} className={btnNeutral}>
                 Regenerar PDF
+              </button>
+            )}
+            {contract.status === 'ACTIVE' && contract.autoRenewal && (
+              <button type="button" onClick={handleStopRenewal} disabled={isStoppingRenewal} className={btnNeutral}>
+                No prorrogar
               </button>
             )}
             {canCancel && (
