@@ -1,26 +1,9 @@
 import { formatCurrency, formatDate } from './pdfService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { documentFooter, documentHeader, documentRow, documentStyles } from './pdfDocument.js';
 
 const CONDITIONS = { GOOD: 'Bueno', FAIR: 'Con desgaste', DAMAGED: 'Dañado', MISSING: 'Falta' };
 const TITLES = { ENTREGA: 'Acta de entrega del inmueble', DEVOLUCION: 'Acta de devolución del inmueble' };
-
-// Apariencia común de las actas y la liquidación del depósito.
-export const documentStyles = `
-    body { font: 11pt/1.45 Helvetica, Arial, sans-serif; color: #1c2733; }
-    h1 { font-size: 17pt; color: #173a5f; margin: 0 0 4mm; }
-    h2 { font-size: 12pt; color: #173a5f; margin: 7mm 0 2mm; break-after: avoid; }
-    table { width: 100%; border-collapse: collapse; }
-    th { text-align: left; font-weight: 600; vertical-align: top; }
-    th, td { padding: 1.4mm 2mm; border-bottom: 0.2mm solid #d6dce2; }
-    .data th { width: 34%; }
-    .grid tr { break-inside: avoid; }
-    .signatures { display: flex; gap: 14mm; margin-top: 24mm; break-inside: avoid; }
-    .signatures div { flex: 1; border-top: 0.3mm solid #1c2733; padding-top: 2mm; text-align: center; font-size: 10pt; }
-    .draft { color: #a33; font-weight: 600; }
-    p { white-space: pre-wrap; margin: 0; }
-`;
-
-export const documentRow = (label, value) => (value === null || value === undefined || value === '' ? '' : `<tr><th>${label}</th><td>${escapeHtml(value)}</td></tr>`);
 
 const itemsTable = (items, referenceItems) => {
   if (!items.length) return '';
@@ -45,7 +28,7 @@ export const buildHandoverHtml = ({ handover, contract, referenceItems, photos }
     .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3mm; }
     .photos img { width: 100%; height: 48mm; object-fit: contain; background: #f2f4f6; break-inside: avoid; }
   </style></head><body>
-  <h1>${TITLES[handover.type]}</h1>
+  ${documentHeader(TITLES[handover.type])}
   ${handover.closedAt ? '' : '<p class="draft">Borrador: el acta todavía no se ha cerrado.</p>'}
   <table class="data">
     ${documentRow('Fecha', formatDate(handover.date))}
@@ -80,5 +63,6 @@ export const buildHandoverHtml = ({ handover, contract, referenceItems, photos }
           .join('')}</div>`
     )
     .join('')}
+  ${documentFooter()}
   </body></html>`;
 };

@@ -9,7 +9,8 @@ import { ContractEditModal } from '@/components/contracts/ContractEditModal';
 import { LegalWarnings } from '@/components/contracts/LegalWarnings';
 import { ChoiceRow, Form, FormError, FormSection, SwitchField, TextAreaField, ValueRow, useFormId } from '@/components/ios/Form';
 import { ListSkeleton } from '@/components/ios/Controls';
-import { CopyLegalLink, legalUrl } from '@/components/legal/CopyLegalLink';
+import { CopyLegalLink } from '@/components/legal/CopyLegalLink';
+import { legalUrl } from '@/lib/legal/url';
 import { btnDestructive, btnNeutral, btnPrimary } from '@/components/ios/buttons';
 import { useAuth } from '@/hooks/useAuth';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
@@ -345,9 +346,9 @@ export default function ContractDetailPage() {
 
   const shareWhatsApp = () => {
     const phone = contract.tenant?.phone;
-    const text = `Hola ${contract.tenant?.fullName ?? ''}, te comparto la información de tu contrato ${contractFolio(contract)} de ${contract.property?.name ?? ''}. Puedes descargarlo desde tu portal de KsaRed.${
-      contract.signedAt ? '' : ` Antes de firmar, lee las reglas generales y el aviso de privacidad: ${legalUrl()}`
-    }`;
+    const text = `Hola ${contract.tenant?.fullName ?? ''}, te comparto la información de tu contrato ${contractFolio(contract)} de ${contract.property?.name ?? ''}. Puedes descargarlo desde tu portal de KsaRed.\n\n${
+      contract.signedAt ? 'Reglas, privacidad y términos' : 'Antes de firmar, lee las reglas generales y el aviso de privacidad'
+    }: ${legalUrl()}`;
     const url = phone ? `${waLink(phone)}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   };

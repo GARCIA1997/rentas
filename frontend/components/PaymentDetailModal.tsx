@@ -7,7 +7,7 @@ import { useToast } from './ToastProvider';
 import { ListSkeleton } from './ios/Controls';
 import { FormError, FormSection, ListRow, ValueRow } from './ios/Form';
 import { useAuth } from '@/hooks/useAuth';
-import { getBalance, getPaymentLabel, rentPaymentsApi, transactionMethodLabels, PaymentTransaction, RentPayment } from '@/lib/api';
+import { getBalance, getPaymentLabel, rentPaymentsApi, shareReceiptOnWhatsApp, transactionMethodLabels, PaymentTransaction, RentPayment } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
 import { formatMoney } from '@/lib/formatMoney';
 
@@ -58,6 +58,20 @@ export function PaymentDetailModal({ paymentId, onClose, onChanged }: { paymentI
       destructive: true,
     });
     if (ok) await run(() => rentPaymentsApi.removeTransaction(payment.id, transaction.id, token), 'Abono eliminado.');
+  };
+
+  const handleReceipt = async (deliver: (payment: RentPayment, token: string) => Promise<unknown>) => {
+    if (!token || !payment) return;
+    setIsSaving(true);
+    try {
+      const result = await deliver(payment, token);
+      setError('');
+      if (result === 'fallback') showToast('El recibo se descargó. Adjúntalo en la conversación de WhatsApp que se abrió.', 'info');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo generar el recibo');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const lateFee = payment?.suggestedLateFee;
@@ -127,6 +141,19 @@ export function PaymentDetailModal({ paymentId, onClose, onChanged }: { paymentI
                 ))
               )}
             </FormSection>
+
+            {transactions.length > 0 && (
+              <FormSection title="Recibo" footer={getBalance(payment) > 0 ? 'Incluye los abonos recibidos y el saldo pendiente.' : undefined}>
+                <ListRow icon="chat" iconClass="bg-accent-fill" label="Enviar recibo" onClick={() => handleReceipt(shareReceiptOnWhatsApp)} disabled={isSaving} />
+                <ListRow
+                  icon="download"
+                  label="Descargar recibo"
+                  onClick={() => handleReceipt(({ id }, session) => rentPaymentsApi.downloadReceipt(id, session))}
+                  disabled={isSaving}
+                  trailingIcon="download"
+                />
+              </FormSection>
+            )}
 
             {lateFee && (
               <FormSection

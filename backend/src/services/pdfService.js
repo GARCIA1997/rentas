@@ -28,7 +28,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Brand icon embedded as a data URI so it renders in the generated PDF
 // without needing network access from within the headless browser.
 let cachedIconDataUri;
-const getIconDataUri = () => {
+export const getIconDataUri = () => {
   if (!cachedIconDataUri) {
     const iconPath = path.join(__dirname, '..', 'assets', 'icon.png');
     const base64 = fs.readFileSync(iconPath).toString('base64');
@@ -264,125 +264,6 @@ export const buildContractVariables = (contract, legalProfile = null) => {
       partir de las 23:00 y hasta las 07:00 horas, absteniéndose de música, ruido o cualquier actividad que
       perturbe el descanso de los vecinos u ocupantes colindantes durante ese horario.</p>`,
   };
-};
-
-const receiptStyles = `
-  * { box-sizing: border-box; }
-  body {
-    font-family: -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-    font-size: 13px;
-    line-height: 1.55;
-    color: #0f172a;
-    padding: 8px;
-  }
-  .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 28px; }
-  .brand { display: flex; align-items: center; gap: 10px; }
-  .brand img { width: 36px; height: 36px; border-radius: 9px; display: block; }
-  .brand-name { font-size: 15px; font-weight: 700; color: #0d9488; }
-  .title { font-size: 20px; font-weight: 700; color: #0f172a; margin: 0 0 2px; }
-  .meta { text-align: right; font-size: 11px; color: #64748b; line-height: 1.5; }
-  .status-badge {
-    display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 999px;
-    font-size: 11px; font-weight: 600; background: #d1fae5; color: #065f46;
-  }
-  .card { background: #f8fafc; border-radius: 14px; padding: 4px 18px; margin-bottom: 18px; }
-  .row { display: flex; justify-content: space-between; padding: 11px 0; border-bottom: 1px solid #e2e8f0; }
-  .row:last-child { border-bottom: none; }
-  .row .label { color: #64748b; }
-  .row .value { font-weight: 600; text-align: right; }
-  .total-row {
-    display: flex; justify-content: space-between; align-items: center;
-    background: #0d9488; color: #ffffff; border-radius: 14px; padding: 16px 18px; margin-bottom: 18px;
-  }
-  .total-row .label { font-size: 13px; opacity: 0.9; }
-  .total-row .value { font-size: 22px; font-weight: 700; }
-  .late-fee {
-    background: #fffbeb; border: 1px solid #fde68a; color: #92400e;
-    padding: 12px 16px; border-radius: 12px; margin-bottom: 18px; font-size: 12px; line-height: 1.5;
-  }
-  .footer-note { margin-top: 30px; font-size: 10.5px; color: #94a3b8; text-align: center; }
-`;
-
-export const buildReceiptHtml = (payment) => {
-  const methodLabels = {
-    MANUAL: 'Manual',
-    TRANSFERENCIA: 'Transferencia',
-    EFECTIVO: 'Efectivo',
-    CHEQUE: 'Cheque',
-    DEPOSITO: 'Depósito en garantía',
-  };
-
-  // El recibo decía "Renta" sin importar el tipo real del pago — el frontend ya
-  // distinguía RENT/DEPOSIT/EXTRA (ver paymentTypeLabels en lib/api.ts), pero esta
-  // plantilla nunca leía payment.paymentType.
-  const conceptLabels = {
-    RENT: 'Renta',
-    DEPOSIT: 'Depósito en garantía',
-    EXTRA: 'Cargo extra',
-  };
-  const conceptLabel = payment.lateFeeForId
-    ? 'Recargo por mora'
-    : conceptLabels[payment.paymentType] ?? 'Renta';
-  const transactions = payment.transactions ?? [];
-  const transactionRows =
-    transactions.length > 1
-      ? transactions
-          .map(
-            ({ paidAt, method, amount }) =>
-              `<div class="row"><span class="label">Abono del ${formatDate(paidAt)}</span><span class="value">${formatCurrency(amount)} · ${methodLabels[method] ?? method}</span></div>`
-          )
-          .join('')
-      : '';
-
-  return `<!DOCTYPE html>
-<html lang="es">
-<head>
-<meta charset="UTF-8">
-<style>${receiptStyles}</style>
-</head>
-<body>
-  <div class="header">
-    <div>
-      <div class="brand">
-        <img src="${getIconDataUri()}" alt="KsaRed" />
-        <span class="brand-name">KsaRed</span>
-      </div>
-      <p class="title" style="margin-top: 14px;">Recibo de Pago</p>
-      <span class="status-badge">Pagado</span>
-    </div>
-    <div class="meta">
-      Folio ${payment.id.slice(-8).toUpperCase()}<br>
-      Emitido el ${formatDate(mexicoToday())}
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="row"><span class="label">Inquilino</span><span class="value">${escapeHtml(payment.tenant.fullName)}</span></div>
-    <div class="row"><span class="label">Propiedad</span><span class="value">${escapeHtml(payment.property.name)}</span></div>
-    <div class="row"><span class="label">Dirección</span><span class="value">${escapeHtml(payment.property.address)}, ${escapeHtml(payment.property.city)}</span></div>
-    <div class="row"><span class="label">Concepto</span><span class="value">${conceptLabel} — ${formatDate(payment.dueDate)}</span></div>
-    <div class="row"><span class="label">Vencimiento</span><span class="value">${formatDate(payment.dueDate)}</span></div>
-    <div class="row"><span class="label">Fecha de pago</span><span class="value">${payment.paidDate ? formatDate(payment.paidDate) : 'Pendiente'}</span></div>
-    <div class="row"><span class="label">Método de pago</span><span class="value">${methodLabels[payment.paymentMethod] ?? payment.paymentMethod}</span></div>
-    ${payment.notes ? `<div class="row"><span class="label">Notas</span><span class="value">${escapeHtml(payment.notes)}</span></div>` : ''}
-  </div>
-
-  ${transactionRows ? `<div class="card">${transactionRows}</div>` : ''}
-
-  ${
-    payment.lateFee
-      ? `<div class="late-fee">Esta renta se pagó con retraso y generó un recargo por mora de ${formatCurrency(payment.lateFee.amountDue)}, que se cobra por separado.</div>`
-      : ''
-  }
-
-  <div class="total-row">
-    <span class="label">Total pagado</span>
-    <span class="value">${formatCurrency(payment.amountPaid)}</span>
-  </div>
-
-  <p class="footer-note">Documento generado automáticamente por KsaRed · Sistema de gestión de rentas</p>
-</body>
-</html>`;
 };
 
 let browserPromise = null;

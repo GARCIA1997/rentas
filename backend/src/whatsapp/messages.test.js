@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { contractSignedMessage, isBackfilled, receiptMessage, upcomingPaymentMessage } from './messages.js';
+import {
+  contractExpiringMessage,
+  contractSignedMessage,
+  isBackfilled,
+  overduePaymentMessage,
+  receiptMessage,
+  reportUpdateMessage,
+  upcomingPaymentMessage,
+} from './messages.js';
 import { isExpired, isWithinSendingHours, randomGapMs, retryDelayMs } from './policy.js';
 
 const payment = {
@@ -10,7 +18,10 @@ const payment = {
   amountDue: '5000.00',
   amountPaid: '1500.00',
   dueDate: new Date('2027-01-05T00:00:00Z'),
-  transactions: [{ id: 'a1' }, { id: 'a2' }],
+  transactions: [
+    { id: 'a1', paidAt: new Date('2027-01-02T00:00:00Z') },
+    { id: 'a2', paidAt: new Date('2027-01-04T00:00:00Z') },
+  ],
   tenant: { fullName: 'María López' },
   property: { name: 'Casa Centro' },
 };
@@ -18,8 +29,10 @@ const payment = {
 test('el recordatorio cobra el saldo, no el monto completo', () => {
   const { body } = upcomingPaymentMessage(payment);
   assert.match(body, /Hola María/);
-  assert.match(body, /3,500\.00/);
-  assert.match(body, /5 de enero de 2027/);
+  assert.match(body, /\*Renta de enero de 2027\*/);
+  assert.match(body, /Abonado: \$1,500\.00/);
+  assert.match(body, /Por pagar: \$3,500\.00/);
+  assert.match(body, /martes 5 de enero/);
   assert.match(body, /BAJA/);
 });
 
@@ -32,12 +45,12 @@ test('mover el vencimiento produce un aviso nuevo; repetir el evento, no', () =>
 test('un pago revertido y vuelto a registrar genera otro recibo', () => {
   assert.notEqual(
     receiptMessage(payment).dedupeKey,
-    receiptMessage({ ...payment, transactions: [{ id: 'a1' }, { id: 'a3' }] }).dedupeKey
+    receiptMessage({ ...payment, transactions: [{ ...payment.transactions[0], id: 'a3' }] }).dedupeKey
   );
 });
 
 test('el contrato sin representante se avisa sin PDF', () => {
-  const contract = { id: 'c1', tenantId: 't1', tenant: payment.tenant, property: payment.property, startDate: payment.dueDate, monthlyRent: 5000 };
+  const contract = { id: 'c1', tenantId: 't1', tenant: payment.tenant, property: payment.property, startDate: payment.dueDate, endDate: payment.dueDate, paymentDay: 5, monthlyRent: 5000 };
   assert.equal(contractSignedMessage(contract).hasDocument, false);
   assert.equal(contractSignedMessage({ ...contract, representativeId: 'r1' }).hasDocument, true);
 });
@@ -60,4 +73,18 @@ test('reintentos espaciados, pausas acotadas y caducidad', () => {
   const now = new Date('2027-01-05T00:00:00Z');
   assert.equal(isExpired('2027-01-01T00:00:00Z', now), true);
   assert.equal(isExpired('2027-01-04T00:00:00Z', now), false);
+});
+
+test('todo aviso al inquilino lleva el enlace legal y cómo darse de baja', () => {
+  const { tenant, property } = payment;
+  const contract = { id: 'c1', tenant, property, startDate: payment.dueDate, endDate: payment.dueDate, paymentDay: 5, monthlyRent: 5000 };
+  const messages = [
+    upcomingPaymentMessage(payment),
+    overduePaymentMessage(payment),
+    receiptMessage(payment),
+    contractSignedMessage(contract),
+    contractExpiringMessage(contract, 30),
+    reportUpdateMessage({ tenant, reportId: 'r1', eventId: 'e1', text: 'tu reporte cambió de estatus.' }),
+  ];
+  for (const { body } of messages) assert.match(body, /https?:\/\/\S+\/legal\nResponde BAJA/);
 });

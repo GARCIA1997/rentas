@@ -189,6 +189,12 @@ const checkCollections = async (token) => {
     console.log('\n▶ abonos');
     const partial = await api(`${path}/transactions`, { token, method: 'POST', body: { amount: 2000, method: 'EFECTIVO' } });
     check('un abono parcial no liquida', partial.body?.status === 'OVERDUE' && partial.body?.paidDate === null, partial.raw?.slice(0, 200));
+    if (process.env.PUPPETEER_EXECUTABLE_PATH) {
+      const receipt = await api(`/api/me/payments/${rent?.id}/receipt`, { token: tenantToken });
+      check('el inquilino descarga el recibo de su abono', receipt.status === 200 && receipt.raw.startsWith('%PDF-'), receipt.raw?.slice(0, 200));
+    }
+    const unpaid = (await mine()).find((p) => Number(p.amountPaid) === 0);
+    check('sin abonos no hay recibo', (await api(`/api/rent-payments/${unpaid?.id}/receipt`, { token })).status === 400);
     const over = await api(`${path}/transactions`, { token, method: 'POST', body: { amount: 3000.01, method: 'EFECTIVO' } });
     check('rechaza un abono mayor al saldo', over.status === 400, `status ${over.status}`);
     const legacy = await api(path, { token, method: 'PUT', body: { amountPaid: 5000 } });

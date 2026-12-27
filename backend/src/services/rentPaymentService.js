@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
-import { buildReceiptHtml, generatePdfBuffer } from './pdfService.js';
+import { generatePdfBuffer } from './pdfService.js';
+import { buildReceiptHtml } from './receiptPdf.js';
 import { addDays, mexicoToday } from '../utils/mexicoDate.js';
 import { calculateLateFee } from '../utils/lateFee.js';
 import { formatMoney } from '../utils/formatMoney.js';
@@ -286,15 +287,22 @@ export const chargeLateFee = async (id, amount) =>
     });
   });
 
+/** Recibo de lo cobrado hasta hoy: de un pago liquidado o, con saldo pendiente, de sus abonos. */
 export const generateReceiptPdf = async (id) => {
-  const payment = await getPayment(id);
-
-  if (payment.status !== 'PAID') {
-    throw { status: 400, message: 'El recibo sólo existe para pagos liquidados' };
+  const payment = await prisma.rentPayment.findUnique({
+    where: { id },
+    include: {
+      ...includeDetail,
+      contract: { select: { representative: { select: { fullName: true, position: true } } } },
+    },
+  });
+  if (!payment) {
+    throw { status: 404, message: 'Pago no encontrado' };
   }
-
-  const html = buildReceiptHtml(payment);
-  return generatePdfBuffer(html);
+  if (payment.transactions.length === 0) {
+    throw { status: 400, message: 'Todavía no hay nada cobrado de este pago' };
+  }
+  return generatePdfBuffer(buildReceiptHtml(payment));
 };
 
 // Pagos vencidos: dueDate en el pasado y no pagados. No se filtra por status === 'OVERDUE'

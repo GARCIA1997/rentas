@@ -63,7 +63,8 @@ rentas/
 │   ├── scripts/
 │   │   ├── smoke-test.js            # integración end-to-end contra Postgres real (usa `app`)
 │   │   ├── audit-contract-templates.js  # detecta/corrige contratos con plantilla equivocada
-│   │   └── preview-contract-pdf.js  # genera PDFs de muestra de cada plantilla y estado
+│   │   ├── preview-contract-pdf.js  # genera PDFs de muestra de cada plantilla y estado
+│   │   └── preview-documents.js     # lo mismo con recibos, acta, liquidación y avisos
 │   └── src/**/*.test.js             # unit tests junto al código que prueban
 │
 ├── frontend/
@@ -726,6 +727,19 @@ se dispare al importar `app` en los tests ni en el smoke test.
 - **Fechas**: se guardan a medianoche UTC y son días de calendario. Comparar siempre contra
   `mexicoToday()` (backend) o `todayIso()`/`daysUntil()` (frontend), nunca contra `new Date()`.
 - El login se bloquea 15 minutos tras 5 fallos por cuenta e IP, o 50 por IP (en memoria).
+
+## Recibos y avisos
+
+- `services/pdfDocument.js` es el encabezado, los estilos y el pie con el enlace legal de recibos, actas y
+  liquidación. Los contratos no lo usan: su formato vive en la plantilla con la que se firmaron.
+- **Hay recibo desde el primer abono**, no sólo al liquidar: las reglas publicadas y la Ley Inquilinaria
+  (art. 10) piden uno por cada pago. Con saldo sale como "Recibo de pago parcial". Por WhatsApp automático
+  sólo se envía el del pago liquidado; el de un abono se envía desde el detalle del pago.
+- Todo aviso de WhatsApp termina con el enlace a `/legal` y cómo darse de baja (`compose` en
+  `whatsapp/messages.js`). Los que se mandan a mano están en `frontend/lib/whatsappMessages.ts`, con el mismo
+  formato: se cambian juntos. El push no lleva el enlace, porque el texto se corta.
+- El worker de WhatsApp también genera recibos, así que necesita `FRONTEND_URL`.
+- `node scripts/preview-documents.js [carpeta]` genera ejemplos de todo con datos ficticios.
 
 ## Bitácora y conservación del INE
 

@@ -191,7 +191,8 @@ export const createBaileysProvider = ({ sessionDir, onState, onReceipt, onOptOut
       if (!match?.exists) throw new PermanentError('El número no tiene WhatsApp');
       const content = document
         ? { document: document.content, mimetype: 'application/pdf', fileName: document.fileName, caption: text }
-        : { text };
+        : // Sin vista previa: buscarla consultaría nuestro propio sitio por cada mensaje.
+          { text, linkPreview: null };
       await socket.sendMessage(match.jid, content, { messageId });
     },
   };
