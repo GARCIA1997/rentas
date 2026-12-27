@@ -953,7 +953,9 @@ docker compose -f docker-compose.prod.yml --env-file .env run --rm backend npm r
 docker compose -f docker-compose.prod.yml --env-file .env up -d
 ```
 
-seguido de un health check contra `/api/health` con reintentos. **No publica a ningún registro
+seguido de un health check contra `/api/health` con reintentos. Antes de entrar, un paso aparte
+espera hasta unos 5 minutos a que el VPS conteste por SSH. **Sólo se reintenta esa conexión**: si
+falla un comando ya dentro del VPS, el despliegue se detiene y no se repite. **No publica a ningún registro
 de imágenes** (no hay Docker Hub de por medio) — construye directamente en el VPS con
 `docker-compose.prod.yml`, que es el compose de *producción* (sin bind mounts, backend sin
 `--watch`, ver más abajo) y vive versionado en el repo; el `.env` con los secretos reales

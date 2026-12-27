@@ -48,6 +48,30 @@ jobs:
       # Construye la imagen EN el propio VPS (no hay publicación a un registro externo):
       # para un proyecto de este tamaño, evita depender de credenciales de Docker Hub y
       # mantiene un solo lugar de verdad para el Dockerfile.
+      # A veces el VPS no contesta por unos momentos (`dial tcp :22: i/o timeout`). Se espera
+      # aquí, antes de entrar, y no reintentando el paso de abajo: ése corre una sola vez,
+      # para no repetir a ciegas una migración que falló a medias.
+      # Se lee el saludo de SSH porque un puerto abierto no garantiza que el servicio responda.
+      - name: Esperar a que el VPS acepte conexiones
+        timeout-minutes: 8
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || 22 }}
+        run: |
+          attempts=8
+          for i in $(seq 1 "$attempts"); do
+            if timeout 15 bash -c '
+              exec 3<>"/dev/tcp/$VPS_HOST/$VPS_PORT" && read -r banner <&3 && [[ $banner == SSH-* ]]
+            ' 2> /dev/null; then
+              echo "✅ El VPS responde por SSH (intento $i/$attempts)"
+              exit 0
+            fi
+            echo "El VPS no respondió por SSH (intento $i/$attempts)"
+            if [ "$i" -lt "$attempts" ]; then sleep 30; fi
+          done
+          echo "::error::Sin conexión SSH con el VPS tras $attempts intentos. No se ejecutó nada en el servidor."
+          exit 1
+
       - name: Actualizar, construir y desplegar
         uses: appleboy/ssh-action@v1.2.0
         with:
