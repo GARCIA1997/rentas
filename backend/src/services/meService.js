@@ -1,7 +1,7 @@
 import { prisma } from '../db/prisma.js';
 import { currentContract } from '../utils/currentContract.js';
 import path from 'path';
-import { buildReceiptHtml, generatePdfBuffer } from './pdfService.js';
+import { generateReceiptPdf } from './rentPaymentService.js';
 
 const CONTRACTS_DIR = path.join(process.cwd(), 'uploads', 'contracts');
 
@@ -77,25 +77,11 @@ export const getMyContractPdfPath = async (userId, contractId) => {
 
 export const getMyReceiptPdf = async (userId, paymentId) => {
   const tenant = await getMyTenant(userId);
-  const payment = await prisma.rentPayment.findUnique({
-    where: { id: paymentId },
-    include: {
-      tenant: { select: { id: true, fullName: true, idDocument: true } },
-      property: { select: { id: true, name: true, address: true, city: true } },
-      lateFee: { select: { id: true, amountDue: true } },
-      transactions: { orderBy: { paidAt: 'asc' } },
-    },
-  });
-
-  if (!payment || payment.tenantId !== tenant.id) {
+  const count = await prisma.rentPayment.count({ where: { id: paymentId, tenantId: tenant.id } });
+  if (count === 0) {
     throw { status: 404, message: 'Pago no encontrado' };
   }
-  if (payment.status !== 'PAID') {
-    throw { status: 400, message: 'El recibo sólo existe para pagos liquidados' };
-  }
-
-  const html = buildReceiptHtml(payment);
-  return generatePdfBuffer(html);
+  return generateReceiptPdf(paymentId);
 };
 
 export const getMySettings = async (userId) => {

@@ -348,7 +348,7 @@ function TenantProfile() {
                             </div>
                             <div className="flex items-center gap-2">
                               <span className={`px-2 py-0.5 rounded-full text-[12px] font-semibold ${badge[0]}`}>{badge[1]}</span>
-                              {paymentSegment === 'paid' && (
+                              {Number(payment.amountPaid) > 0 && (
                                 <button
                                   onClick={() => handleDownloadReceipt(payment.id)}
                                   disabled={downloadingReceiptId === payment.id}
