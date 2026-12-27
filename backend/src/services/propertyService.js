@@ -89,5 +89,14 @@ export const updateProperty = async (id, data) => {
 
 export const deleteProperty = async (id) => {
   await getProperty(id);
+
+  const contracts = await prisma.contract.count({ where: { propertyId: id } });
+  if (contracts > 0) {
+    throw {
+      status: 409,
+      message: 'Esta propiedad tiene contratos y no se puede eliminar, porque se perdería su historial de cobros.',
+    };
+  }
+
   await prisma.property.delete({ where: { id } });
 };

@@ -673,7 +673,7 @@ export default function ContractDetailPage() {
 
   const canEdit = !contract.signedAt;
   const canCancel = contract.status === 'ACTIVE';
-  const canDelete = contract.status !== 'ACTIVE';
+  const canDelete = contract.status === 'DRAFT';
   const canRenew = isRenewable(contract);
 
   const rentPayments = payments

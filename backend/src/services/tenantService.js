@@ -90,6 +90,15 @@ export const updateTenant = async (id, data) => {
 
 export const deleteTenant = async (id) => {
   await getTenant(id);
+
+  const contracts = await prisma.contract.count({ where: { tenantId: id } });
+  if (contracts > 0) {
+    throw {
+      status: 409,
+      message: 'Este inquilino tiene contratos y no se puede eliminar, porque se perdería su historial de cobros.',
+    };
+  }
+
   await prisma.tenant.delete({ where: { id } });
 };
 
