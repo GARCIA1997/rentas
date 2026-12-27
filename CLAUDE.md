@@ -776,21 +776,45 @@ mensual la eligió Alejandro sabiendo que se pueden perder hasta 31 días de pag
 - Si falla, lo dice `docker logs ksared_backup`. Para que alguien se entere, poner en
   `BACKUP_PING_URL` un monitor tipo healthchecks.io: avisa también si el VPS entero murió.
 
-### Encenderlo
+### Encenderlo (destino: Google Drive)
+
+Destino elegido por Alejandro. El permiso `drive.file` limita al VPS a los archivos que creó
+`rclone`: no puede ver ni tocar el resto del Drive.
+
+1. En [Google Cloud Console](https://console.cloud.google.com/): crear un proyecto, activar la
+   *Google Drive API*, configurar la pantalla de consentimiento (tipo *Externo*, sólo el permiso
+   `drive.file`) y crear un cliente OAuth de tipo *App de escritorio*. Hace falta uno propio:
+   el que `rclone` comparte entre todos sus usuarios está por retirarse.
+2. **Publicar la app** (estado *En producción*). En estado *Prueba*, Google vence el acceso a los
+   7 días y el respaldo del mes siguiente fallaría. Si el botón sale gris, pide antes la página
+   de inicio y la de privacidad. No requiere verificación para uso personal.
+3. En la computadora del dueño:
 
 ```bash
-# En la computadora del dueño: imprime la llave pública (age1...) y guarda la privada
-brew install age && age-keygen -o ~/ksared-respaldos.key
+brew install age rclone
+age-keygen -o ~/ksared-respaldos.key    # imprime la llave pública (age1...) y guarda la privada
 
-# En el VPS, dentro de ~/ksared
-C="docker compose -f docker-compose.prod.yml --env-file .env"
-$C build backup restore
-$C run --rm backup rclone config    # crea el remoto; queda en el volumen ksared_backup_config
-# .env: BACKUP_AGE_RECIPIENT, BACKUP_DESTINATION=<remoto>:<bucket/carpeta>, COMPOSE_PROFILES=backup
-$C up -d backup && docker logs -f ksared_backup
+# Abre el navegador para autorizar
+rclone config create copias drive scope=drive.file client_id=<id> client_secret=<secreto>
+
+# Pasa el acceso al VPS sin dejarlo en el repo ni en el .env
+R="cd ksared && docker compose -f docker-compose.prod.yml --env-file .env"
+ssh deploy@<vps> "$R build backup restore"
+rclone config show copias | ssh deploy@<vps> \
+  "$R run --rm -T backup sh -c 'umask 077; cat > /config/rclone/rclone.conf'"
 ```
 
-En Cloudflare R2, con un token limitado a un bucket, el remoto necesita `no_check_bucket = true`.
+4. En el `.env` del VPS: `BACKUP_AGE_RECIPIENT=age1...`, `BACKUP_DESTINATION=copias:ksared-respaldos`
+   y `COMPOSE_PROFILES=backup`. Después, en `~/ksared`:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env up -d backup
+docker logs -f ksared_backup            # debe terminar en "Respaldo completo"
+```
+
+Los respaldos viejos que se borran pasan a la papelera de Drive, no desaparecen al instante.
+Si cambia la contraseña de Google o se revoca el acceso, hay que repetir el `rclone config` y
+volver a pasarlo. Para usar otro destino basta otro remoto de `rclone`.
 
 ### Restaurar
 
