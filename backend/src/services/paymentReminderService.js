@@ -1,19 +1,22 @@
 import { prisma } from '../db/prisma.js';
 import { sendPushToUsers } from './pushService.js';
+import { formatMoney } from '../utils/formatMoney.js';
 import { addDays, mexicoToday } from '../utils/mexicoDate.js';
+import { paymentConcept } from '../utils/paymentConcept.js';
+import { balanceOf, formatWeekday } from '../whatsapp/messages.js';
 
 // Cuántos días antes del vencimiento se manda el aviso de "próximo a vencer".
 const UPCOMING_WINDOW_DAYS = 3;
 
-const formatMoney = (amount) => `$${Number(amount).toLocaleString('es-MX')}`;
-const formatDate = (date) =>
-  new Date(date).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', timeZone: 'UTC' });
-
-const notify = async (userId, message) => {
+// Sin enlace legal: en el teléfono el texto se corta y al tocarlo se abre la app, que ya lo tiene.
+const notify = async (payment, verb) => {
+  const { userId } = payment.tenant;
+  const title = `${paymentConcept(payment)}: ${verb} el ${formatWeekday(payment.dueDate)}`;
+  const body = `${payment.property.name}. Por pagar: ${formatMoney(balanceOf(payment))}.`;
   await prisma.notificationLog.create({
-    data: { userId, notificationType: 'PAYMENT_REMINDER', whatsappMessage: message },
+    data: { userId, notificationType: 'PAYMENT_REMINDER', whatsappMessage: `${title}. ${body}` },
   });
-  await sendPushToUsers([userId], { title: 'KsaRed', body: message, url: '/dashboard' });
+  await sendPushToUsers([userId], { title, body, url: '/dashboard' });
 };
 
 // Recordatorios de pago vía Web Push + notificación in-app. Se ejecuta una vez al día
@@ -31,6 +34,7 @@ export const sendPaymentReminders = async () => {
   const today = mexicoToday(now);
   const upcomingLimit = addDays(today, UPCOMING_WINDOW_DAYS + 1);
 
+  const include = { tenant: { select: { userId: true } }, property: { select: { name: true } } };
   const unpaidWithTenant = {
     paidDate: null,
     tenant: { userId: { not: null } },
@@ -43,7 +47,7 @@ export const sendPaymentReminders = async () => {
         upcomingReminderSentAt: null,
         dueDate: { gte: today, lt: upcomingLimit },
       },
-      include: { tenant: { select: { userId: true } } },
+      include,
     }),
     prisma.rentPayment.findMany({
       where: {
@@ -51,23 +55,17 @@ export const sendPaymentReminders = async () => {
         overdueReminderSentAt: null,
         dueDate: { lt: today },
       },
-      include: { tenant: { select: { userId: true } } },
+      include,
     }),
   ]);
 
   for (const payment of upcoming) {
-    await notify(
-      payment.tenant.userId,
-      `Recordatorio: tu pago de ${formatMoney(payment.amountDue)} vence el ${formatDate(payment.dueDate)}.`
-    );
+    await notify(payment, 'vence');
     await prisma.rentPayment.update({ where: { id: payment.id }, data: { upcomingReminderSentAt: now } });
   }
 
   for (const payment of overdue) {
-    await notify(
-      payment.tenant.userId,
-      `Tu pago de ${formatMoney(payment.amountDue)} venció el ${formatDate(payment.dueDate)} y sigue pendiente.`
-    );
+    await notify(payment, 'venció');
     await prisma.rentPayment.update({ where: { id: payment.id }, data: { overdueReminderSentAt: now } });
   }
 
