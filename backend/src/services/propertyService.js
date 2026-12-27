@@ -1,7 +1,9 @@
 import { prisma } from '../db/prisma.js';
+import { recordAudit } from './auditService.js';
 
-export const listProperties = async () => {
+export const listProperties = async ({ isArchived = false } = {}) => {
   return prisma.property.findMany({
+    where: { archivedAt: isArchived ? { not: null } : null },
     include: {
       contracts: {
         where: { status: 'ACTIVE' },
@@ -86,15 +88,50 @@ export const updateProperty = async (id, data) => {
 };
 
 export const deleteProperty = async (id) => {
-  await getProperty(id);
+  const { name } = await getProperty(id);
 
   const contracts = await prisma.contract.count({ where: { propertyId: id } });
-  if (contracts > 0) {
+  const expenses = await prisma.expense.count({ where: { propertyId: id } });
+  if (contracts > 0 || expenses > 0) {
     throw {
       status: 409,
-      message: 'Esta propiedad tiene contratos y no se puede eliminar, porque se perdería su historial de cobros.',
+      message: 'Esta propiedad tiene contratos o gastos registrados y no se puede eliminar. Puedes archivarla.',
     };
   }
 
-  await prisma.property.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    await tx.property.delete({ where: { id } });
+    await recordAudit(tx, {
+      action: 'DELETED',
+      entityType: 'Property',
+      entityId: id,
+      summary: `Eliminó la propiedad ${name}`,
+    });
+  });
+};
+
+// Archivar es la salida para lo que ya tiene historial: deja de estorbar en listas y
+// selectores, pero sus contratos y cobros siguen ahí.
+export const setPropertyArchived = async (id, isArchived) => {
+  const { name } = await getProperty(id);
+
+  if (isArchived) {
+    const openContracts = await prisma.contract.count({
+      where: { propertyId: id, status: { in: ['ACTIVE', 'DRAFT'] } },
+    });
+    if (openContracts > 0) {
+      throw { status: 409, message: 'Tiene un contrato activo o en borrador. Ciérralo antes de archivar.' };
+    }
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.property.update({ where: { id }, data: { archivedAt: isArchived ? new Date() : null } });
+    await recordAudit(tx, {
+      action: isArchived ? 'ARCHIVED' : 'UNARCHIVED',
+      entityType: 'Property',
+      entityId: id,
+      summary: `${isArchived ? 'Archivó' : 'Restauró'} la propiedad ${name}`,
+    });
+  });
+  return getProperty(id);
 };

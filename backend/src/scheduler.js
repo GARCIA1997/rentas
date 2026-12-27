@@ -1,5 +1,6 @@
 import cron from 'node-cron';
-import { expireFinishedContracts } from './services/contractService.js';
+import { processContractTerms } from './services/contractLifecycleService.js';
+import { purgeExpiredInePhotos } from './services/ineRetentionService.js';
 import { sendPaymentReminders } from './services/paymentReminderService.js';
 import { queueDailyNotices } from './services/whatsappNoticeService.js';
 
@@ -8,16 +9,22 @@ import { queueDailyNotices } from './services/whatsappNoticeService.js';
 const PAYMENT_REMINDER_CRON = '0 9 * * *';
 
 // Poco después de medianoche, para que el tablero ya amanezca con los contratos cerrados.
-const CONTRACT_EXPIRY_CRON = '10 0 * * *';
+const CONTRACT_TERMS_CRON = '10 0 * * *';
 
 export const startScheduler = () => {
   cron.schedule(
-    CONTRACT_EXPIRY_CRON,
+    CONTRACT_TERMS_CRON,
     async () => {
       try {
-        console.log(`Contratos expirados: ${await expireFinishedContracts()}.`);
+        const { expired, extended } = await processContractTerms();
+        console.log(`Contratos cerrados: ${expired}. Prorrogados: ${extended}.`);
       } catch (err) {
-        console.error('Error cerrando contratos vencidos:', err);
+        console.error('Error revisando el término de los contratos:', err);
+      }
+      try {
+        console.log(`Inquilinos con fotos del INE borradas por plazo: ${await purgeExpiredInePhotos()}.`);
+      } catch (err) {
+        console.error('Error borrando fotos del INE vencidas:', err);
       }
     },
     { timezone: 'America/Mexico_City' }

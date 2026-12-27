@@ -1,4 +1,5 @@
 import { prisma } from '../db/prisma.js';
+import { recordAudit } from './auditService.js';
 
 export const listRepresentatives = async () => {
   return prisma.representative.findMany({
@@ -49,6 +50,14 @@ export const updateRepresentative = async (id, data) => {
 };
 
 export const deleteRepresentative = async (id) => {
-  await getRepresentative(id);
-  await prisma.representative.delete({ where: { id } });
+  const { fullName } = await getRepresentative(id);
+  await prisma.$transaction(async (tx) => {
+    await tx.representative.delete({ where: { id } });
+    await recordAudit(tx, {
+      action: 'DELETED',
+      entityType: 'Representative',
+      entityId: id,
+      summary: `Eliminó al representante ${fullName}`,
+    });
+  });
 };

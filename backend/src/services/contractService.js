@@ -2,11 +2,12 @@ import { prisma } from '../db/prisma.js';
 import fs from 'fs';
 import path from 'path';
 import { renderTemplate, buildContractVariables, generatePdfBuffer } from './pdfService.js';
-import { calculateSuggestedRent, isContractRenewalEligible } from '../utils/rentCalculation.js';
+import { calculateSuggestedRent, isContractRenewalEligible, RENEWAL_WINDOW_MONTHS } from '../utils/rentCalculation.js';
 import { checkStatutoryCompliance } from '../db/legalFramework.js';
 import { contractsOverlap } from '../utils/contractOverlap.js';
-import { mexicoToday } from '../utils/mexicoDate.js';
-import { notifyAdmins } from './notificationService.js';
+import { addDays, mexicoToday } from '../utils/mexicoDate.js';
+import { addMonths, termEnd } from '../utils/contractTerm.js';
+import { recordAudit } from './auditService.js';
 import { enqueue } from '../whatsapp/outbox.js';
 import { contractSignedMessage, isBackfilled } from '../whatsapp/messages.js';
 
@@ -30,6 +31,8 @@ const includeRelations = {
   },
   representative: { select: { id: true, fullName: true, position: true, idDocument: true } },
 };
+
+const describeContract = ({ tenant, property }) => `${tenant.fullName} en ${property.name}`;
 
 export const listContracts = async () => {
   return prisma.contract.findMany({ include: includeRelations, orderBy: { createdAt: 'desc' } });
@@ -152,10 +155,11 @@ export const createContract = async (data) => {
 
   const templateUsed = await resolveTemplateForProperty(data.templateId, property);
 
-  // Calculate endDate from startDate + durationMonths
+  if (tenant.archivedAt || property.archivedAt) {
+    throw { status: 409, message: 'El inquilino o la propiedad están archivados. Restáuralos primero.' };
+  }
+
   const startDate = new Date(data.startDate);
-  const endDate = new Date(startDate);
-  endDate.setUTCMonth(endDate.getUTCMonth() + data.durationMonths);
 
   return prisma.$transaction(async (tx) => {
     const contract = await tx.contract.create({
@@ -166,7 +170,7 @@ export const createContract = async (data) => {
         startDate,
         durationMonths: data.durationMonths,
         paymentDay: data.paymentDay,
-        endDate, // calculated field for backward compatibility
+        endDate: termEnd(startDate, data.durationMonths),
         monthlyRent: data.monthlyRent,
         depositAmount: data.depositAmount,
         waterIncluded: data.waterIncluded ?? false,
@@ -204,18 +208,18 @@ export const updateContract = async (id, data) => {
     penaltyRules: data.penaltyRules,
     depositReturnPolicy: data.depositReturnPolicy,
     templateUsed: data.templateId,
+    // El PDF ya generado describe los términos anteriores.
+    documentUrl: null,
   };
 
   // If startDate or durationMonths change, recalculate endDate
   if (data.startDate || data.durationMonths) {
     const startDate = data.startDate ? new Date(data.startDate) : contract.startDate;
     const durationMonths = data.durationMonths ?? contract.durationMonths;
-    const endDate = new Date(startDate);
-    endDate.setUTCMonth(endDate.getUTCMonth() + durationMonths);
 
     updateData.startDate = startDate;
     updateData.durationMonths = durationMonths;
-    updateData.endDate = endDate;
+    updateData.endDate = termEnd(startDate, durationMonths);
   }
 
   // Payment day can also be updated
@@ -223,10 +227,11 @@ export const updateContract = async (id, data) => {
     updateData.paymentDay = data.paymentDay;
   }
 
-  return prisma.contract.update({
-    where: { id },
-    data: updateData,
-    include: includeRelations,
+  // Con el candado de la firma: si se firma mientras se edita, la edición se rechaza en vez de
+  // cambiar un contrato que ya generó sus pagos.
+  return prisma.$transaction(async (tx) => {
+    await lockForSigning(tx, contract);
+    return tx.contract.update({ where: { id }, data: updateData, include: includeRelations });
   });
 };
 
@@ -242,7 +247,15 @@ export const deleteContract = async (id) => {
     throw { status: 409, message: 'Este borrador ya tiene pagos registrados y no se puede eliminar.' };
   }
 
-  await prisma.contract.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    await tx.contract.delete({ where: { id } });
+    await recordAudit(tx, {
+      action: 'DELETED',
+      entityType: 'Contract',
+      entityId: id,
+      summary: `Eliminó el borrador de contrato de ${describeContract(contract)}`,
+    });
+  });
 };
 
 // Cancelling ends the contract early: it stops billing (future PENDING/OVERDUE
@@ -279,6 +292,13 @@ export const cancelContract = async (id, reason) => {
     if (stillRented === 0) {
       await tx.property.update({ where: { id: contract.propertyId }, data: { status: 'LIBRE' } });
     }
+
+    await recordAudit(tx, {
+      action: 'CANCELLED',
+      entityType: 'Contract',
+      entityId: id,
+      summary: `Canceló el contrato de ${describeContract(contract)}. Motivo: ${reason}`,
+    });
 
     return cancelled;
   });
@@ -397,56 +417,27 @@ export const markAsSigned = async (id, signedDigitallyPhone, includeDeposit = tr
       await enqueue([contractSignedMessage(signed)], tx);
     }
 
+    await recordAudit(tx, {
+      action: 'SIGNED',
+      entityType: 'Contract',
+      entityId: id,
+      summary: `Marcó como firmado el contrato de ${describeContract(contract)}`,
+    });
+
     return signed;
   });
 };
 
-// Cierra los contratos cuya vigencia terminó. Los de renovación automática se quedan
-// activos porque su cláusula los prorroga. La propiedad no se libera sola: que el contrato
-// termine no significa que el inquilino ya entregó, así que se avisa al administrador.
-export const expireFinishedContracts = async (today = mexicoToday()) => {
-  const finished = await prisma.contract.findMany({
-    where: { status: 'ACTIVE', autoRenewal: false, endDate: { lt: today } },
-    select: {
-      id: true,
-      tenant: { select: { fullName: true } },
-      property: { select: { name: true, contracts: { where: { status: 'ACTIVE' }, select: { id: true } } } },
-    },
-  });
-
-  let expired = 0;
-  for (const contract of finished) {
-    const { count } = await prisma.contract.updateMany({
-      where: { id: contract.id, status: 'ACTIVE' },
-      data: { status: 'EXPIRED' },
-    });
-    if (count === 0) continue;
-    expired += 1;
-
-    const wasRenewed = contract.property.contracts.some((other) => other.id !== contract.id);
-    if (!wasRenewed) {
-      await notifyAdmins(
-        'CONTRACT_EXPIRED',
-        `Terminó el contrato de ${contract.tenant.fullName} en ${contract.property.name}. Haz uno nuevo o libera la propiedad.`,
-        `/contracts/${contract.id}`
-      );
-    }
-  }
-  return expired;
-};
-
 // Get contracts that need renewal: ACTIVE and endDate within 2 months
 export const getContractsNeedingRenewal = async () => {
-  const now = new Date();
-  const twoMonthsFromNow = new Date();
-  twoMonthsFromNow.setUTCMonth(twoMonthsFromNow.getUTCMonth() + 2);
+  const today = mexicoToday();
 
   const contracts = await prisma.contract.findMany({
     where: {
       status: 'ACTIVE',
       endDate: {
-        gt: now,
-        lte: twoMonthsFromNow,
+        gte: today,
+        lte: addMonths(today, RENEWAL_WINDOW_MONTHS),
       },
     },
     include: {
@@ -460,7 +451,7 @@ export const getContractsNeedingRenewal = async () => {
   return contracts.map((contract) => ({
     ...contract,
     suggestedMonthlyRent: calculateSuggestedRent(contract.monthlyRent),
-    daysUntilEnd: Math.ceil((contract.endDate - now) / (1000 * 60 * 60 * 24)),
+    daysUntilEnd: Math.round((contract.endDate - today) / (1000 * 60 * 60 * 24)),
   }));
 };
 
@@ -503,13 +494,8 @@ export const renewContract = async (previousContractId, data) => {
     throw { status: 400, message: 'monthlyRent and durationMonths are required' };
   }
 
-  // Calculate new start date: day after previous contract ends
-  const newStartDate = new Date(previousContract.endDate);
-  newStartDate.setUTCDate(newStartDate.getUTCDate() + 1);
-
-  // Calculate new end date
-  const newEndDate = new Date(newStartDate);
-  newEndDate.setUTCMonth(newEndDate.getUTCMonth() + durationMonths);
+  // La renovación empieza al día siguiente de que termina el contrato anterior.
+  const newStartDate = addDays(previousContract.endDate, 1);
 
   return prisma.$transaction(async (tx) => {
     // Create new contract with inherited data from previous contract
@@ -522,7 +508,7 @@ export const renewContract = async (previousContractId, data) => {
         startDate: newStartDate,
         durationMonths,
         paymentDay: previousContract.paymentDay, // Inherit payment day
-        endDate: newEndDate,
+        endDate: termEnd(newStartDate, durationMonths),
         monthlyRent,
         depositAmount: previousContract.depositAmount, // Inherit for reference, but won't charge
         waterIncluded: previousContract.waterIncluded,

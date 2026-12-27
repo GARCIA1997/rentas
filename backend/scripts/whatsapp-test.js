@@ -12,6 +12,7 @@ import * as outbox from '../src/whatsapp/outbox.js';
 import { acquireLease, getSession, releaseLease, takeCommand, updateSession } from '../src/whatsapp/session.js';
 import { runOnce } from '../src/whatsapp/worker.js';
 import { PermanentError } from '../src/whatsapp/deliver.js';
+import { deleteTestData } from './clean-up.js';
 
 if (process.env.NODE_ENV === 'production') throw new Error('Esta prueba no corre en producción');
 
@@ -269,13 +270,7 @@ main()
   })
   .finally(async () => {
     server.close();
-    // Los pagos y contratos primero: la base ya no los elimina en cascada.
-    if (created.propertyId) {
-      await prisma.rentPayment.deleteMany({ where: { propertyId: created.propertyId } });
-      await prisma.contract.deleteMany({ where: { propertyId: created.propertyId } });
-    }
-    if (created.tenantId) await prisma.tenant.delete({ where: { id: created.tenantId } });
-    if (created.propertyId) await prisma.property.delete({ where: { id: created.propertyId } });
+    await deleteTestData({ ...created, tenantIds: [created.tenantId].filter(Boolean) });
     await prisma.whatsAppMessage.deleteMany({});
     await releaseLease('a');
     await updateSession({ enabled: false, status: 'UNLINKED', command: null });

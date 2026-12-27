@@ -16,6 +16,7 @@ router.post('/:id/generate-pdf', contractController.generatePdf);
 router.get('/:id/pdf', contractController.downloadPdf);
 router.post('/:id/mark-signed', contractController.markSigned);
 router.post('/:id/cancel', contractController.cancel);
+router.post('/:id/stop-renewal', contractController.stopRenewal);
 router.post('/:id/renew', contractController.initiateRenewal);
 
 export default router;

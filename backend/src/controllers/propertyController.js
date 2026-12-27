@@ -25,7 +25,7 @@ const runValidators = async (req) => {
 
 export const list = async (req, res, next) => {
   try {
-    const properties = await propertyService.listProperties();
+    const properties = await propertyService.listProperties({ isArchived: req.query.archived === 'true' });
     res.json(properties);
   } catch (error) {
     next(error);
@@ -73,6 +73,22 @@ export const update = async (req, res, next) => {
 
     const property = await propertyService.updateProperty(req.params.id, req.body);
     res.json(property);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const archive = async (req, res, next) => {
+  try {
+    res.json(await propertyService.setPropertyArchived(req.params.id, true));
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const unarchive = async (req, res, next) => {
+  try {
+    res.json(await propertyService.setPropertyArchived(req.params.id, false));
   } catch (error) {
     next(error);
   }

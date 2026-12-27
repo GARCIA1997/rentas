@@ -1,6 +1,7 @@
 import { body, validationResult } from 'express-validator';
 import multer from 'multer';
 import * as tenantService from '../services/tenantService.js';
+import * as tenantAccessService from '../services/tenantAccessService.js';
 import * as reportService from '../services/reportService.js';
 
 // Las fotos del INE llegan como multipart junto con los demás campos, no como JSON —
@@ -63,7 +64,7 @@ const runValidators = async (req) => {
 
 export const list = async (req, res, next) => {
   try {
-    const tenants = await tenantService.listTenants();
+    const tenants = await tenantService.listTenants({ isArchived: req.query.archived === 'true' });
     res.json(tenants);
   } catch (error) {
     next(error);
@@ -122,6 +123,43 @@ export const updateWhatsAppConsent = async (req, res, next) => {
       return res.status(422).json({ errors: [{ msg: 'optIn must be a boolean' }] });
     }
     res.json(await tenantService.setWhatsAppConsent(req.params.id, req.body.optIn));
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const setAccess = async (req, res, next) => {
+  try {
+    if (typeof req.body.enabled !== 'boolean') {
+      return res.status(422).json({ errors: [{ msg: 'enabled debe ser verdadero o falso' }] });
+    }
+    res.json(await tenantAccessService.setTenantAccess(req.params.id, req.body.enabled));
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const createPasswordReset = async (req, res, next) => {
+  try {
+    const { token, expiresAt } = await tenantAccessService.createTenantPasswordReset(req.params.id);
+    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+    res.status(201).json({ link: `${frontendUrl}/reset-password?token=${token}`, expiresAt });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const archive = async (req, res, next) => {
+  try {
+    res.json(await tenantService.setTenantArchived(req.params.id, true));
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const unarchive = async (req, res, next) => {
+  try {
+    res.json(await tenantService.setTenantArchived(req.params.id, false));
   } catch (error) {
     next(error);
   }

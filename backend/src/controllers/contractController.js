@@ -1,5 +1,6 @@
 import { body, validationResult } from 'express-validator';
 import * as contractService from '../services/contractService.js';
+import { stopAutoRenewal } from '../services/contractLifecycleService.js';
 
 // Shared between create/update: the terms that can be set/edited.
 const termValidators = [
@@ -126,6 +127,16 @@ export const cancel = async (req, res, next) => {
 
     const contract = await contractService.cancelContract(req.params.id, req.body.reason);
     res.json(contract);
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Detiene la renovación automática de un contrato vigente
+export const stopRenewal = async (req, res, next) => {
+  try {
+    await stopAutoRenewal(req.params.id);
+    res.json(await contractService.getContract(req.params.id));
   } catch (error) {
     next(error);
   }

@@ -7,8 +7,10 @@
 // A diferencia de las pruebas unitarias, esto sí toca Postgres: verifica que el esquema,
 // las migraciones, el seed y las rutas encajen entre sí.
 import { app, prisma } from '../src/index.js';
-import { expireFinishedContracts } from '../src/services/contractService.js';
+import { processContractTerms } from '../src/services/contractLifecycleService.js';
 import { addDays, mexicoToday } from '../src/utils/mexicoDate.js';
+import { checkAccessAndTerms } from './access-and-terms.js';
+import { deleteTestData } from './clean-up.js';
 import { checkHistoryProtection } from './history-protection.js';
 
 const PORT = Number(process.env.SMOKE_PORT || 4599);
@@ -159,21 +161,14 @@ const checkCollections = async (token) => {
 
     console.log('\n▶ contratos vencidos');
     await prisma.contract.update({ where: { id: contractId }, data: { endDate: today } });
-    await expireFinishedContracts();
+    await processContractTerms();
     const lastDay = await api(`/api/contracts/${contractId}`, { token });
     check('sigue activo su último día', lastDay.body?.status === 'ACTIVE', lastDay.body?.status);
-    await expireFinishedContracts(addDays(today, 1));
+    await processContractTerms(addDays(today, 1));
     const ended = await api(`/api/contracts/${contractId}`, { token });
     check('expira al día siguiente', ended.body?.status === 'EXPIRED', ended.body?.status);
   } finally {
-    // Los pagos y contratos primero: la base ya no los elimina en cascada.
-    if (created.propertyId) {
-      await prisma.rentPayment.deleteMany({ where: { propertyId: created.propertyId } });
-      await prisma.contract.deleteMany({ where: { propertyId: created.propertyId } });
-    }
-    if (created.tenantId) await prisma.tenant.delete({ where: { id: created.tenantId } });
-    if (created.propertyId) await prisma.property.delete({ where: { id: created.propertyId } });
-    if (created.userId) await prisma.user.delete({ where: { id: created.userId } });
+    await deleteTestData({ ...created, tenantIds: [created.tenantId].filter(Boolean) });
   }
 };
 
@@ -215,6 +210,7 @@ const main = async () => {
     check('GET /api/dashboard/stats responde 200', stats.status === 200, `status ${stats.status}`);
 
     await checkHistoryProtection({ api, check, token });
+    await checkAccessAndTerms({ api, check, token });
 
     console.log('\n▶ plantillas de contrato');
     const templates = await api('/api/contract-templates', { token });

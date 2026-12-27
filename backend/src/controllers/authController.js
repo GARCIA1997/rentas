@@ -1,6 +1,16 @@
 import { body, validationResult } from 'express-validator';
 import * as authService from '../services/authService.js';
 
+const REFRESH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const setRefreshCookie = (res, refreshToken) =>
+  res.cookie('refreshToken', refreshToken, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    maxAge: REFRESH_MAX_AGE_MS,
+  });
+
 export const login = async (req, res, next) => {
   try {
     // Validation
@@ -15,12 +25,7 @@ export const login = async (req, res, next) => {
     const { phone, password } = req.body;
     const result = await authService.loginUser(phone, password);
 
-    res.cookie('refreshToken', result.refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-    });
+    setRefreshCookie(res, result.refreshToken);
 
     res.json({
       accessToken: result.accessToken,

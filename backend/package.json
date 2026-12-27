@@ -14,6 +14,7 @@
     "test:ci": "node --test \"src/**/*.test.js\"",
     "lint": "eslint src",
     "db:push": "prisma db push",
+    "password-reset": "node src/db/createPasswordReset.js",
     "db:seed": "node src/db/seed.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",

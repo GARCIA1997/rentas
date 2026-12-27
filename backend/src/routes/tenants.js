@@ -14,6 +14,10 @@ router.get('/:id/reports', tenantController.getReports);
 router.post('/', tenantController.uploadIneImages, tenantController.create);
 router.put('/:id', tenantController.update);
 router.put('/:id/whatsapp-consent', tenantController.updateWhatsAppConsent);
+router.put('/:id/access', tenantController.setAccess);
+router.post('/:id/password-reset', tenantController.createPasswordReset);
+router.post('/:id/archive', tenantController.archive);
+router.post('/:id/unarchive', tenantController.unarchive);
 router.delete('/:id', tenantController.remove);
 
 export default router;

@@ -1,3 +1,8 @@
+import { addMonths } from './contractTerm.js';
+import { mexicoToday } from './mexicoDate.js';
+
+export const RENEWAL_WINDOW_MONTHS = 2;
+
 // Calculate suggested rent with 7% increase, rounded up to nearest 10
 export const calculateSuggestedRent = (currentRent) => {
   const increased = Number(currentRent) * 1.07;
@@ -15,16 +20,8 @@ export const getNextPaymentDateFromDay = (referenceDate, paymentDay) => {
   return nextMonth;
 };
 
-// Calculate contract renewal eligibility: must be ACTIVE and endDate within next 2 months
-export const isContractRenewalEligible = (contract) => {
-  if (contract.status !== 'ACTIVE') {
-    return false;
-  }
-
-  const now = new Date();
-  const twoMonthsFromNow = new Date();
-  twoMonthsFromNow.setUTCMonth(twoMonthsFromNow.getUTCMonth() + 2);
-
-  const endDate = new Date(contract.endDate);
-  return endDate <= twoMonthsFromNow && endDate > now;
+// Se puede renovar un contrato activo desde dos meses antes de su término y hasta ese día.
+export const isContractRenewalEligible = ({ status, endDate }, today = mexicoToday()) => {
+  const end = new Date(endDate);
+  return status === 'ACTIVE' && end >= today && end <= addMonths(today, RENEWAL_WINDOW_MONTHS);
 };
