@@ -144,7 +144,7 @@ export default function WhatsAppSettingsPage() {
             )}
             {status.workerOnline && <FormError>{status.lastError}</FormError>}
 
-            <FormSection footer={!isConnected && 'Usa un número dedicado: WhatsApp puede bloquear los que envían mensajes automáticos.'}>
+            <FormSection footer="Es un solo número para todos los administradores. Para cambiarlo, desvincula primero el actual.">
               <ValueRow label="Estado">{status.workerOnline ? statusLabels[status.status] : 'Apagado'}</ValueRow>
               {status.phone && <ValueRow label="Número">{status.phone}</ValueRow>}
               <ValueRow label="Inquilinos con autorización">{status.authorizedTenants}</ValueRow>

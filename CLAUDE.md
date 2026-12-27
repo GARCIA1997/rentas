@@ -680,6 +680,8 @@ Qué se encola: recibo al liquidar un pago (`rentPaymentService`), contrato al f
 - **Se revalida al enviar**: si ya pagó, revirtió, retiró la autorización o pasaron 72 h, se cancela.
 - **Registrar pagos o contratos viejos no avisa** (`isBackfilled`): poner al día el sistema no es
   un evento para el inquilino.
+- **Un solo número para todos los administradores** (decisión de Alejandro): `requestLink` responde
+  409 si ya hay uno vinculado o en proceso; para cambiarlo hay que desvincular primero.
 - **Nunca dos workers con el mismo número**: se desconectan entre sí y corrompen la sesión. Por eso
   el arrendamiento con latido; tras una caída brusca el siguiente espera 45 s.
 - **La sesión vive en el volumen `ksared_whatsapp_session`, no en Postgres**, para que un respaldo

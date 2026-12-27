@@ -32,9 +32,17 @@ export const getStatus = async () => {
   };
 };
 
+// Hay un solo número para todos los administradores. La condición va en el propio UPDATE para
+// que dos admins a la vez no se pisen, ni se reemplace un número ya vinculado sin querer.
 export const requestLink = async (phone) => {
-  await assertWorkerOnline();
-  await updateSession({ command: 'LINK', commandPhone: phone || null, qr: null, pairingCode: null, lastError: null });
+  const { id } = await assertWorkerOnline();
+  const { count } = await prisma.whatsAppSession.updateMany({
+    where: { id, command: null, status: { in: ['UNLINKED', 'LOGGED_OUT', 'BLOCKED'] } },
+    data: { command: 'LINK', commandPhone: phone || null, qr: null, pairingCode: null, lastError: null },
+  });
+  if (count === 0) {
+    throw { status: 409, message: 'Ya hay un número vinculado o en proceso. Desvincúlalo antes de ligar otro.' };
+  }
   return getStatus();
 };
 
