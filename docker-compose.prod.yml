@@ -65,6 +65,8 @@ services:
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD}
       SEED_ADMIN_FIRST_NAME: ${SEED_ADMIN_FIRST_NAME}
       SEED_ADMIN_LAST_NAME: ${SEED_ADMIN_LAST_NAME}
+      # Plazo que anuncia el aviso de privacidad. Si se cambia uno, se cambia el otro.
+      INE_RETENTION_MONTHS: ${INE_RETENTION_MONTHS:-12}
     ports:
       - "127.0.0.1:4001:4000"
     volumes:

@@ -349,7 +349,7 @@ const lockForSigning = async (tx, { id, propertyId }) => {
   const contract = await tx.contract.findUnique({ where: { id }, include: includeRelations });
 
   if (!contract) {
-    throw { status: 404, message: 'Contract not found' };
+    throw { status: 404, message: 'Contrato no encontrado' };
   }
   if (contract.signedAt) {
     throw { status: 409, message: 'Este contrato ya está firmado' };
