@@ -1,8 +1,9 @@
 import { prisma } from '../db/prisma.js';
+import { sortAlphabetically } from '../utils/alphabetical.js';
 import { recordAudit } from './auditService.js';
 
 export const listProperties = async ({ isArchived = false } = {}) => {
-  return prisma.property.findMany({
+  const properties = await prisma.property.findMany({
     where: { archivedAt: isArchived ? { not: null } : null },
     include: {
       contracts: {
@@ -11,8 +12,8 @@ export const listProperties = async ({ isArchived = false } = {}) => {
         take: 1,
       },
     },
-    orderBy: { createdAt: 'desc' },
   });
+  return sortAlphabetically(properties, 'name');
 };
 
 export const getProperty = async (id) => {

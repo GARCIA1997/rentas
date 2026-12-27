@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { TenantFormModal } from '@/components/TenantFormModal';
+import { DeleteRecordModal } from '@/components/DeleteRecordModal';
 import { TenantAccessSection } from '@/components/TenantAccessSection';
 import { PayPaymentModal } from '@/components/PayPaymentModal';
 import { PaymentDetailModal } from '@/components/PaymentDetailModal';
@@ -67,7 +68,7 @@ export default function TenantProfilePage() {
   const [tab, setTab] = useTabParam(SECTIONS, 'resumen');
   const [segment, setSegment] = useState<'pending' | 'paid' | 'scheduled'>('pending');
   const [isEditOpen, setIsEditOpen] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [payTarget, setPayTarget] = useState<RentPayment | null>(null);
@@ -133,25 +134,6 @@ export default function TenantProfilePage() {
       setError(err instanceof Error ? err.message : 'Error al cargar datos');
     } finally {
       if (!options?.silent) setIsLoading(false);
-    }
-  };
-
-  const handleDelete = async () => {
-    if (!token || !tenant) return;
-    const confirmed = await confirm({
-      title: 'Eliminar inquilino',
-      message: `¿Eliminar a ${tenant.fullName}? Esta acción no se puede deshacer.`,
-      confirmLabel: 'Eliminar',
-      destructive: true,
-    });
-    if (!confirmed) return;
-    setIsDeleting(true);
-    try {
-      await tenantsApi.remove(tenant.id, token);
-      finishTo('/tenants');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error al eliminar', 'error');
-      setIsDeleting(false);
     }
   };
 
@@ -520,15 +502,14 @@ export default function TenantProfilePage() {
               <button type="button" onClick={() => handleArchive(false)} disabled={isArchiving} className={btnNeutral}>
                 Restaurar inquilino
               </button>
-            ) : contracts.length > 0 ? (
+            ) : (
               <button type="button" onClick={() => handleArchive(true)} disabled={isArchiving} className={btnNeutral}>
                 Archivar inquilino
               </button>
-            ) : (
-              <button type="button" onClick={handleDelete} disabled={isDeleting} className={btnDestructive}>
-                Eliminar inquilino
-              </button>
             )}
+            <button type="button" onClick={() => setIsDeleteOpen(true)} className={btnDestructive}>
+              Eliminar inquilino
+            </button>
           </div>
         )}
 
@@ -690,6 +671,9 @@ export default function TenantProfilePage() {
 
       <TenantFormModal isOpen={isEditOpen} onClose={() => setIsEditOpen(false)} tenant={tenant} onSaved={() => loadData({ silent: true })} />
       <PayPaymentModal payment={payTarget} isOpen={!!payTarget} onClose={() => setPayTarget(null)} onPaid={() => loadData({ silent: true })} />
+      {isDeleteOpen && (
+        <DeleteRecordModal kind="tenant" id={tenant.id} onClose={() => setIsDeleteOpen(false)} onDeleted={() => finishTo('/tenants')} />
+      )}
       <PaymentDetailModal paymentId={detailId} onClose={() => setDetailId(null)} onChanged={() => loadData({ silent: true })} />
     </ProtectedRoute>
   );

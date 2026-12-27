@@ -101,6 +101,49 @@ export async function acceptInvite(token: string, payload: AdminInviteAcceptInpu
   }) as Promise<AuthResult>;
 }
 
+// ---- Eliminar con todo su historial ----
+
+export type DeletionKind = 'tenant' | 'contract' | 'payment';
+
+/** Qué se borraría. Lo opcional depende de qué se elimina. */
+export interface DeletionPreview {
+  name: string;
+  /** Hay historial: el servidor exige escribir el nombre. */
+  needsName: boolean;
+  /** Lo que hay que resolver antes; con alguno, no se puede eliminar. */
+  blockers: string[];
+  payments: number;
+  collected: number;
+  contracts?: number;
+  activeContracts?: number;
+  signedCopies?: number;
+  handovers?: number;
+  settlements?: number;
+  /** Propiedades que quedarán disponibles. */
+  freedProperties?: string[];
+  /** Propiedad del contrato que terminó al firmar éste, en un cambio de propiedad. */
+  endedProperty?: string | null;
+  hasAccess?: boolean;
+  hasInePhotos?: boolean;
+  reports?: number;
+  /** Importe del pago que se elimina. */
+  amountDue?: string;
+  lateFee?: string | null;
+}
+
+const DELETION_PATHS: Record<DeletionKind, string> = {
+  tenant: '/api/tenants',
+  contract: '/api/contracts',
+  payment: '/api/rent-payments',
+};
+
+export const deletionsApi = {
+  preview: (kind: DeletionKind, id: string, token: string) =>
+    apiCall(`${DELETION_PATHS[kind]}/${id}/deletion`, { token }) as Promise<DeletionPreview>,
+  remove: (kind: DeletionKind, id: string, confirmation: string, token: string) =>
+    apiCall(`${DELETION_PATHS[kind]}/${id}`, { method: 'DELETE', body: JSON.stringify({ confirmation }), token }),
+};
+
 // ---- Contraseñas ----
 
 export interface PasswordResetDetails {
@@ -270,7 +313,6 @@ export const tenantsApi = {
   },
   update: (id: string, data: Partial<TenantInput>, token: string) =>
     apiCall(`/api/tenants/${id}`, { method: 'PUT', body: JSON.stringify(data), token }),
-  remove: (id: string, token: string) => apiCall(`/api/tenants/${id}`, { method: 'DELETE', token }),
   setArchived: (id: string, archived: boolean, token: string) =>
     apiCall(`/api/tenants/${id}/${archived ? 'archive' : 'unarchive'}`, { method: 'POST', token }),
   setAccess: (id: string, enabled: boolean, token: string) =>
@@ -486,7 +528,6 @@ export const contractsApi = {
     apiCall('/api/contracts', { method: 'POST', body: JSON.stringify(data), token }) as Promise<Contract>,
   update: (id: string, data: Partial<ContractInput>, token: string) =>
     apiCall(`/api/contracts/${id}`, { method: 'PUT', body: JSON.stringify(data), token }) as Promise<Contract>,
-  remove: (id: string, token: string) => apiCall(`/api/contracts/${id}`, { method: 'DELETE', token }),
   generatePdf: (id: string, token: string) =>
     apiCall(`/api/contracts/${id}/generate-pdf`, { method: 'POST', token }) as Promise<Contract>,
   getTransfer: (id: string, token: string) => apiCall(`/api/contracts/${id}/transfer`, { token }) as Promise<TransferPreview>,
@@ -883,7 +924,6 @@ export const rentPaymentsApi = {
     apiCall('/api/rent-payments', { method: 'POST', body: JSON.stringify(data), token }) as Promise<RentPayment>,
   update: (id: string, data: Partial<RentPaymentInput>, token: string) =>
     apiCall(`/api/rent-payments/${id}`, { method: 'PUT', body: JSON.stringify(data), token }) as Promise<RentPayment>,
-  remove: (id: string, token: string) => apiCall(`/api/rent-payments/${id}`, { method: 'DELETE', token }),
   addTransaction: (
     id: string,
     data: { amount: number; method: PaymentMethod; paidAt: string; notes?: string },

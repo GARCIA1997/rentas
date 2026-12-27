@@ -25,7 +25,7 @@ const includeDetail = {
   transactions: { orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }] },
 };
 
-const describePayment = ({ amountDue, dueDate, tenant }) =>
+export const describePayment = ({ amountDue, dueDate, tenant }) =>
   `${formatMoney(amountDue)} de ${tenant.fullName}, con vencimiento el ${new Date(dueDate).toLocaleDateString('es-MX', { timeZone: 'UTC' })}`;
 
 const computeStatus = (isSettled, dueDate) => {
@@ -208,22 +208,6 @@ export const updatePayment = async (id, data) =>
     }
     return syncPayment(tx, id);
   });
-
-export const deletePayment = async (id) => {
-  const payment = await getPayment(id);
-  if (payment.transactions.length > 0) {
-    throw { status: 400, message: 'Este pago tiene abonos registrados. Reviértelos antes de eliminarlo.' };
-  }
-  await prisma.$transaction(async (tx) => {
-    await tx.rentPayment.delete({ where: { id } });
-    await recordAudit(tx, {
-      action: 'DELETED',
-      entityType: 'RentPayment',
-      entityId: id,
-      summary: `Eliminó el cobro de ${describePayment(payment)}`,
-    });
-  });
-};
 
 export const addTransaction = async (id, data, userId) =>
   prisma.$transaction((tx) => recordTransaction(tx, id, { ...data, createdBy: userId }));

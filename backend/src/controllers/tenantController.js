@@ -1,5 +1,6 @@
 import { body, validationResult } from 'express-validator';
 import multer from 'multer';
+import * as deletionService from '../services/deletionService.js';
 import * as tenantService from '../services/tenantService.js';
 import * as tenantAccessService from '../services/tenantAccessService.js';
 import * as reportService from '../services/reportService.js';
@@ -165,9 +166,18 @@ export const unarchive = async (req, res, next) => {
   }
 };
 
+/** Qué se borraría, para mostrarlo antes de confirmar. */
+export const previewRemoval = async (req, res, next) => {
+  try {
+    res.json(await deletionService.previewTenantDeletion(req.params.id));
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const remove = async (req, res, next) => {
   try {
-    await tenantService.deleteTenant(req.params.id);
+    await deletionService.deleteTenant(req.params.id, req.body?.confirmation);
     res.status(204).send();
   } catch (error) {
     next(error);

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
+import { DeleteRecordModal } from '@/components/DeleteRecordModal';
 import { Modal } from '@/components/Modal';
 import { ContractEditModal } from '@/components/contracts/ContractEditModal';
 import { SignedModal } from '@/components/contracts/SignedModal';
@@ -139,7 +140,7 @@ export default function ContractDetailPage() {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isCancelOpen, setIsCancelOpen] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [isSignedOpen, setIsSignedOpen] = useState(false);
   const [isStoppingRenewal, setIsStoppingRenewal] = useState(false);
   const [payments, setPayments] = useState<RentPayment[]>([]);
@@ -197,26 +198,6 @@ export default function ContractDetailPage() {
     }
   };
 
-  const handleDelete = async () => {
-    if (!token || !contract) return;
-    const confirmed = await confirm({
-      title: 'Eliminar contrato',
-      message: '¿Eliminar este contrato? Esta acción no se puede deshacer.',
-      confirmLabel: 'Eliminar',
-      destructive: true,
-    });
-    if (!confirmed) return;
-    setIsDeleting(true);
-    try {
-      await contractsApi.remove(contract.id, token);
-      showToast('Contrato eliminado.', 'success');
-      finishTo('/contracts');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error al eliminar', 'error');
-      setIsDeleting(false);
-    }
-  };
-
   const handleStopRenewal = async () => {
     if (!token || !contract) return;
     const confirmed = await confirm({
@@ -262,7 +243,6 @@ export default function ContractDetailPage() {
 
   const canEdit = !contract.signedAt;
   const canCancel = contract.status === 'ACTIVE';
-  const canDelete = contract.status === 'DRAFT';
   const canRenew = isRenewable(contract);
   const canTransfer = ['ACTIVE', 'EXPIRED'].includes(contract.status) && !contract.transferredTo?.length;
 
@@ -633,11 +613,9 @@ export default function ContractDetailPage() {
                 Cancelar contrato
               </button>
             )}
-            {canDelete && (
-              <button type="button" onClick={handleDelete} disabled={isDeleting} className={btnDestructive}>
-                Eliminar contrato
-              </button>
-            )}
+            <button type="button" onClick={() => setIsDeleteOpen(true)} className={btnDestructive}>
+              Eliminar contrato
+            </button>
           </section>
 
           <div className="text-center py-2 text-[12px] text-muted">Última modificación: {formatDate(contract.updatedAt)}</div>
@@ -651,6 +629,9 @@ export default function ContractDetailPage() {
         onClose={() => setIsCancelOpen(false)}
         onCancelled={() => loadContract({ silent: true })}
       />
+      {isDeleteOpen && (
+        <DeleteRecordModal kind="contract" id={contract.id} onClose={() => setIsDeleteOpen(false)} onDeleted={() => finishTo('/contracts')} />
+      )}
       {isSignedOpen && <SignedModal contract={contract} onClose={() => setIsSignedOpen(false)} onSigned={() => loadContract({ silent: true })} />}
     </ProtectedRoute>
   );

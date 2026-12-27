@@ -13,6 +13,7 @@ import { processContractTerms } from '../src/services/contractLifecycleService.j
 import { addDays, mexicoToday } from '../src/utils/mexicoDate.js';
 import { checkAccessAndTerms } from './access-and-terms.js';
 import { deleteTestData } from './clean-up.js';
+import { checkDeletions } from './deletions.js';
 import { checkDepositSettlement } from './deposit-settlement.js';
 import { checkHistoryProtection } from './history-protection.js';
 import { checkPropertyTransfer } from './property-transfer.js';
@@ -407,6 +408,7 @@ const main = async () => {
     await checkCollections(token);
     await checkDepositSettlement({ api, check, token, base: BASE });
     await checkPropertyTransfer({ api, check, token, base: BASE });
+    await checkDeletions({ api, check, token, base: BASE });
     await checkFurnishedContract(token);
     await checkLegalProfile(token);
 
