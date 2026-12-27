@@ -1,5 +1,7 @@
 import express from 'express';
 import * as contractController from '../controllers/contractController.js';
+import * as handoverController from '../controllers/handoverController.js';
+import * as signedCopyController from '../controllers/signedCopyController.js';
 import { authenticateJWT, requireAdmin } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -17,5 +19,9 @@ router.get('/:id/pdf', contractController.downloadPdf);
 router.post('/:id/mark-signed', contractController.markSigned);
 router.post('/:id/cancel', contractController.cancel);
 router.post('/:id/renew', contractController.initiateRenewal);
+router.get('/:id/records', handoverController.getRecords);
+router.post('/:id/handovers', handoverController.create);
+router.get('/:id/signed-copy', signedCopyController.getFile);
+router.post('/:id/signed-copy', signedCopyController.uploadPages, signedCopyController.save);
 
 export default router;

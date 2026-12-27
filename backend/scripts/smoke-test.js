@@ -6,6 +6,7 @@
 //
 // A diferencia de las pruebas unitarias, esto sí toca Postgres: verifica que el esquema,
 // las migraciones, el seed y las rutas encajen entre sí.
+import sharp from 'sharp';
 import { app, prisma } from '../src/index.js';
 import { expireFinishedContracts } from '../src/services/contractService.js';
 import { addDays, mexicoToday } from '../src/utils/mexicoDate.js';
@@ -53,6 +54,86 @@ const api = async (path, { token, method = 'GET', body } = {}) => {
 };
 
 const isoDay = (date) => date.toISOString().slice(0, 10);
+
+// Copia firmada y actas de entrega/devolución.
+const checkContractRecords = async (token, tenantToken, contractId, propertyId) => {
+  const upload = async (path, field, files, fields = {}) => {
+    const form = new FormData();
+    Object.entries(fields).forEach(([key, value]) => form.append(key, value));
+    files.forEach((content) => form.append(field, new Blob([content]), 'archivo'));
+    const res = await fetch(`${BASE}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+  const photo = await sharp({ create: { width: 60, height: 90, channels: 3, background: '#357' } }).png().toBuffer();
+  const handoverApi = (id, suffix = '', options = {}) => api(`/api/handovers/${id}${suffix}`, { token, ...options });
+
+  console.log('\n▶ copia firmada');
+  const copyPath = `/api/contracts/${contractId}/signed-copy`;
+  check('rechaza un archivo que no es foto ni PDF', (await upload(copyPath, 'files', ['hola'])).status === 400);
+  check('no mezcla PDF con fotos', (await upload(copyPath, 'files', ['%PDF-1.4', photo])).status === 400);
+  check('guarda el PDF firmado', (await upload(copyPath, 'files', ['%PDF-1.4 uno'])).status === 201);
+  check('lo reemplaza', (await upload(copyPath, 'files', ['%PDF-1.4 dos'])).status === 201);
+  const mine = await api(`/api/me/contracts/${contractId}/signed-copy`, { token: tenantToken });
+  check('el inquilino descarga su copia vigente', mine.raw === '%PDF-1.4 dos', mine.raw?.slice(0, 80));
+
+  console.log('\n▶ entrega y devolución');
+  const create = (id, type) => api(`/api/contracts/${id}/handovers`, { token, method: 'POST', body: { type } });
+  const delivery = await create(contractId, 'ENTREGA');
+  const id = delivery.body?.id;
+  check('abre el acta de entrega', delivery.status === 201, delivery.raw?.slice(0, 200));
+  check('sólo admite un acta de entrega', (await create(contractId, 'ENTREGA')).status === 400);
+  check('no hay devolución con la entrega abierta', (await create(contractId, 'DEVOLUCION')).status === 400);
+  const items = [{ name: 'Estufa <4 quemadores>', condition: 'GOOD', notes: '' }];
+  const draft = { date: isoDay(mexicoToday()), keysCount: 2, items };
+  const future = await handoverApi(id, '', { method: 'PUT', body: { ...draft, date: isoDay(addDays(mexicoToday(), 1)) } });
+  check('rechaza una fecha futura', future.status === 400, `status ${future.status}`);
+  const saved = await handoverApi(id, '', { method: 'PUT', body: draft });
+  check('guarda el borrador', saved.body?.keysCount === 2 && saved.body?.items?.length === 1, saved.raw?.slice(0, 200));
+  check('no se cierra sin fotos', (await handoverApi(id, '/close', { method: 'POST' })).status === 400);
+  const added = await upload(`/api/handovers/${id}/photos`, 'file', [photo], { area: 'Cocina' });
+  check('agrega una foto', added.status === 201, JSON.stringify(added.body));
+  check('el inquilino no ve un borrador', (await api(`/api/me/handovers/${id}/pdf`, { token: tenantToken })).status === 404);
+  check('se cierra', Boolean((await handoverApi(id, '/close', { method: 'POST' })).body?.closedAt));
+  const frozen = await Promise.all([
+    handoverApi(id, '', { method: 'PUT', body: draft }),
+    handoverApi(id, '', { method: 'DELETE' }),
+    handoverApi('photos', `/${added.body?.id}`, { method: 'DELETE' }),
+    upload(`/api/handovers/${id}/photos`, 'file', [photo], { area: 'Cocina' }),
+  ]);
+  check('cerrada ya no cambia', frozen.every((r) => r.status === 400), frozen.map((r) => r.status).join(','));
+
+  const forbidden = await api(`/api/handovers/${id}`, { token: tenantToken });
+  check('el inquilino no entra por la ruta de administrador', forbidden.status === 403, `status ${forbidden.status}`);
+  const giveBack = await create(contractId, 'DEVOLUCION');
+  const compared = await handoverApi(giveBack.body?.id);
+  check(
+    'la devolución parte de lo entregado',
+    compared.body?.items?.[0]?.name === items[0].name && compared.body.items[0].condition === null && compared.body.delivery?.photos?.length === 1,
+    compared.raw?.slice(0, 200)
+  );
+  check('un borrador sí se elimina', (await handoverApi(giveBack.body?.id, '', { method: 'DELETE' })).status === 204);
+
+  // Una renovación ya firmada hereda la entrega y es la que recibe la devolución.
+  const source = await prisma.contract.findUnique({ where: { id: contractId } });
+  const renewal = await prisma.contract.create({
+    data: {
+      tenantId: source.tenantId,
+      propertyId,
+      previousContractId: contractId,
+      startDate: source.endDate,
+      durationMonths: 12,
+      paymentDay: 1,
+      monthlyRent: 5000,
+      depositAmount: 5000,
+      templateUsed: source.templateUsed,
+      signedAt: new Date(),
+    },
+  });
+  const records = await api(`/api/contracts/${renewal.id}/records`, { token });
+  check('la renovación hereda el acta de entrega', records.body?.delivery?.id === id, records.raw?.slice(0, 200));
+  check('la devolución va en el contrato vigente', (await create(contractId, 'DEVOLUCION')).status === 400);
+  check('la renovación acepta la devolución', (await create(renewal.id, 'DEVOLUCION')).status === 201);
+};
 
 // Cobranza completa sobre datos propios, que se borran al final aunque algo falle.
 const checkCollections = async (token) => {
@@ -156,6 +237,8 @@ const checkCollections = async (token) => {
     check('lista los gastos de la propiedad', expenses.body?.length === 1 && Number(expenses.body[0].amount) === 850.5);
     check('el inquilino no ve los gastos', (await api('/api/expenses', { token: tenantToken })).status === 403);
 
+    await checkContractRecords(token, tenantToken, contractId, created.propertyId);
+
     console.log('\n▶ contratos vencidos');
     await prisma.contract.update({ where: { id: contractId }, data: { endDate: today } });
     await expireFinishedContracts();
@@ -165,6 +248,10 @@ const checkCollections = async (token) => {
     const ended = await api(`/api/contracts/${contractId}`, { token });
     check('expira al día siguiente', ended.body?.status === 'EXPIRED', ended.body?.status);
   } finally {
+    // Actas y copia firmada no se borran en cascada, a propósito.
+    const ofTenant = { contract: { tenantId: created.tenantId ?? '' } };
+    await prisma.handover.deleteMany({ where: ofTenant });
+    await prisma.signedCopy.deleteMany({ where: ofTenant });
     if (created.tenantId) await prisma.tenant.delete({ where: { id: created.tenantId } });
     if (created.propertyId) await prisma.property.delete({ where: { id: created.propertyId } });
     if (created.userId) await prisma.user.delete({ where: { id: created.userId } });
