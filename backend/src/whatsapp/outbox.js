@@ -58,12 +58,14 @@ export const markSent = (id) =>
     data: { status: 'SENT', sentAt: new Date(), lastError: null },
   });
 
+// updateMany y no update: si el inquilino se elimina a media entrega, su mensaje ya no existe y eso
+// no debe detener al worker.
 export const cancelMessage = (id, reason) =>
-  prisma.whatsAppMessage.update({ where: { id }, data: { status: 'CANCELLED', lastError: reason } });
+  prisma.whatsAppMessage.updateMany({ where: { id }, data: { status: 'CANCELLED', lastError: reason } });
 
 export const failMessage = (message, error, { permanent = false } = {}) => {
   const giveUp = permanent || message.attempts >= MAX_ATTEMPTS;
-  return prisma.whatsAppMessage.update({
+  return prisma.whatsAppMessage.updateMany({
     where: { id: message.id },
     data: {
       status: giveUp ? 'FAILED' : 'QUEUED',

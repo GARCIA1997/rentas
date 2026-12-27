@@ -154,10 +154,10 @@ Frontend: `npm run dev`, `npm run build`, `npm run lint`, `npx tsc --noEmit`.
   esta validación. `resolveTemplateForProperty()` en `contractService.js` la hace cumplir al
   crear y al renovar; `scripts/audit-contract-templates.js [--fix]` audita/corrige lo existente.
 - **El historial de cobros no se borra en cascada.** `Contract` y `RentPayment` usan
-  `onDelete: Restrict` hacia propiedad, inquilino y contrato: una propiedad o un inquilino con
-  contratos no se elimina, se **archiva** (`archivedAt`: sale de listas y selectores, sin contrato
-  abierto), y de los contratos sólo se eliminan los borradores sin pagos. Al
-  limpiar datos de prueba hay que borrar en orden: pagos, contratos y luego lo demás.
+  `onDelete: Restrict` hacia propiedad, inquilino y contrato. Se puede **archivar** (`archivedAt`:
+  sale de listas y selectores, sin contrato abierto) o eliminar con todo su historial, sólo por
+  `deletionService.js` — ver "Eliminar inquilinos, contratos y pagos". Una propiedad con contratos o
+  gastos sólo se archiva.
 - **La firma toma un candado** sobre la propiedad y el contrato (`lockForSigning`), así dos
   toques no duplican el calendario, y rechaza empalmes con otro contrato activo
   (`utils/contractOverlap.js`). `@@unique([contractId, paymentType, paymentNumber])` lo refuerza.
@@ -265,6 +265,9 @@ GET    /contracts/:id/deposit-settlement/pdf   (inquilino: /me/contracts/:id/dep
 GET    /handovers/:id | /handovers/:id/pdf      PUT|DELETE /handovers/:id
 POST   /handovers/:id/photos | /handovers/:id/close
 GET    /handovers/photos/:photoId/file[?thumb]  DELETE /handovers/photos/:photoId
+
+GET    /{tenants,contracts,rent-payments}/:id/deletion   ← qué se borraría y qué lo impide
+       (su DELETE lleva { confirmation: <nombre del inquilino> } si hay historial)
 
 GET    /rent-payments | /rent-payments/:id
 GET    /rent-payments/filter/overdue | /rent-payments/filter/upcoming
@@ -749,6 +752,28 @@ se dispare al importar `app` en los tests ni en el smoke test.
 - El worker de WhatsApp también genera recibos, así que necesita `FRONTEND_URL`.
 - `node scripts/preview-documents.js [carpeta]` genera ejemplos de todo con datos ficticios.
 
+## Eliminar inquilinos, contratos y pagos
+
+Lo pidió Alejandro (diciembre 2026); antes sólo se archivaba. Todo pasa por `deletionService.js`, con
+`DeleteRecordModal` en la app.
+
+- **La base sigue en `Restrict`.** Se borra de forma explícita, en orden y en una transacción, con los
+  candados de la firma. Una tabla nueva ligada a contratos o pagos se agrega ahí, o el borrado da 409.
+- **El servidor exige el nombre del inquilino** si hay firma, pagos o dinero, no sólo la pantalla. No
+  pide acentos ni mayúsculas. Antes se muestra qué se borrará (`GET .../deletion`).
+- **Eliminar un inquilino** se lleva sus contratos, pagos, reportes, archivos y su cuenta: su sesión deja
+  de servir en la siguiente petición. Si dos perfiles comparten cuenta, se va con el último.
+- **Un contrato se elimina del más nuevo al más viejo**: con una renovación o un cambio de propiedad
+  posterior responde 409. También si una liquidación mueve dinero entre él y otro contrato: hay que
+  deshacerla antes. Eliminar el contrato nuevo de un cambio no reactiva el anterior.
+- **Eliminar un pago** se lleva sus abonos, comprobantes y recargo. Si es parte de una liquidación, 409.
+- La propiedad queda `LIBRE` sólo si la ocupaba lo eliminado y no hay otro contrato activo.
+- Los archivos se borran después de confirmar la transacción; si alguno falla, queda en el log.
+- La bitácora conserva el nombre y los importes de lo eliminado.
+
+Inquilinos y propiedades se listan en orden alfabético con `utils/alphabetical.js` y no con `ORDER BY`:
+la intercalación de Postgres depende de la imagen y no garantiza acentos ni Ñ.
+
 ## Bitácora y conservación del INE
 
 - `recordAudit(tx, …)` anota en `AuditLog` dentro de la misma transacción: borrados, archivado,
@@ -769,7 +794,8 @@ se dispare al importar `app` en los tests ni en el smoke test.
   `previousContractId` hasta la entrega original, y la devolución va en el contrato vigente.
 - El descuento escrito en el acta no mueve dinero ni cerrarla libera la propiedad: eso lo hace la
   liquidación del depósito.
-- **`ON DELETE RESTRICT` a propósito**: un contrato con copia firmada o acta no se borra (409).
+- **`ON DELETE RESTRICT` a propósito**: la copia firmada y las actas sólo se van con su contrato, por
+  `deletionService.js`.
 - Las fotos se reducen en el teléfono (`lib/compressPhoto.ts`) y se suben de una en una. Cada una
   guarda además `thumb-<archivo>`, que es lo que pinta la cuadrícula.
 - Subir archivos: `middleware/upload.js` recibe y `services/uploadStorage.js` normaliza y guarda.

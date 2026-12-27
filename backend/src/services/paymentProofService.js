@@ -7,6 +7,8 @@ import { isPdf, normalizePhoto, removeUpload, saveUpload, uploadPath } from './u
 
 const FOLDER = 'payment-proofs';
 
+export const removeProofFile = (fileName) => removeUpload(FOLDER, fileName);
+
 const includeRelations = {
   payment: {
     select: {

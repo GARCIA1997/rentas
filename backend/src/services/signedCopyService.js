@@ -6,6 +6,8 @@ import { isPdf, normalizePhoto, removeUpload, saveUpload, uploadPath } from './u
 
 const FOLDER = 'signed-contracts';
 
+export const removeSignedCopyFile = (fileName) => removeUpload(FOLDER, fileName);
+
 // Las hojas fotografiadas se guardan como un solo PDF: es lo que se comparte e imprime.
 const pagesToPdf = async (buffers) => {
   const pages = [];

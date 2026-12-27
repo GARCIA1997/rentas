@@ -1,4 +1,5 @@
 import { body, validationResult } from 'express-validator';
+import * as deletionService from '../services/deletionService.js';
 import * as rentPaymentService from '../services/rentPaymentService.js';
 
 const PAYMENT_METHODS = ['MANUAL', 'TRANSFERENCIA', 'EFECTIVO', 'CHEQUE'];
@@ -97,9 +98,18 @@ export const update = async (req, res, next) => {
   }
 };
 
+/** Qué se borraría, para mostrarlo antes de confirmar. */
+export const previewRemoval = async (req, res, next) => {
+  try {
+    res.json(await deletionService.previewPaymentDeletion(req.params.id));
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const remove = async (req, res, next) => {
   try {
-    await rentPaymentService.deletePayment(req.params.id);
+    await deletionService.deletePayment(req.params.id, req.body?.confirmation);
     res.status(204).send();
   } catch (error) {
     next(error);

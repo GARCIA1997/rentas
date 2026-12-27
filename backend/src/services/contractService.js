@@ -341,34 +341,6 @@ export const updateContract = async (id, data) => {
   });
 };
 
-export const deleteContract = async (id) => {
-  const contract = await getContract(id);
-
-  if (contract.status !== 'DRAFT') {
-    throw { status: 409, message: 'Sólo se pueden eliminar contratos en borrador. Los firmados se conservan con sus pagos.' };
-  }
-
-  const payments = await prisma.rentPayment.count({ where: { contractId: id } });
-  if (payments > 0) {
-    throw { status: 409, message: 'Este borrador ya tiene pagos registrados y no se puede eliminar.' };
-  }
-
-  await prisma.$transaction(async (tx) => {
-    await tx.contract.delete({ where: { id } });
-    await recordAudit(tx, {
-      action: 'DELETED',
-      entityType: 'Contract',
-      entityId: id,
-      summary: `Eliminó el borrador de contrato de ${describeContract(contract)}`,
-    });
-  });
-};
-
-// Cancelling ends the contract early: it stops billing (future PENDING/OVERDUE
-// payments are voided — anything with money received, even partial, stays as history) and frees up
-// the property. The reason and any penalty terms already on the contract are
-// kept on the record for reference; this doesn't invent a new penalty amount,
-// it just surfaces what the contract already says.
 export const cancelContract = async (id, reason) => {
   const contract = await getContract(id);
 
@@ -452,6 +424,8 @@ export const getContractPdfPath = async (id) => {
   }
   return path.join(UPLOADS_DIR, `${contract.id}.pdf`);
 };
+
+export const removeContractPdf = (id) => fs.promises.rm(path.join(UPLOADS_DIR, `${id}.pdf`), { force: true });
 
 // Serializa las firmas de una misma propiedad y relee el contrato ya con el candado: la
 // segunda de dos peticiones simultáneas ve lo que dejó la primera.

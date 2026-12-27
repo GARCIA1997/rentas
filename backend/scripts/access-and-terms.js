@@ -163,7 +163,7 @@ export const checkAccessAndTerms = async ({ api, check, token }) => {
     const disposable = (await post('/api/tenants', { fullName: 'Inquilino Fugaz', phone: `97${phone.slice(2)}` })).body.id;
     const link = await post('/api/invites', { role: 'INQUILINO', tenantId: disposable });
     const leaving = await post(`/api/invites/${link.body.token}/accept`, { password: 'primera-1' }, null);
-    await api(`/api/tenants/${disposable}`, { token, method: 'DELETE' });
+    await api(`/api/tenants/${disposable}`, { token, method: 'DELETE', body: { confirmation: 'Inquilino Fugaz' } });
     check('eliminar a un inquilino elimina su cuenta', !(await isIn(leaving.body.accessToken)));
   } finally {
     await deleteTestData(created);

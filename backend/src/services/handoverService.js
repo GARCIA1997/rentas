@@ -12,7 +12,7 @@ const MAX_PHOTOS = 40;
 
 // La cuadrícula del acta usa miniaturas: 40 fotos completas serían unos 10 MB por visita.
 const thumbName = (fileName) => `thumb-${fileName}`;
-const removePhotoFiles = (fileName) =>
+export const removePhotoFiles = (fileName) =>
   Promise.all([removeUpload(FOLDER, fileName), removeUpload(FOLDER, thumbName(fileName))]);
 
 const summary = { id: true, contractId: true, type: true, date: true, closedAt: true, _count: { select: { photos: true } } };

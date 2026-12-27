@@ -44,7 +44,7 @@ export const purgeExpiredInePhotos = async (
         summary: `Borró las fotos del INE de ${fullName}: pasaron ${months} meses desde su último contrato`,
       });
     });
-    removeIneFiles(id);
+    await removeIneFiles(id);
   }
   return expired.length;
 };

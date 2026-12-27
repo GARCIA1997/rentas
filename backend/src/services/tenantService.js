@@ -3,6 +3,7 @@ import path from 'path';
 import { prisma } from '../db/prisma.js';
 import { normalizeIneImageForStorage } from './imagePreprocessor.js';
 import { recordAudit } from './auditService.js';
+import { sortAlphabetically } from '../utils/alphabetical.js';
 import { currentContract } from '../utils/currentContract.js';
 import { optOut } from '../whatsapp/outbox.js';
 
@@ -24,9 +25,8 @@ export const listTenants = async ({ isArchived = false } = {}) => {
   const tenants = await prisma.tenant.findMany({
     where: { archivedAt: isArchived ? { not: null } : null },
     include: activeContractInclude,
-    orderBy: { createdAt: 'desc' },
   });
-  return tenants.map(withCurrentContract);
+  return sortAlphabetically(tenants, 'fullName').map(withCurrentContract);
 };
 
 export const getTenant = async (id) => {
@@ -117,37 +117,10 @@ export const updateTenant = async (id, data) => {
   });
 };
 
-export const removeIneFiles = (tenantId) => fs.rmSync(path.join(UPLOADS_DIR, tenantId), { recursive: true, force: true });
+export const removeIneFiles = (tenantId) => fs.promises.rm(path.join(UPLOADS_DIR, tenantId), { recursive: true, force: true });
 
-export const deleteTenant = async (id) => {
-  const { fullName, userId } = await getTenant(id);
-
-  const contracts = await prisma.contract.count({ where: { tenantId: id } });
-  if (contracts > 0) {
-    throw {
-      status: 409,
-      message: 'Este inquilino tiene contratos y no se puede eliminar. Puedes archivarlo.',
-    };
-  }
-
-  await prisma.$transaction(async (tx) => {
-    await tx.tenant.delete({ where: { id } });
-    // Su cuenta se va con él: si quedara, seguiría entrando y su teléfono estaría ocupado.
-    if (userId) {
-      await tx.user.deleteMany({ where: { id: userId, role: 'INQUILINO', tenants: { none: {} } } });
-    }
-    await recordAudit(tx, {
-      action: 'DELETED',
-      entityType: 'Tenant',
-      entityId: id,
-      summary: `Eliminó al inquilino ${fullName}`,
-    });
-  });
-  removeIneFiles(id);
-};
-
-// Archivar es la salida para lo que ya tiene historial: deja de estorbar en listas y
-// selectores, pero sus contratos y cobros siguen ahí.
+// Archivar deja de estorbar en listas y selectores, pero conserva contratos y cobros. Para
+// eliminarlos está deletionService.
 export const setTenantArchived = async (id, isArchived) => {
   const { fullName } = await getTenant(id);
 

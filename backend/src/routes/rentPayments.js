@@ -13,6 +13,7 @@ router.get('/export/csv', rentPaymentController.exportCSV);
 router.get('/:id', rentPaymentController.getOne);
 router.post('/', rentPaymentController.create);
 router.put('/:id', rentPaymentController.update);
+router.get('/:id/deletion', rentPaymentController.previewRemoval);
 router.delete('/:id', rentPaymentController.remove);
 router.post('/:id/mark-paid', rentPaymentController.markPaid);
 router.post('/:id/transactions', rentPaymentController.addTransaction);

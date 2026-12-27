@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Modal } from './Modal';
+import { DeleteRecordModal } from './DeleteRecordModal';
 import { useConfirm } from './ConfirmProvider';
 import { useToast } from './ToastProvider';
 import { ListSkeleton } from './ios/Controls';
@@ -19,6 +20,7 @@ export function PaymentDetailModal({ paymentId, onClose, onChanged }: { paymentI
   const [payment, setPayment] = useState<RentPayment | null>(null);
   const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!token || !paymentId) return;
@@ -31,6 +33,7 @@ export function PaymentDetailModal({ paymentId, onClose, onChanged }: { paymentI
   }, [token, paymentId]);
 
   useEffect(() => {
+    setIsDeleteOpen(false);
     setPayment(null);
     load();
   }, [load]);
@@ -85,29 +88,23 @@ export function PaymentDetailModal({ paymentId, onClose, onChanged }: { paymentI
     if (ok) await run(() => rentPaymentsApi.chargeLateFee(payment.id, token), 'Recargo agregado a los pagos por cobrar.');
   };
 
-  const handleDelete = async () => {
-    if (!token || !payment) return;
-    const ok = await confirm({
-      title: 'Condonar recargo',
-      message: `Se eliminará el recargo de ${formatMoney(payment.amountDue)}.`,
-      confirmLabel: 'Condonar',
-      destructive: true,
-    });
-    if (!ok) return;
-    setIsSaving(true);
-    try {
-      await rentPaymentsApi.remove(payment.id, token);
-      showToast('Recargo condonado.', 'success');
-      onChanged();
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo condonar el recargo');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
   const transactions = payment?.transactions ?? [];
+  const isLateFeeUnpaid = Boolean(payment?.lateFeeForId) && transactions.length === 0;
+
+  // En lugar del detalle y no encima: dos hojas abiertas se cerrarían juntas con Escape.
+  if (paymentId && isDeleteOpen) {
+    return (
+      <DeleteRecordModal
+        kind="payment"
+        id={paymentId}
+        onClose={() => setIsDeleteOpen(false)}
+        onDeleted={() => {
+          onChanged();
+          onClose();
+        }}
+      />
+    );
+  }
 
   return (
     <Modal isOpen={!!paymentId} onClose={onClose} title="Detalle del pago" subtitle={payment?.tenant?.fullName}>
@@ -168,11 +165,15 @@ export function PaymentDetailModal({ paymentId, onClose, onChanged }: { paymentI
                 <ValueRow label={payment.lateFee.status === 'PAID' ? 'Pagado' : 'Por cobrar'}>{formatMoney(payment.lateFee.amountDue)}</ValueRow>
               </FormSection>
             )}
-            {payment.lateFeeForId && transactions.length === 0 && (
-              <FormSection>
-                <ListRow icon="money_off" iconClass="bg-danger-fill" label="Condonar recargo" onClick={handleDelete} disabled={isSaving} />
-              </FormSection>
-            )}
+            <FormSection>
+              <ListRow
+                icon={isLateFeeUnpaid ? 'money_off' : 'delete'}
+                iconClass="bg-danger-fill"
+                label={isLateFeeUnpaid ? 'Condonar recargo' : 'Eliminar pago'}
+                onClick={() => setIsDeleteOpen(true)}
+                disabled={isSaving}
+              />
+            </FormSection>
           </>
         )}
       </div>

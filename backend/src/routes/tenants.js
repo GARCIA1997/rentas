@@ -18,6 +18,7 @@ router.put('/:id/access', tenantController.setAccess);
 router.post('/:id/password-reset', tenantController.createPasswordReset);
 router.post('/:id/archive', tenantController.archive);
 router.post('/:id/unarchive', tenantController.unarchive);
+router.get('/:id/deletion', tenantController.previewRemoval);
 router.delete('/:id', tenantController.remove);
 
 export default router;

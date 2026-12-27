@@ -1,4 +1,5 @@
 import { body, validationResult } from 'express-validator';
+import * as deletionService from '../services/deletionService.js';
 import * as contractService from '../services/contractService.js';
 import { previewTransfer } from '../services/contractTransferService.js';
 import { stopAutoRenewal } from '../services/contractLifecycleService.js';
@@ -127,9 +128,18 @@ export const update = async (req, res, next) => {
   }
 };
 
+/** Qué se borraría, para mostrarlo antes de confirmar. */
+export const previewRemoval = async (req, res, next) => {
+  try {
+    res.json(await deletionService.previewContractDeletion(req.params.id));
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const remove = async (req, res, next) => {
   try {
-    await contractService.deleteContract(req.params.id);
+    await deletionService.deleteContract(req.params.id, req.body?.confirmation);
     res.status(204).send();
   } catch (error) {
     next(error);

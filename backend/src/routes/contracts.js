@@ -15,6 +15,7 @@ router.get('/:id', contractController.getOne);
 router.post('/', contractController.create);
 router.post('/legal-check', contractController.legalCheck);
 router.put('/:id', contractController.update);
+router.get('/:id/deletion', contractController.previewRemoval);
 router.delete('/:id', contractController.remove);
 router.post('/:id/generate-pdf', contractController.generatePdf);
 router.get('/:id/pdf', contractController.downloadPdf);

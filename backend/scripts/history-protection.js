@@ -62,20 +62,20 @@ export const checkHistoryProtection = async ({ api, check, token }) => {
     const byProperty = await remove(`/api/properties/${created.propertyId}`);
     check('no borra una propiedad con contratos', byProperty.status === 409, `status ${byProperty.status}`);
     const byTenant = await remove(`/api/tenants/${first}`);
-    check('no borra un inquilino con contratos', byTenant.status === 409, `status ${byTenant.status}`);
+    check('no borra un inquilino sin escribir su nombre', byTenant.status === 400, `status ${byTenant.status}`);
     const blocked = await prisma.property.delete({ where: { id: created.propertyId } }).catch((err) => err.code);
     check('la base también lo impide', blocked === 'P2003', String(blocked));
 
     await post(`/api/contracts/${contractId}/cancel`, { reason: 'Prueba' });
     const cancelled = await remove(`/api/contracts/${contractId}`);
-    check('no borra un contrato cancelado', cancelled.status === 409, `status ${cancelled.status}`);
+    check('no borra un contrato firmado sin confirmar', cancelled.status === 400, `status ${cancelled.status}`);
     const property = await api(`/api/properties/${created.propertyId}`, { token });
     check('la propiedad sigue ocupada si queda otro contrato', property.body?.status === 'OCUPADA', property.body?.status);
 
     const draftRemoved = await remove(`/api/contracts/${overlapping}`);
     check('sí borra un borrador', draftRemoved.status === 204, `status ${draftRemoved.status}`);
     const unused = await createTenant('Inquilino Sin Contrato');
-    const unusedRemoved = await remove(`/api/tenants/${unused}`);
+    const unusedRemoved = await api(`/api/tenants/${unused}`, { token, method: 'DELETE', body: { confirmation: 'inquilino sin contrato' } });
     check('sí borra un inquilino sin contratos', unusedRemoved.status === 204, `status ${unusedRemoved.status}`);
   } finally {
     await deleteTestData(created);
