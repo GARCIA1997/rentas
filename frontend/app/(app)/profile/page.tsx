@@ -1,8 +1,12 @@
 'use client';
 
 import { Suspense, useEffect, useState, useMemo } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
+import { useScreenState } from '@/hooks/useScreenState';
+import { hasScreenState } from '@/lib/screenState';
+import { useTabParam } from '@/hooks/useTabParam';
 import { handoverLabels, meApi, MyTenant, Contract, RentPayment, MaintenanceReport, getBalance, getPaymentLabel, getPaymentsDue, getScheduledPayments } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
 import { useToast } from '@/components/ToastProvider';
@@ -15,39 +19,46 @@ import { FormSection, ListRow, TextAreaField } from '@/components/ios/Form';
 import { btnCompact, btnNeutral } from '@/components/ios/buttons';
 import { ReportCard } from '@/components/ReportCard';
 
+const SECTIONS = ['perfil', 'reportes'] as const;
+
 function TenantProfile() {
   const { token } = useAuth();
   const router = useRouter();
-  const searchParams = useSearchParams();
   const { showToast } = useToast();
   // ?tab=reportes: atajo "Reportar" del inicio y regreso del chat a la lista.
-  const [tab, setTab] = useState<'perfil' | 'reportes'>(searchParams.get('tab') === 'reportes' ? 'reportes' : 'perfil');
-  const [tenant, setTenant] = useState<MyTenant | null | undefined>(undefined);
-  const [contracts, setContracts] = useState<Contract[]>([]);
-  const [payments, setPayments] = useState<RentPayment[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [tab, setTab] = useTabParam(SECTIONS, 'perfil');
+  const [tenant, setTenant] = useScreenState<MyTenant | null | undefined>('me.tenant', undefined);
+  const [contracts, setContracts] = useScreenState<Contract[]>('me.contracts', []);
+  const [payments, setPayments] = useScreenState<RentPayment[]>('me.payments', []);
+  const [isLoading, setIsLoading] = useState(() => !hasScreenState('me.contracts'));
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadingReceiptId, setDownloadingReceiptId] = useState<string | null>(null);
   const [paymentSegment, setPaymentSegment] = useState<'pending' | 'paid' | 'scheduled'>('pending');
   const [proofTarget, setProofTarget] = useState<RentPayment | null>(null);
-  const [reports, setReports] = useState<MaintenanceReport[]>([]);
+  const [reports, setReports] = useScreenState<MaintenanceReport[]>('me.reports', []);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [reportDescription, setReportDescription] = useState('');
   const [isSubmittingReport, setIsSubmittingReport] = useState(false);
 
   const loadReports = (authToken: string) => meApi.getMyReports(authToken).then(setReports);
 
-  useEffect(() => {
+  const load = async () => {
     if (!token) return;
-    setIsLoading(true);
-    Promise.all([meApi.getTenant(token), meApi.getContracts(token), meApi.getPayments(token), loadReports(token)])
+    await Promise.all([meApi.getTenant(token), meApi.getContracts(token), meApi.getPayments(token), loadReports(token)])
       .then(([tenantData, contractsData, paymentsData]) => {
         setTenant(tenantData);
         setContracts(contractsData);
         setPayments(paymentsData);
-      })
+      });
+  };
+
+  useEffect(() => {
+    load()
+      .catch(() => {})
       .finally(() => setIsLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+  usePullToRefresh(load);
 
   const handleSubmitReport = async () => {
     if (!token || !reportDescription.trim()) return;

@@ -6,6 +6,9 @@ import { PayPaymentModal } from '@/components/PayPaymentModal';
 import { PaymentDetailModal } from '@/components/PaymentDetailModal';
 import { ProofReviewModal } from '@/components/ProofReviewModal';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
+import { useScreenState } from '@/hooks/useScreenState';
+import { hasScreenState } from '@/lib/screenState';
 import { useToast } from '@/components/ToastProvider';
 import { useConfirm } from '@/components/ConfirmProvider';
 import {
@@ -39,12 +42,12 @@ export default function PaymentsPage() {
   const { showToast } = useToast();
   const confirm = useConfirm();
 
-  const [payments, setPayments] = useState<RentPayment[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [payments, setPayments] = useScreenState<RentPayment[]>('payments.list', []);
+  const [isLoading, setIsLoading] = useState(() => !hasScreenState('payments.list'));
   const [error, setError] = useState('');
-  const [segment, setSegment] = useState<Segment>('upcoming');
-  const [query, setQuery] = useState('');
-  const [proofs, setProofs] = useState<PendingProof[]>([]);
+  const [segment, setSegment] = useScreenState<Segment>('payments.segment', 'upcoming');
+  const [query, setQuery] = useScreenState('payments.query', '');
+  const [proofs, setProofs] = useScreenState<PendingProof[]>('payments.proofs', []);
   const [reviewTarget, setReviewTarget] = useState<PendingProof | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [payTarget, setPayTarget] = useState<RentPayment | null>(null);
@@ -70,8 +73,9 @@ export default function PaymentsPage() {
   );
 
   useEffect(() => {
-    loadPayments();
+    loadPayments({ silent: hasScreenState('payments.list') });
   }, [loadPayments]);
+  usePullToRefresh(() => loadPayments({ silent: true }));
 
   const handleShareReceipt = async (payment: RentPayment) => {
     if (!token) return;

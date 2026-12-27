@@ -3,6 +3,9 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
+import { useScreenState } from '@/hooks/useScreenState';
+import { hasScreenState } from '@/lib/screenState';
 import {
   dashboardApi,
   DashboardStats,
@@ -61,16 +64,16 @@ function SectionTitle({ title, href, linkLabel }: { title: string; href?: string
 
 function AdminDashboard() {
   const { token, user } = useAuth();
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [paymentStats, setPaymentStats] = useState<PaymentStats | null>(null);
-  const [renewalAlerts, setRenewalAlerts] = useState<ContractRenewalAlert[]>([]);
-  const [payments, setPayments] = useState<RentPayment[]>([]);
-  const [activeContracts, setActiveContracts] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
+  const [stats, setStats] = useScreenState<DashboardStats | null>('home.stats', null);
+  const [paymentStats, setPaymentStats] = useScreenState<PaymentStats | null>('home.paymentStats', null);
+  const [renewalAlerts, setRenewalAlerts] = useScreenState<ContractRenewalAlert[]>('home.renewalAlerts', []);
+  const [payments, setPayments] = useScreenState<RentPayment[]>('home.payments', []);
+  const [activeContracts, setActiveContracts] = useScreenState('home.activeContracts', 0);
+  const [isLoading, setIsLoading] = useState(() => !hasScreenState('home.stats'));
 
-  useEffect(() => {
+  const load = async () => {
     if (!token) return;
-    Promise.all([
+    await Promise.all([
       dashboardApi.stats(token),
       dashboardApi.paymentStats(token),
       contractsApi.getRenewalAlerts(token),
@@ -83,9 +86,16 @@ function AdminDashboard() {
         setRenewalAlerts(alerts);
         setPayments(pays);
         setActiveContracts(contracts.filter((c) => c.status === 'ACTIVE').length);
-      })
+      });
+  };
+
+  useEffect(() => {
+    load()
+      .catch(() => {})
       .finally(() => setIsLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+  usePullToRefresh(load);
 
   // Próximos cobros: los pendientes más cercanos (vencidos primero) + lo pagado más reciente.
   const upcoming = payments
@@ -189,22 +199,29 @@ function AdminDashboard() {
 function TenantDashboard() {
   const { token, user } = useAuth();
   const { showToast } = useToast();
-  const [tenant, setTenant] = useState<MyTenant | null | undefined>(undefined);
-  const [payments, setPayments] = useState<RentPayment[]>([]);
-  const [contract, setContract] = useState<Contract | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [tenant, setTenant] = useScreenState<MyTenant | null | undefined>('me.tenant', undefined);
+  const [payments, setPayments] = useScreenState<RentPayment[]>('me.payments', []);
+  const [contract, setContract] = useScreenState<Contract | null>('me.contract', null);
+  const [isLoading, setIsLoading] = useState(() => !hasScreenState('me.contract'));
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
-  useEffect(() => {
+  const load = async () => {
     if (!token) return;
-    Promise.all([meApi.getTenant(token), meApi.getPayments(token), meApi.getContracts(token)])
+    await Promise.all([meApi.getTenant(token), meApi.getPayments(token), meApi.getContracts(token)])
       .then(([t, p, c]) => {
         setTenant(t);
         setPayments(p);
         setContract(c.find((x) => x.status === 'ACTIVE') ?? null);
-      })
+      });
+  };
+
+  useEffect(() => {
+    load()
+      .catch(() => {})
       .finally(() => setIsLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+  usePullToRefresh(load);
 
   const handleDownloadReceipt = async (id: string) => {
     if (!token) return;

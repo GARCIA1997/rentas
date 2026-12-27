@@ -4,6 +4,9 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
+import { useScreenState } from '@/hooks/useScreenState';
+import { hasScreenState } from '@/lib/screenState';
 import { tenantsApi, Tenant } from '@/lib/api';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { EmptyState, FilterChips, ListSkeleton, SearchField } from '@/components/ios/Controls';
@@ -21,24 +24,30 @@ const waLink = (phone: string) => `https://wa.me/52${phone.replace(/\D/g, '').sl
 
 export default function TenantsPage() {
   const { token } = useAuth();
-  const [tenants, setTenants] = useState<Tenant[]>([]);
-  const [archived, setArchived] = useState<Tenant[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [tenants, setTenants] = useScreenState<Tenant[]>('tenants.list', []);
+  const [archived, setArchived] = useScreenState<Tenant[]>('tenants.archived', []);
+  const [isLoading, setIsLoading] = useState(() => !hasScreenState('tenants.list'));
   const [error, setError] = useState('');
-  const [filter, setFilter] = useState<Filter>('ALL');
-  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useScreenState<Filter>('tenants.filter', 'ALL');
+  const [query, setQuery] = useScreenState('tenants.query', '');
 
-  useEffect(() => {
+  const load = async () => {
     if (!token) return;
-    setIsLoading(true);
-    Promise.all([tenantsApi.list(token), tenantsApi.listArchived(token)])
+    await Promise.all([tenantsApi.list(token), tenantsApi.listArchived(token)])
       .then(([current, old]) => {
+        setError('');
         setTenants(current);
         setArchived(old);
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Error al cargar inquilinos'))
       .finally(() => setIsLoading(false));
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+  usePullToRefresh(load);
 
   const withContract = tenants.filter((t) => (t.contracts?.length ?? 0) > 0);
   const noPortal = tenants.filter((t) => !t.userId);

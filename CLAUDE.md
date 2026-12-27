@@ -84,7 +84,7 @@ rentas/
 │   │   │                            #   los reportes de mantenimiento de arriba, mismo
 │   │   │                            #   nombre por coincidencia de dominio
 │   │   ├── login/, register/, reset-password/  # fuera del route group, sin AppShell
-│   │   └── globals.css              # design tokens claro/oscuro + vidrio de las barras (ver Colorimetría)
+│   │   └── globals.css              # design tokens claro/oscuro + materiales (ver Colorimetría)
 │   ├── components/                  # AppShell, Modal, TenantFormModal, ToastProvider, icons…
 │   │   ├── ios/                     # barra, campos y controles (ver Colorimetría)
 │   │   └── ReportConversation.tsx   # chat compartido tenant/admin (ver Reportes de mantenimiento)
@@ -829,8 +829,10 @@ Los campos del contrato viven en `components/contracts/`: los comparten el asist
 - `MoneyField` es de texto, no `number`, para mostrar y pegar montos con comas.
 - **Los campos miden 17px a propósito**: con menos de 16px iOS hace zoom al enfocar. No volver a
   `maximumScale: 1`, que lo tapaba quitándole el zoom al usuario.
-- **`backdrop-filter` en un contenedor atrapa a sus hijos `fixed`.** Por eso el vidrio de
-  `.nav-bar` va en `::before` y las hojas se montan con un portal en `body`.
+- **La barra de navegación es sólida, del color del fondo** (decisión de Alejandro): translúcida, el
+  contenido se transparentaba bajo el título como un degradado.
+- **`backdrop-filter` en un contenedor atrapa a sus hijos `fixed`.** Por eso las hojas se montan con
+  un portal en `body`.
 
 ### Navegación
 
@@ -838,7 +840,17 @@ Los campos del contrato viven en `components/contracts/`: los comparten el asist
   Pagos, inquilino Inicio/Mi renta/Ajustes. Cinco es el máximo de iOS, por eso Ajustes del
   administrador se abre desde el avatar. Tocar la pestaña activa sube al inicio. En `≥ sm` hay
   sidebar.
-- Las pantallas de tarea (altas, renovación, chat) ocultan la tab bar.
+- **La tab bar sólo aparece en la raíz de cada pestaña** (`isTabRoot`): perfiles, detalles, altas,
+  chat y las pantallas de Ajustes van sin ella y se sale con Volver. Es una lista de lo permitido:
+  una pantalla nueva no tiene que registrarse. Una barra fija al pie lleva `data-bottom-bar`, que
+  quita el margen inferior del contenido.
+- **Al volver, la pantalla sigue como estaba.** Las listas usan `useScreenState` (datos, búsqueda y
+  filtro en memoria; se borra al entrar o salir de la cuenta) y se actualizan por detrás; `AppShell`
+  recupera el scroll. La sección abierta de un detalle va en la URL con `useTabParam`.
+- Abrir y volver con el botón se animan; el gesto de atrás no, porque iOS ya pone la suya.
+- **Deslizar hacia abajo actualiza** (`usePullToRefresh(cargar)`), porque la app instalada no tiene cómo
+  recargar. Va en pantallas que muestran datos, nunca en formularios. `cargar` no debe pintar el
+  esqueleto; el gesto sólo avisa del error si la promesa rechaza.
 - **Regresar hace pop, no push.** Usar `useAppNavigation()`: `goBack(padre)` para volver y
   `finishTo(href)` al terminar una tarea, para que el gesto de atrás no regrese al formulario ya
   enviado. Nunca `router.push` para volver. `lib/navigationStack.ts` lleva la cuenta.

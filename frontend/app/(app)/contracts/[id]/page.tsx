@@ -7,10 +7,11 @@ import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { Modal } from '@/components/Modal';
 import { ContractEditModal } from '@/components/contracts/ContractEditModal';
 import { LegalWarnings } from '@/components/contracts/LegalWarnings';
-import { ChoiceRow, Form, FormSection, SwitchField, TextAreaField, ValueRow, useFormId } from '@/components/ios/Form';
+import { ChoiceRow, Form, FormError, FormSection, SwitchField, TextAreaField, ValueRow, useFormId } from '@/components/ios/Form';
 import { ListSkeleton } from '@/components/ios/Controls';
 import { btnDestructive, btnNeutral, btnPrimary } from '@/components/ios/buttons';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useToast } from '@/components/ToastProvider';
 import { useConfirm } from '@/components/ConfirmProvider';
 import {
@@ -208,18 +209,22 @@ export default function ContractDetailPage() {
     }
   };
 
-  useEffect(() => {
+  const loadPayments = async () => {
     if (!token || !contractId) return;
-    rentPaymentsApi
-      .list(token)
-      .then((all) => setPayments(all.filter((p) => p.contractId === contractId)))
-      .catch(() => setPayments([]));
+    const all = await rentPaymentsApi.list(token);
+    setPayments(all.filter((p) => p.contractId === contractId));
+  };
+
+  useEffect(() => {
+    loadPayments().catch(() => setPayments([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, contractId, contract?.signedAt]);
 
   useEffect(() => {
     loadContract();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, contractId]);
+  usePullToRefresh(() => Promise.all([loadContract({ silent: true }), loadPayments()]));
 
   const handleGeneratePdf = async () => {
     if (!token) return;
@@ -301,7 +306,7 @@ export default function ContractDetailPage() {
       <ProtectedRoute requiredRole="ADMIN">
         <NavigationBar title="Contrato" backHref="/contracts" />
         <div className="px-4 pt-4 max-w-md mx-auto">
-          <div className="bg-danger/10 border border-danger/30 rounded-lg p-3.5 text-xs text-danger">{error || 'No se pudo cargar el contrato'}</div>
+          <FormError>{error || 'No se pudo cargar el contrato'}</FormError>
         </div>
       </ProtectedRoute>
     );

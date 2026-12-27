@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { canGoBack, markReplace } from '@/lib/navigationStack';
+import { canGoBack, markPop, markReplace } from '@/lib/navigationStack';
 
 export function useAppNavigation() {
   const router = useRouter();
@@ -9,6 +9,7 @@ export function useAppNavigation() {
   const goBack = useCallback(
     (fallbackHref: string) => {
       if (canGoBack()) {
+        markPop();
         router.back();
         return;
       }

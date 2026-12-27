@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { dashboardApi, expensesApi, Expense, getPaymentLabel, MonthlyIncome, rentPaymentsApi, RentPayment } from '@/lib/api';
 import { formatDate, todayIso } from '@/lib/formatDate';
 import { formatMoney as money } from '@/lib/formatMoney';
@@ -27,17 +28,23 @@ export default function ReportsPage() {
     type: 'all' as string,
   });
 
-  useEffect(() => {
+  const load = async () => {
     if (!token) return;
-    setIsLoading(true);
-    Promise.all([rentPaymentsApi.list(token), expensesApi.list({ from: `${todayIso().slice(0, 4)}-01-01` }, token), dashboardApi.income(token)])
+    await Promise.all([rentPaymentsApi.list(token), expensesApi.list({ from: `${todayIso().slice(0, 4)}-01-01` }, token), dashboardApi.income(token)])
       .then(([paymentList, expenseList, monthlyIncome]) => {
         setPayments(paymentList);
         setExpenses(expenseList);
         setIncome(monthlyIncome);
-      })
+      });
+  };
+
+  useEffect(() => {
+    load()
+      .catch(() => {})
       .finally(() => setIsLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+  usePullToRefresh(load);
 
   useEffect(() => {
     let result = payments;
