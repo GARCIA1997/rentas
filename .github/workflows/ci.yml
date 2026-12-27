@@ -150,6 +150,22 @@ jobs:
           NEXT_PUBLIC_API_URL: http://localhost:4000
         run: npm run build
 
+  # Un respaldo que nunca se restauró no es un respaldo: aquí se hace el ciclo completo con
+  # el compose de producción, una llave desechable y un destino local.
+  backup:
+    name: Respaldo y restauración
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_PROJECT_NAME: ksared_backup_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Construir imágenes
+        run: docker compose -f docker-compose.prod.yml --env-file .env.example build backup restore
+
+      - name: Respaldar, simular y restaurar
+        run: backup/test.sh
+
   docker:
     name: Imágenes Docker
     runs-on: ubuntu-latest

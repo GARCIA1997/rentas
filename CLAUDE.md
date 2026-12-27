@@ -100,6 +100,8 @@ rentas/
 │   │   └── usePushNotifications.ts  # registra el service worker, suscribe/desuscribe Web Push
 │   └── public/sw.js                 # service worker: push + notificationclick (deep-link)
 │
+├── backup/                           # respaldo cifrado fuera del VPS (ver Respaldos)
+│
 ├── docker-compose.yml                # dev: bind mounts + hot reload en los tres servicios
 ├── docker-compose.prod.yml           # prod: build real, sin bind mounts, puertos en 127.0.0.1
 ├── .github/workflows/
@@ -843,14 +845,16 @@ Los campos del contrato viven en `components/contracts/`: los comparten el asist
 
 ## CI/CD
 
-**`ci.yml`** (en cada push/PR a `main`): tres jobs.
+**`ci.yml`** (en cada push/PR a `main`): cuatro jobs.
 1. `backend` — lint, unit tests contra `node --test "src/**/*.test.js"` (falla si corren menos
    de 20 pruebas — guarda contra que el glob se rompa y el job pase en falso verde, ya pasó una
    vez), `prisma migrate deploy` contra Postgres real del job, `prisma migrate diff` para
    detectar schema sin migración (usa una base **desechable aparte** para el shadow — nunca la
    de desarrollo, ver nota abajo), seed, smoke test end-to-end, auditoría de plantillas.
 2. `frontend` — lint, `tsc --noEmit`, build de Next.
-3. `docker` — construye ambas imágenes (sin publicar) para validar que los Dockerfile siguen
+3. `backup` — respaldo, simulacro y restauración reales con `docker-compose.prod.yml`
+   (`backup/test.sh`).
+4. `docker` — construye ambas imágenes (sin publicar) para validar que los Dockerfile siguen
    funcionando.
 
 **`deploy.yml`** (dispara cuando `ci.yml` termina en éxito sobre `main`, o manual vía
@@ -917,6 +921,87 @@ docker compose -f docker-compose.prod.yml --env-file .env up -d
 **Login del admin en producción**: el teléfono sembrado (`SEED_ADMIN_PHONE` en el `.env` del VPS)
 quedó como *placeholder* al desplegar por primera vez — cambiarlo antes de operar con datos
 reales de inquilinos.
+
+## Respaldos
+
+El servicio `backup` de `docker-compose.prod.yml` respalda la base y `uploads/` (fotos del INE y
+contratos) el **día primero de cada mes** después de las 3 am, hora de México. La frecuencia
+mensual la eligió Alejandro sabiendo que se pueden perder hasta 31 días de pagos; se cambia con
+`BACKUP_FREQUENCY` (`weekly`, `daily`), sin tocar código. Va apagado hasta poner
+`COMPOSE_PROFILES=backup` en el `.env` del VPS.
+
+- **Cifrado con llave pública (`age`).** El VPS sólo conoce la pública (`BACKUP_AGE_RECIPIENT`):
+  quien entre al servidor o al destino no puede leer respaldos anteriores. La privada la guarda
+  el dueño fuera del VPS, en dos lugares. **Si se pierde, los respaldos no se pueden abrir.**
+- **El destino es la única fuente de verdad**, no hay estado local. Cada hora se pregunta si ya
+  existe un respaldo completo de este mes; si el VPS estaba apagado el día primero o falló la
+  subida, se reintenta. Por lo mismo, al encenderlo hace el primero sin esperar al día primero.
+- `SHA256SUMS` se sube al final: una carpeta sin ese archivo es una subida incompleta y se ignora.
+- Se conservan 12 (`BACKUP_KEEP`). Los datos de un inquilino borrado siguen en las copias hasta
+  que éstas caducan.
+- **No incluye** el `.env` del VPS (guardarlo aparte, en un gestor de contraseñas).
+- Si falla, lo dice `docker logs ksared_backup`. Para que alguien se entere, poner en
+  `BACKUP_PING_URL` un monitor tipo healthchecks.io: avisa también si el VPS entero murió.
+
+### Encenderlo (destino: Google Drive)
+
+Destino elegido por Alejandro. El permiso `drive.file` limita al VPS a los archivos que creó
+`rclone`: no puede ver ni tocar el resto del Drive.
+
+1. En [Google Cloud Console](https://console.cloud.google.com/): crear un proyecto, activar la
+   *Google Drive API*, configurar la pantalla de consentimiento (tipo *Externo*, sólo el permiso
+   `drive.file`) y crear un cliente OAuth de tipo *App de escritorio*. Hace falta uno propio:
+   el que `rclone` comparte entre todos sus usuarios está por retirarse.
+2. **Publicar la app** (estado *En producción*). En estado *Prueba*, Google vence el acceso a los
+   7 días y el respaldo del mes siguiente fallaría. Si el botón sale gris, pide antes la página
+   de inicio y la de privacidad. No requiere verificación para uso personal.
+3. En la computadora del dueño:
+
+```bash
+brew install age rclone
+age-keygen -o ~/ksared-respaldos.key    # imprime la llave pública (age1...) y guarda la privada
+
+# Abre el navegador para autorizar
+rclone config create copias drive scope=drive.file client_id=<id> client_secret=<secreto>
+
+# Pasa el acceso al VPS sin dejarlo en el repo ni en el .env
+R="cd ksared && docker compose -f docker-compose.prod.yml --env-file .env"
+ssh deploy@<vps> "$R build backup restore"
+rclone config show copias | ssh deploy@<vps> \
+  "$R run --rm -T backup sh -c 'umask 077; cat > /config/rclone/rclone.conf'"
+```
+
+4. En el `.env` del VPS: `BACKUP_AGE_RECIPIENT=age1...`, `BACKUP_DESTINATION=copias:ksared-respaldos`
+   y `COMPOSE_PROFILES=backup`. Después, en `~/ksared`:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env up -d backup
+docker logs -f ksared_backup            # debe terminar en "Respaldo completo"
+```
+
+Los respaldos viejos que se borran pasan a la papelera de Drive, no desaparecen al instante.
+Si cambia la contraseña de Google o se revoca el acceso, hay que repetir el `rclone config` y
+volver a pasarlo. Para usar otro destino basta otro remoto de `rclone`.
+
+### Restaurar
+
+La llave privada viaja por stdin, así que nunca se guarda en el servidor. Sin `--apply` es un
+simulacro: restaura en una base temporal, cuenta registros y la borra. Conviene correrlo tras
+encender el servicio y un par de veces al año.
+
+```bash
+R="cd ksared && docker compose -f docker-compose.prod.yml --env-file .env"
+ssh deploy@<vps> "$R run --rm -T restore latest" < ~/ksared-respaldos.key
+
+# De verdad: con la app detenida (se niega si hay conexiones abiertas)
+ssh deploy@<vps> "$R stop backend"
+ssh deploy@<vps> "$R run --rm -T restore --apply latest" < ~/ksared-respaldos.key
+ssh deploy@<vps> "$R run --rm backend npx prisma migrate deploy"
+ssh deploy@<vps> "$R up -d"
+```
+
+La base reemplazada queda como `<base>_antes_<fecha>`; borrarla con `dropdb` cuando ya no haga
+falta. En `uploads/` se sobrescriben los archivos del respaldo y no se borra ninguno.
 
 ## Cosas que ya se rompieron una vez (para no repetir)
 

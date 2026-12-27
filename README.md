@@ -53,6 +53,12 @@ npm run build
 imágenes Docker. `deploy.yml` publica a Docker Hub y despliega por SSH cuando CI pasa — se salta
 limpio si los secretos de despliegue no están configurados.
 
+## Respaldos
+
+En producción, el servicio `backup` cifra la base y los archivos subidos y los manda fuera del
+VPS el día primero de cada mes. Configuración y restauración: sección "Respaldos" de
+[CLAUDE.md](CLAUDE.md).
+
 ## Licencia
 
 Privado. Todos los derechos reservados.

@@ -142,7 +142,57 @@ services:
     networks:
       - ksared_network
 
+  # Respaldo mensual cifrado de la base y de uploads/, fuera del VPS (ver "Respaldos" en
+  # CLAUDE.md). Apagado por defecto: sólo arranca con COMPOSE_PROFILES=backup en el .env.
+  # Aquí vive únicamente la llave pública: este servidor puede crear respaldos, no leerlos.
+  backup:
+    build: &backup_build
+      context: ./backup
+    container_name: ksared_backup
+    profiles: [backup]
+    restart: unless-stopped
+    init: true
+    mem_limit: 256m
+    environment: &backup_environment
+      TZ: America/Mexico_City
+      PGHOST: postgres
+      PGUSER: ${DB_USER}
+      PGPASSWORD: ${DB_PASSWORD}
+      PGDATABASE: ${DB_NAME}
+      BACKUP_DESTINATION: ${BACKUP_DESTINATION:-}
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
+      BACKUP_FREQUENCY: ${BACKUP_FREQUENCY:-monthly}
+      BACKUP_KEEP: ${BACKUP_KEEP:-12}
+      BACKUP_PING_URL: ${BACKUP_PING_URL:-}
+    volumes:
+      - ksared_uploads:/data/uploads:ro
+      - ksared_backup_config:/config/rclone
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ksared_network
+
+  # Sólo a mano, con `docker compose run --rm -T restore ...`; nunca lo levanta un deploy.
+  # Va aparte porque es el único que necesita escribir en uploads/.
+  restore:
+    build: *backup_build
+    profiles: [restore]
+    init: true
+    entrypoint: [restore]
+    environment: *backup_environment
+    volumes:
+      - ksared_uploads:/data/uploads
+      - ksared_backup_config:/config/rclone
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ksared_network
+
 volumes:
+  # Credenciales del destino de los respaldos (rclone.conf).
+  ksared_backup_config:
   ksared_db_data:
   ksared_uploads:
   ksared_whatsapp_session:
