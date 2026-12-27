@@ -32,7 +32,6 @@
   --c-glass: rgb(255 255 255 / 0.82);
   --c-glass-edge: rgb(23 58 95 / 0.14);
   --c-glass-selected: rgb(23 58 95 / 0.09);
-  --c-bar: rgb(245 241 232 / 0.9);
   --shadow-float: 0 6px 20px rgb(23 58 95 / 0.12);
 }
 
@@ -57,7 +56,6 @@
   --c-glass-edge: rgb(255 255 255 / 0.14);
   /* En oscuro la pestaña activa se oscurece en vez de aclararse (cambio de iOS 27). */
   --c-glass-selected: rgb(0 0 0 / 0.38);
-  --c-bar: rgb(10 15 22 / 0.9);
   --shadow-float: 0 6px 20px rgb(0 0 0 / 0.4);
 }
 
@@ -202,23 +200,14 @@ body {
     backdrop-filter: blur(20px) saturate(1.6);
   }
 
-  /* Borde de scroll "hard" de iOS 27: barra casi opaca con línea inferior, en lugar del
-     degradado de iOS 26. Va en un ::before porque un backdrop-filter en la barra misma
-     convertiría a la barra en el contenedor de cualquier hijo position:fixed. */
-  .nav-bar::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background-color: var(--c-bar);
-    -webkit-backdrop-filter: blur(20px) saturate(1.6);
-    backdrop-filter: blur(20px) saturate(1.6);
-    border-bottom: 0.5px solid var(--c-glass-edge);
-    opacity: 0;
-    transition: opacity 0.18s ease;
+  /* Barra sólida del color del fondo; al hacer scroll sólo aparece la línea inferior. Con
+     material translúcido el contenido se transparentaba bajo el título como un degradado sucio. */
+  .nav-bar {
+    background-color: var(--c-canvas);
+    border-bottom: 0.5px solid transparent;
   }
-  .nav-bar[data-scrolled="true"]::before {
-    opacity: 1;
+  .nav-bar[data-scrolled="true"] {
+    border-bottom-color: var(--c-glass-edge);
   }
 
   /* Los controles nativos de fecha traen su propio ancho mínimo en iOS y se salen de la fila. */
@@ -237,6 +226,16 @@ body {
   input[type="number"] {
     appearance: textfield;
   }
+}
+
+/* Mantener presionado un botón o una fila no debe abrir la vista previa de enlaces de Safari ni
+   seleccionar su texto. Un teléfono sí se deja, para poder copiarlo. */
+button,
+a:not([href^="tel:"]) {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
 }
 
 /* Con el teclado abierto la tab bar estorba (en Android sube encima del teclado). */
@@ -305,10 +304,8 @@ body {
 @media (prefers-reduced-transparency: reduce) {
   :root {
     --c-glass: #ffffff;
-    --c-bar: #f5f1e8;
-  }
+    }
   .dark {
     --c-glass: #222b37;
-    --c-bar: #0a0f16;
-  }
+    }
 }

@@ -114,7 +114,7 @@ export function ReportConversation({
         </div>
       </div>
 
-      <footer className="shrink-0 px-3 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)]">
+      <footer data-bottom-bar className="shrink-0 px-3 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)]">
         {isClosed ? (
           <p className="mx-auto max-w-2xl rounded-xl bg-fill px-4 py-3 text-center text-[15px] leading-5 text-muted">
             Conversación cerrada.{' '}

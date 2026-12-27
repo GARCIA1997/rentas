@@ -2,6 +2,7 @@
 
 import React, { createContext, useState, useEffect, ReactNode } from 'react';
 import * as api from './api';
+import { clearScreenState } from './screenState';
 
 export interface User {
   id: string;
@@ -47,6 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // redirects to /login.
   useEffect(() => {
     const handleExpired = () => {
+      clearScreenState();
       setToken(null);
       setUser(null);
     };
@@ -55,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const startSession = ({ accessToken, user: nextUser }: api.AuthResult) => {
+    clearScreenState();
     localStorage.setItem('accessToken', accessToken);
     localStorage.setItem('user', JSON.stringify(nextUser));
     setToken(accessToken);
@@ -67,6 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     startSession(await api.acceptInvite(inviteToken, payload));
 
   const logout = () => {
+    clearScreenState();
     localStorage.removeItem('accessToken');
     localStorage.removeItem('user');
     setToken(null);

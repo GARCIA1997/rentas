@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { useAuth } from '@/hooks/useAuth';
+import { useScreenState } from '@/hooks/useScreenState';
+import { hasScreenState } from '@/lib/screenState';
 import { contractsApi, Contract, ContractRenewalAlert } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
@@ -24,16 +26,15 @@ const badge: Record<Contract['status'], { label: string; cls: string }> = {
 
 export default function ContractsPage() {
   const { token } = useAuth();
-  const [contracts, setContracts] = useState<Contract[]>([]);
-  const [renewalAlerts, setRenewalAlerts] = useState<ContractRenewalAlert[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [contracts, setContracts] = useScreenState<Contract[]>('contracts.list', []);
+  const [renewalAlerts, setRenewalAlerts] = useScreenState<ContractRenewalAlert[]>('contracts.renewalAlerts', []);
+  const [isLoading, setIsLoading] = useState(() => !hasScreenState('contracts.list'));
   const [error, setError] = useState('');
-  const [filter, setFilter] = useState<Filter>('ALL');
-  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useScreenState<Filter>('contracts.filter', 'ALL');
+  const [query, setQuery] = useScreenState('contracts.query', '');
 
   useEffect(() => {
     if (!token) return;
-    setIsLoading(true);
     Promise.all([contractsApi.list(token), contractsApi.getRenewalAlerts(token)])
       .then(([c, a]) => {
         setContracts(c);

@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/hooks/useAuth';
+import { useScreenState } from '@/hooks/useScreenState';
+import { hasScreenState } from '@/lib/screenState';
 import {
   dashboardApi,
   DashboardStats,
@@ -61,12 +63,12 @@ function SectionTitle({ title, href, linkLabel }: { title: string; href?: string
 
 function AdminDashboard() {
   const { token, user } = useAuth();
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [paymentStats, setPaymentStats] = useState<PaymentStats | null>(null);
-  const [renewalAlerts, setRenewalAlerts] = useState<ContractRenewalAlert[]>([]);
-  const [payments, setPayments] = useState<RentPayment[]>([]);
-  const [activeContracts, setActiveContracts] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
+  const [stats, setStats] = useScreenState<DashboardStats | null>('home.stats', null);
+  const [paymentStats, setPaymentStats] = useScreenState<PaymentStats | null>('home.paymentStats', null);
+  const [renewalAlerts, setRenewalAlerts] = useScreenState<ContractRenewalAlert[]>('home.renewalAlerts', []);
+  const [payments, setPayments] = useScreenState<RentPayment[]>('home.payments', []);
+  const [activeContracts, setActiveContracts] = useScreenState('home.activeContracts', 0);
+  const [isLoading, setIsLoading] = useState(() => !hasScreenState('home.stats'));
 
   useEffect(() => {
     if (!token) return;
@@ -189,10 +191,10 @@ function AdminDashboard() {
 function TenantDashboard() {
   const { token, user } = useAuth();
   const { showToast } = useToast();
-  const [tenant, setTenant] = useState<MyTenant | null | undefined>(undefined);
-  const [payments, setPayments] = useState<RentPayment[]>([]);
-  const [contract, setContract] = useState<Contract | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [tenant, setTenant] = useScreenState<MyTenant | null | undefined>('me.tenant', undefined);
+  const [payments, setPayments] = useScreenState<RentPayment[]>('me.payments', []);
+  const [contract, setContract] = useScreenState<Contract | null>('me.contract', null);
+  const [isLoading, setIsLoading] = useState(() => !hasScreenState('me.contract'));
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   useEffect(() => {

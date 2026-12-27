@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { useAuth } from '@/hooks/useAuth';
+import { useScreenState } from '@/hooks/useScreenState';
+import { hasScreenState } from '@/lib/screenState';
 import { tenantsApi, Tenant } from '@/lib/api';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { EmptyState, FilterChips, ListSkeleton, SearchField } from '@/components/ios/Controls';
@@ -21,16 +23,15 @@ const waLink = (phone: string) => `https://wa.me/52${phone.replace(/\D/g, '').sl
 
 export default function TenantsPage() {
   const { token } = useAuth();
-  const [tenants, setTenants] = useState<Tenant[]>([]);
-  const [archived, setArchived] = useState<Tenant[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [tenants, setTenants] = useScreenState<Tenant[]>('tenants.list', []);
+  const [archived, setArchived] = useScreenState<Tenant[]>('tenants.archived', []);
+  const [isLoading, setIsLoading] = useState(() => !hasScreenState('tenants.list'));
   const [error, setError] = useState('');
-  const [filter, setFilter] = useState<Filter>('ALL');
-  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useScreenState<Filter>('tenants.filter', 'ALL');
+  const [query, setQuery] = useScreenState('tenants.query', '');
 
   useEffect(() => {
     if (!token) return;
-    setIsLoading(true);
     Promise.all([tenantsApi.list(token), tenantsApi.listArchived(token)])
       .then(([current, old]) => {
         setTenants(current);

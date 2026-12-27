@@ -7,6 +7,7 @@ import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { ExpenseFormModal } from '@/components/ExpenseFormModal';
 import { PropertyFormModal } from '@/components/PropertyFormModal';
 import { useAuth } from '@/hooks/useAuth';
+import { useTabParam } from '@/hooks/useTabParam';
 import {
   propertiesApi,
   PropertyDetail,
@@ -28,7 +29,6 @@ import { ListSkeleton, SegmentedControl } from '@/components/ios/Controls';
 import { FormSection, ListRow } from '@/components/ios/Form';
 import { btnDestructive, btnNeutral } from '@/components/ios/buttons';
 
-type Tab = 'resumen' | 'contratos' | 'pagos' | 'gastos';
 const initials = (name: string) =>
   name
     .split(/\s+/)
@@ -51,6 +51,8 @@ const contractBadge: Record<Contract['status'], string> = {
   CANCELLED: 'bg-danger/10 text-danger',
 };
 
+const SECTIONS = ['resumen', 'contratos', 'pagos', 'gastos'] as const;
+
 export default function PropertyDetailPage() {
   const { token } = useAuth();
   const params = useParams();
@@ -67,7 +69,7 @@ export default function PropertyDetailPage() {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
-  const [tab, setTab] = useState<Tab>('resumen');
+  const [tab, setTab] = useTabParam(SECTIONS, 'resumen');
 
   const loadProperty = (options?: { silent?: boolean }) => {
     if (!token || !id) return;

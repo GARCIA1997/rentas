@@ -102,7 +102,7 @@ export function NavigationBar({
 
   return (
     <>
-      <header data-scrolled={isScrolled} className="nav-bar sticky top-0 z-40 isolate w-full pt-[env(safe-area-inset-top)]">
+      <header data-scrolled={isScrolled} className="nav-bar sticky top-0 z-40 w-full pt-[env(safe-area-inset-top)]">
         <div className="max-w-5xl mx-auto grid grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-2 px-4 h-14">
           <div className="flex items-center">
             {hasBack && (

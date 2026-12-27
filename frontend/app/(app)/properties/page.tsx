@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { PropertyFormModal } from '@/components/PropertyFormModal';
 import { useAuth } from '@/hooks/useAuth';
+import { useScreenState } from '@/hooks/useScreenState';
+import { hasScreenState } from '@/lib/screenState';
 import { propertiesApi, Property } from '@/lib/api';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { EmptyState, FilterChips, ListSkeleton, SearchField } from '@/components/ios/Controls';
@@ -21,17 +23,16 @@ const STATUS: Record<Property['status'], { label: string; dot: string; text: str
 
 export default function PropertiesPage() {
   const { token } = useAuth();
-  const [properties, setProperties] = useState<Property[]>([]);
-  const [archived, setArchived] = useState<Property[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [properties, setProperties] = useScreenState<Property[]>('properties.list', []);
+  const [archived, setArchived] = useScreenState<Property[]>('properties.archived', []);
+  const [isLoading, setIsLoading] = useState(() => !hasScreenState('properties.list'));
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [error, setError] = useState('');
-  const [filter, setFilter] = useState<Filter>('ALL');
-  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useScreenState<Filter>('properties.filter', 'ALL');
+  const [query, setQuery] = useScreenState('properties.query', '');
 
   const loadProperties = async () => {
     if (!token) return;
-    setIsLoading(true);
     try {
       const [current, old] = await Promise.all([propertiesApi.list(token), propertiesApi.listArchived(token)]);
       setProperties(current);

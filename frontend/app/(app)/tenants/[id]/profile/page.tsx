@@ -9,6 +9,7 @@ import { TenantAccessSection } from '@/components/TenantAccessSection';
 import { PayPaymentModal } from '@/components/PayPaymentModal';
 import { PaymentDetailModal } from '@/components/PaymentDetailModal';
 import { useAuth } from '@/hooks/useAuth';
+import { useTabParam } from '@/hooks/useTabParam';
 import {
   tenantsApi,
   contractsApi,
@@ -32,7 +33,7 @@ import { useConfirm } from '@/components/ConfirmProvider';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { useAppNavigation } from '@/hooks/useAppNavigation';
 import { ListSkeleton, SegmentedControl } from '@/components/ios/Controls';
-import { FormSection, SwitchField } from '@/components/ios/Form';
+import { FormError, FormSection, SwitchField } from '@/components/ios/Form';
 import { btnCompact, btnCompactPrimary, btnDestructive, btnNeutral } from '@/components/ios/buttons';
 
 const contractStatusLabels: Record<Contract['status'], string> = {
@@ -42,6 +43,8 @@ const contractStatusLabels: Record<Contract['status'], string> = {
   AUTO_RENEWAL_PENDING: 'Renovación pendiente',
   CANCELLED: 'Cancelado',
 };
+
+const SECTIONS = ['resumen', 'pagos', 'contratos', 'reportes'] as const;
 
 export default function TenantProfilePage() {
   const { token } = useAuth();
@@ -59,7 +62,7 @@ export default function TenantProfilePage() {
   const [error, setError] = useState('');
   const [inePhotos, setInePhotos] = useState<{ front?: string; back?: string }>({});
 
-  const [tab, setTab] = useState<'resumen' | 'pagos' | 'contratos' | 'reportes'>('resumen');
+  const [tab, setTab] = useTabParam(SECTIONS, 'resumen');
   const [segment, setSegment] = useState<'pending' | 'paid' | 'scheduled'>('pending');
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -245,7 +248,7 @@ export default function TenantProfilePage() {
       <ProtectedRoute requiredRole="ADMIN">
         <NavigationBar title="Inquilino" backHref="/tenants" />
         <div className="p-4">
-          <div className="bg-danger/10 border border-danger/30 rounded-lg p-3 text-xs text-danger">{error || 'No se pudo cargar el inquilino'}</div>
+          <FormError>{error || 'No se pudo cargar el inquilino'}</FormError>
         </div>
       </ProtectedRoute>
     );
@@ -301,7 +304,7 @@ export default function TenantProfilePage() {
       />
 
       <main className="w-full max-w-3xl mx-auto px-4 pt-2 flex-1 flex flex-col gap-4">
-        {error && <div className="bg-danger/10 border border-danger/30 rounded-lg p-3 text-xs text-danger">{error}</div>}
+        <FormError>{error}</FormError>
 
         {/* Ficha centrada, como en Contactos */}
         <section className="flex flex-col items-center text-center">
