@@ -332,16 +332,30 @@ export const buildReceiptHtml = (payment) => {
 </html>`;
 };
 
-let browserInstance;
+let browserPromise = null;
 
-const getBrowser = async () => {
-  if (!browserInstance) {
-    browserInstance = await puppeteer.launch({
+// Se guarda la promesa, no la instancia, para que dos PDFs simultáneos no abran dos
+// Chromium. Si se cae o no arranca se olvida, y el siguiente PDF lanza uno nuevo.
+const getBrowser = () => {
+  if (!browserPromise) {
+    const launching = puppeteer.launch({
       executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
       args: ['--no-sandbox', '--disable-setuid-sandbox'],
     });
+    const forget = () => {
+      if (browserPromise === launching) browserPromise = null;
+    };
+    browserPromise = launching;
+    launching.then((browser) => browser.once('disconnected', forget), forget);
   }
-  return browserInstance;
+  return browserPromise;
+};
+
+export const closeBrowser = async () => {
+  if (!browserPromise) return;
+  const browser = await browserPromise.catch(() => null);
+  browserPromise = null;
+  await browser?.close();
 };
 
 export const generatePdfBuffer = async (html) => {
