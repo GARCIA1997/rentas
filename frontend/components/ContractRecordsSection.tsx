@@ -19,7 +19,7 @@ const settlementDetail = (settlement: ContractRecords['settlement']) => {
 };
 
 /** Copia firmada, actas y liquidación de un contrato ya firmado. */
-export function ContractRecordsSection({ contractId }: { contractId: string }) {
+export function ContractRecordsSection({ contractId, isElectronic }: { contractId: string; isElectronic: boolean }) {
   const { token } = useAuth();
   const { showToast } = useToast();
   const router = useRouter();
@@ -75,7 +75,7 @@ export function ContractRecordsSection({ contractId }: { contractId: string }) {
         <ListRow
           icon="history_edu"
           label="Contrato con firmas"
-          detail={records.signedCopy ? `Guardado el ${formatDate(records.signedCopy.createdAt)}` : 'Sube el PDF o fotos de las hojas'}
+          detail={isElectronic ? 'Firma electrónica, con su hoja de firmas' : records.signedCopy ? `Guardado el ${formatDate(records.signedCopy.createdAt)}` : 'Sube el PDF o fotos de las hojas'}
           value={records.signedCopy ? undefined : 'Agregar'}
           trailingIcon={records.signedCopy ? 'download' : 'chevron_right'}
           disabled={isBusy}
@@ -83,7 +83,7 @@ export function ContractRecordsSection({ contractId }: { contractId: string }) {
             records.signedCopy ? run(() => contractRecordsApi.downloadSignedCopy(contractId, token)) : setIsUploadOpen(true)
           }
         />
-        {records.signedCopy && <ListRow icon="sync" iconClass="bg-neutral" label="Reemplazar copia" onClick={() => setIsUploadOpen(true)} />}
+        {records.signedCopy && !isElectronic && <ListRow icon="sync" iconClass="bg-neutral" label="Reemplazar copia" onClick={() => setIsUploadOpen(true)} />}
         {handoverRow('ENTREGA', records.delivery)}
         {handoverRow('DEVOLUCION', records.return)}
         {records.return?.closedAt && (

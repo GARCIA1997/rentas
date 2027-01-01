@@ -53,6 +53,7 @@ export const LAWS: LawSection[] = [
       'Las reglas del arrendamiento están en los artículos 2288 a 2386 Bis.',
       'El contrato dura como máximo 10 años para vivienda y 15 para comercio (art. 2288).',
       'Antes del vencimiento, el inquilino puede pedir una prórroga de hasta un año, con las condiciones y excepciones del artículo 2375. En ella la renta sube hasta 10%.',
+      'Un contrato se puede aceptar y firmar por medios electrónicos si la firma se puede atribuir a quien la hizo y el documento se puede consultar después (arts. 1702 y 1725 Bis).',
     ],
     laws: [
       {
@@ -76,4 +77,4 @@ export const LAWS: LawSection[] = [
   },
 ];
 
-export const LAWS_DATE = '2026-12-27';
+export const LAWS_DATE = '2027-01-01';

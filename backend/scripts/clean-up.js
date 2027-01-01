@@ -8,6 +8,7 @@ export const deleteTestData = async ({ propertyId, tenantIds = [], userId }) => 
     await prisma.depositSettlement.deleteMany({ where: { contract: { propertyId } } });
     await prisma.handover.deleteMany({ where: { contract: { propertyId } } });
     await prisma.signedCopy.deleteMany({ where: { contract: { propertyId } } });
+    await prisma.contractSignature.deleteMany({ where: { contract: { propertyId } } });
     await prisma.contract.deleteMany({ where: { propertyId } });
     await prisma.expense.deleteMany({ where: { propertyId } });
   }

@@ -257,6 +257,7 @@ model Contract {
   transferredTo    Contract[]         @relation("ContractTransfer")
   rentPayments     RentPayment[]
   signedCopy       SignedCopy?
+  signature        ContractSignature?
   handovers        Handover[]
   settlement       DepositSettlement?
 
@@ -392,6 +393,52 @@ model SignedCopy {
   fileName   String // Nombre dentro de uploads/signed-contracts
   uploadedBy String?
   createdAt  DateTime @default(now())
+
+  contract Contract @relation(fields: [contractId], references: [id], onDelete: Restrict)
+}
+
+// Firma electrónica simple de un contrato. Sin signedAt es una solicitud: se borra al cancelarla o
+// al firmar en papel. Con signedAt es evidencia y sólo se va con su contrato.
+model ContractSignature {
+  id         String   @id @default(cuid())
+  contractId String   @unique
+  // En claro para poder volver a compartir el enlace. Por sí solo no firma: falta el código.
+  token      String   @unique
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  // El PDF que ven y firman las dos partes, congelado al enviarlo.
+  fileName     String // Nombre dentro de uploads/contract-signatures
+  documentHash String // SHA-256 de ese archivo
+
+  landlordName      String
+  landlordSignature Json // Trazo: ver utils/signatureStrokes.js
+  landlordUserId    String // Cuenta con la que firmó
+  landlordAccount   String
+  landlordIp        String
+  landlordDevice    String
+
+  // Lo que el administrador eligió al enviar; se aplica cuando firma el inquilino.
+  includeDeposit Boolean
+  rentCredit     Decimal? @db.Decimal(12, 2)
+
+  tenantName       String
+  tenantPhone      String
+  documentOpenedAt DateTime?
+  // Lo lee el worker al enviarlo. Nunca sale en una respuesta de la API: si el administrador lo
+  // viera, podría firmar por el inquilino.
+  code             String?
+  codeSentAt       DateTime?
+  codeExpiresAt    DateTime?
+  codeAttempts     Int       @default(0)
+  codesSent        Int       @default(0)
+
+  signedAt        DateTime?
+  tenantSignature Json?
+  tenantIp        String?
+  tenantDevice    String?
+  consentText     String?   @db.Text
+  signedHash      String? // SHA-256 del PDF final, con la hoja de firmas
 
   contract Contract @relation(fields: [contractId], references: [id], onDelete: Restrict)
 }
@@ -606,6 +653,8 @@ enum WhatsAppMessageKind {
   CONTRACT_SIGNED
   CONTRACT_EXPIRING
   REPORT_UPDATE
+  SIGNATURE_REQUEST
+  SIGNATURE_CODE
   TEST
 }
 
@@ -638,13 +687,14 @@ enum WhatsAppCommand {
 // de negocio; quien envía es el worker (src/whatsappWorker.js).
 model WhatsAppMessage {
   id                String                @id @default(cuid())
-  tenantId          String? // null sólo en el mensaje de prueba
+  tenantId          String? // null en la prueba y en la copia para el administrador
   kind              WhatsAppMessageKind
   body              String                @db.Text
   // Id del pago, contrato o reporte del que habla. Sin FK: apunta a tablas distintas según kind.
   referenceId       String?
   hasDocument       Boolean               @default(false) // el PDF se genera al enviar, no se guarda aquí
-  phone             String? // sólo prueba; para inquilinos se lee el teléfono vigente al enviar
+  // Destino fijo: prueba, administrador o firma. En lo demás se lee el teléfono vigente al enviar.
+  phone             String?
   dedupeKey         String                @unique
   status            WhatsAppMessageStatus @default(QUEUED)
   attempts          Int                   @default(0)

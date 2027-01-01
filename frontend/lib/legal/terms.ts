@@ -1,6 +1,6 @@
 import type { LegalSection } from './rules';
 
-export const TERMS_DATE = '2026-12-27';
+export const TERMS_DATE = '2027-01-01';
 
 export const TERMS: LegalSection[] = [
   {
@@ -30,6 +30,14 @@ export const TERMS: LegalSection[] = [
     paragraphs: [
       'La aplicación registra pagos, pero no cobra ni guarda tarjetas. Un comprobante que subes queda en revisión hasta que el administrador lo confirma.',
       'Los montos y fechas que muestra son informativos. Si difieren del contrato firmado, vale el contrato. Avisa si encuentras un error para corregirlo.',
+    ],
+  },
+  {
+    title: 'Firma electrónica',
+    paragraphs: [
+      'Puedes firmar tu contrato desde el teléfono, con el enlace que te envía el administrador. Es opcional: siempre puedes pedir firmarlo en papel.',
+      'Tu firma se confirma con un código que llega a tu WhatsApp. No lo compartas con nadie: quien lo tenga podría firmar por ti.',
+      'Las dos partes reciben una copia con la hoja de firmas, que guarda los datos que comprueban quién firmó y qué documento.',
     ],
   },
   {

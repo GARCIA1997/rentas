@@ -5,4 +5,4 @@
  */
 export const RULES_VERSION = '2026-12-27';
 
-export const PRIVACY_DATE = '2026-12-27';
+export const PRIVACY_DATE = '2027-01-01';

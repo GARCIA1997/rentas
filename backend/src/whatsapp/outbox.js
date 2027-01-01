@@ -1,5 +1,20 @@
 import { prisma } from '../db/prisma.js';
+import { CODE_PLACEHOLDER, signatureCodeKey } from './messages.js';
 import { MAX_ATTEMPTS, retryDelayMs } from './policy.js';
+
+/** Solicitud a la que pertenece un código, sólo si sigue siendo el último y está vigente. */
+export const findLiveCode = async ({ referenceId, dedupeKey }) => {
+  const signature = await prisma.contractSignature.findUnique({ where: { id: referenceId } });
+  if (!signature?.code || signature.codeExpiresAt < new Date()) return null;
+  return signatureCodeKey(referenceId, signature.codesSent) === dedupeKey ? signature.code : null;
+};
+
+/** El texto que sale: la cola guarda los códigos tapados. Devuelve null si el código ya no sirve. */
+export const renderBody = async (message) => {
+  if (message.kind !== 'SIGNATURE_CODE') return message.body;
+  const code = await findLiveCode(message);
+  return code && message.body.replace(CODE_PLACEHOLDER, code);
+};
 
 export const SESSION_ID = 'default';
 
@@ -15,7 +30,7 @@ export const enqueue = async (messages, tx = prisma) => {
 
   const reachable = await tx.tenant.findMany({
     where: {
-      id: { in: messages.map((m) => m.tenantId) },
+      id: { in: messages.map((m) => m.tenantId).filter(Boolean) },
       whatsappOptInAt: { not: null },
       phone: { not: null },
     },
@@ -24,17 +39,18 @@ export const enqueue = async (messages, tx = prisma) => {
   const reachableIds = new Set(reachable.map((t) => t.id));
 
   const { count } = await tx.whatsAppMessage.createMany({
-    data: messages.filter((m) => reachableIds.has(m.tenantId)),
+    // Sin inquilino es una copia para un administrador: no necesita autorización.
+    data: messages.filter((m) => !m.tenantId || reachableIds.has(m.tenantId)),
     skipDuplicates: true,
   });
   return count;
 };
 
-// Toma el siguiente mensaje. Con los envíos apagados sólo salen las pruebas. El updateMany
+// Toma el siguiente mensaje, de ciertos tipos si se indican. El updateMany
 // condicionado evita entregar dos veces la misma fila si alguien más la tomó.
-export const claimNext = async ({ onlyTests = false } = {}) => {
+export const claimNext = async (kinds) => {
   const next = await prisma.whatsAppMessage.findFirst({
-    where: { status: 'QUEUED', nextAttemptAt: { lte: new Date() }, ...(onlyTests && { kind: 'TEST' }) },
+    where: { status: 'QUEUED', nextAttemptAt: { lte: new Date() }, ...(kinds && { kind: { in: kinds } }) },
     orderBy: [{ nextAttemptAt: 'asc' }, { createdAt: 'asc' }],
     include: { tenant: { select: { phone: true, whatsappOptInAt: true } } },
   });
@@ -107,7 +123,7 @@ export const countSentSince = (since) => prisma.whatsAppMessage.count({ where: {
 
 export const findSentText = async (providerMessageId) => {
   const message = await prisma.whatsAppMessage.findUnique({ where: { providerMessageId } });
-  return message && !message.hasDocument ? message.body : null;
+  return message && !message.hasDocument ? renderBody(message) : null;
 };
 
 // Quien responde BAJA deja de recibir avisos, incluidos los que ya estaban en cola.

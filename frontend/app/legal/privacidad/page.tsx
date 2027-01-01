@@ -21,6 +21,7 @@ export default function PrivacyPage() {
             'Identificación: nombre, fecha de nacimiento, CURP, clave de elector, domicilio y fotos del frente y reverso de tu INE.',
             'Contacto: teléfono y correo.',
             'Renta: contratos, incluido el firmado y escaneado, pagos, saldos, recibos y los comprobantes que subes, que pueden mostrar datos de tu cuenta bancaria.',
+            'Firma electrónica, si firmas así tu contrato: el trazo de tu firma, el teléfono que confirmaste, la fecha y hora, tu dirección IP y el tipo de dispositivo y navegador.',
             'Uso del inmueble: reportes, mensajes y fotos del estado de la vivienda y sus muebles.',
             'Tu cuenta: contraseña cifrada y, si activas las notificaciones, el identificador que asigna tu navegador.',
             'Bitácora: quién hizo cada operación delicada, como registrar un pago o cancelar un contrato, y cuándo.',
@@ -37,6 +38,7 @@ export default function PrivacyPage() {
         <List
           items={[
             'Verificar tu identidad y elaborar tu contrato.',
+            'Comprobar quién firmó el contrato y que no cambió después, si usas la firma electrónica.',
             'Registrar y cobrar la renta, y entregarte recibos.',
             'Atender reportes de mantenimiento y documentar la entrega y devolución del inmueble.',
             'Cumplir obligaciones legales y atender aclaraciones o juicios.',
@@ -52,7 +54,7 @@ export default function PrivacyPage() {
         <List
           items={[
             'El que aloja la aplicación y su base de datos.',
-            'WhatsApp, si autorizaste los avisos: recibe tu número, el mensaje y el documento adjunto.',
+            'WhatsApp, si autorizaste los avisos o pediste un código para firmar: recibe tu número, el mensaje y el documento adjunto.',
             'El servicio de notificaciones de tu navegador, si las activaste.',
           ]}
         />
@@ -68,7 +70,7 @@ export default function PrivacyPage() {
           hasta que se liquiden.
         </p>
         <p>
-          El contrato, los pagos y los recibos se conservan mientras lo exijan las obligaciones fiscales y los plazos legales para reclamar. Después se
+          El contrato con la prueba de sus firmas, los pagos y los recibos se conservan mientras lo exijan las obligaciones fiscales y los plazos legales para reclamar. Después se
           eliminan.
         </p>
       </Section>

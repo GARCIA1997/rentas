@@ -1,6 +1,6 @@
 import { legalUrl } from '../db/legalPages.js';
 import { formatMoney } from '../utils/formatMoney.js';
-import { addDays } from '../utils/mexicoDate.js';
+import { addDays, mexicoToday } from '../utils/mexicoDate.js';
 import { paymentConcept } from '../utils/paymentConcept.js';
 
 // Construye cada mensaje como un registro para la cola: texto, referencia y clave de
@@ -18,6 +18,9 @@ export const formatDay = dayFormat({ year: 'numeric' });
 
 // "martes 5 de enero": para una fecha cercana el día de la semana orienta más que el año.
 export const formatWeekday = (date) => dayFormat({ weekday: 'long' })(date).replace(',', '');
+
+// Para un instante (no un día de calendario), como el vencimiento de un enlace.
+const formatMexicoDay = (moment) => formatDay(mexicoToday(new Date(moment)));
 
 const dayKey = (date) => new Date(date).toISOString().slice(0, 10);
 
@@ -84,7 +87,7 @@ export const receiptMessage = (payment) => ({
   ),
 });
 
-export const contractSignedMessage = (contract) => ({
+export const contractSignedMessage = (contract, { isElectronic = false } = {}) => ({
   kind: 'CONTRACT_SIGNED',
   tenantId: contract.tenantId,
   referenceId: contract.id,
@@ -92,7 +95,9 @@ export const contractSignedMessage = (contract) => ({
   hasDocument: Boolean(contract.representativeId),
   dedupeKey: `CONTRACT_SIGNED:${contract.id}`,
   body: compose(
-    `${greeting(contract.tenant)}, tu contrato quedó activo.${contract.representativeId ? ' Te compartimos una copia.' : ''}`,
+    isElectronic
+      ? `${greeting(contract.tenant)}, tu contrato quedó firmado. Te compartimos tu copia con las firmas de ambas partes.`
+      : `${greeting(contract.tenant)}, tu contrato quedó activo.${contract.representativeId ? ' Te compartimos una copia.' : ''}`,
     details(contract.property.name, [
       `Inicia: ${formatDay(contract.startDate)}`,
       `Termina: ${formatDay(contract.endDate)}`,
@@ -100,6 +105,44 @@ export const contractSignedMessage = (contract) => ({
       `Día de pago: ${contract.paymentDay} de cada mes`,
     ])
   ),
+});
+
+/** La copia del arrendador, al teléfono del administrador que lo envió a firma. */
+export const contractSignedAdminMessage = (contract, phone) => ({
+  kind: 'CONTRACT_SIGNED',
+  phone,
+  referenceId: contract.id,
+  hasDocument: true,
+  dedupeKey: `CONTRACT_SIGNED:${contract.id}:admin`,
+  body: `${contract.tenant.fullName} firmó el contrato de ${contract.property.name}. Ésta es tu copia con las firmas de ambas partes.`,
+});
+
+export const signatureRequestMessage = (signature, contract, url, now = new Date()) => ({
+  kind: 'SIGNATURE_REQUEST',
+  tenantId: contract.tenantId,
+  phone: signature.tenantPhone,
+  referenceId: signature.id,
+  dedupeKey: `SIGNATURE_REQUEST:${signature.id}:${now.getTime()}`,
+  body: compose(
+    `${greeting(contract.tenant)}, tu contrato de ${contract.property.name} está listo para firmar.`,
+    `Léelo y fírmalo desde tu teléfono:\n${url}`,
+    `El enlace es personal y vence el ${formatMexicoDay(signature.expiresAt)}. Si prefieres firmar en papel, avísanos.`
+  ),
+});
+
+// El código no se guarda aquí: los administradores ven los últimos mensajes en Ajustes.
+export const CODE_PLACEHOLDER = '••••••';
+
+/** `number` distingue cada código de la misma solicitud: uno nuevo deja sin efecto al anterior. */
+export const signatureCodeKey = (id, number) => `SIGNATURE_CODE:${id}:${number}`;
+
+export const signatureCodeMessage = ({ id, tenantPhone, contract }, number) => ({
+  kind: 'SIGNATURE_CODE',
+  tenantId: contract.tenantId,
+  phone: tenantPhone,
+  referenceId: id,
+  dedupeKey: signatureCodeKey(id, number),
+  body: `Tu código para firmar el contrato de ${contract.property.name} es *${CODE_PLACEHOLDER}*. Vence en 10 minutos.\n\nEs tu firma: no lo compartas con nadie, tampoco con el administrador.`,
 });
 
 export const contractExpiringMessage = (contract, noticeDays) => ({

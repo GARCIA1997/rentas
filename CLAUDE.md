@@ -85,6 +85,7 @@ rentas/
 │   │   │                            #   los reportes de mantenimiento de arriba, mismo
 │   │   │                            #   nombre por coincidencia de dominio
 │   │   ├── login/, register/, reset-password/  # fuera del route group, sin AppShell
+│   │   ├── firmar/                  # firma electrónica del inquilino, pública (ver Firma electrónica)
 │   │   └── globals.css              # design tokens claro/oscuro + materiales (ver Colorimetría)
 │   ├── components/                  # AppShell, Modal, TenantFormModal, ToastProvider, icons…
 │   │   ├── ios/                     # barra, campos y controles (ver Colorimetría)
@@ -130,6 +131,7 @@ Comandos backend relevantes (`backend/package.json`):
 - `npm run dev` — servidor con `--watch`
 - `npm test` / `npm run test:ci` — unit tests (`node --test "src/**/*.test.js"`)
 - `npm run test:smoke` — integración contra una base ya migrada y sembrada
+- `npm run test:signature` — firma electrónica completa (ver "Firma electrónica")
 - `npm run lint` / `npm run lint:fix`
 - `npm run db:templates` — actualiza en la base sólo las plantillas de contrato
 - `npm run db:seed`, `prisma:migrate`, `prisma:studio`
@@ -253,6 +255,11 @@ POST   /contracts/:id/generate-pdf     GET /contracts/:id/pdf
 POST   /contracts/:id/mark-signed
 POST   /contracts/:id/cancel
 POST   /contracts/:id/renew
+
+GET|POST|DELETE /contracts/:id/signature              ← firma electrónica: estado, enviar y cancelar
+POST   /contracts/:id/signature/resend   GET /contracts/:id/signature/document
+GET    /signatures/:token | /signatures/:token/document     ← públicos: el token es la credencial
+POST   /signatures/:token/code           POST /signatures/:token   ← pide el código | firma con él
 
 GET    /contracts/:id/transfer           ← cambio de propiedad sin firmar: qué pasa con el anterior
 
@@ -784,10 +791,35 @@ la intercalación de Postgres depende de la imagen y no garantiza acentos ni Ñ.
   si el inquilino no debe nada. Producción usa 12 (decisión de Alejandro) y el aviso de privacidad
   anuncia ese plazo: cambiar uno obliga a cambiar el otro. Vacío no borra.
 
+## Firma electrónica
+
+Firma electrónica **simple**, aprobada por Alejandro (enero 2027). La firma en papel sigue disponible. Todo está en
+`contractSignatureService.js`; `/firmar?token=` es la página pública del inquilino.
+
+1. El administrador firma en la app por el representante y envía. Se guarda el PDF exacto y su SHA-256.
+2. El inquilino recibe el enlace (7 días), abre el contrato, lo acepta y traza su firma.
+3. La confirma con un código de 6 dígitos que llega al WhatsApp de su perfil (10 minutos, 5 intentos, 8 códigos).
+4. Se agrega la hoja de firmas (`signatureSheetPdf.js`), se activa el contrato y la copia sale a las dos partes.
+
+- **Nada cambia hasta que firma el inquilino**: no hay calendario ni propiedad ocupada. Todo ocurre después en
+  `activateContract()`, la misma función que usa la firma en papel.
+- **Un contrato pendiente de firma no se edita**; hay que cancelar el envío. Marcarlo firmado en papel lo cancela.
+- **Lo que impediría activarlo se revisa antes de enviar** (`findBlockers`), y si algo falla al final se avisa a los
+  administradores. Un contrato con testigo sólo se firma en papel.
+- El PDF firmado lleva adjunto el original intacto (`contrato-original.pdf`): es el que da la huella de la hoja.
+- La firma se guarda como trazos (`utils/signatureStrokes.js`), no como imagen. `SignaturePad.tsx` usa el mismo lienzo.
+- **El administrador no debe abrir el enlace del inquilino**: abrirlo queda como prueba de que éste leyó el contrato.
+- El código nunca llega al administrador: ni la API ni Ajustes › WhatsApp lo muestran.
+- **Sustento**: Colima, Código Civil arts. 1702 y 1725 Bis. En Michoacán no se ha confirmado, así que no se cita
+  ningún artículo y el administrador ve un aviso (`electronicSignatureBasis`). Los pagarés van en papel.
+
+`npm run test:signature` lo prueba completo contra Postgres, con PDFs reales y un WhatsApp falso.
+
 ## Expediente del contrato: copia firmada y actas
 
 - **`SignedCopy` no es `documentUrl`.** `documentUrl` es el PDF generado, sin firmas; `SignedCopy`
-  es el papel firmado y digitalizado. Las fotos de hojas se unen en un PDF con Puppeteer.
+  es el papel firmado y digitalizado, o el PDF de la firma electrónica, que no se puede reemplazar. Las
+  fotos de hojas se unen en un PDF con Puppeteer.
 - **`Handover`** es el acta de `ENTREGA` o `DEVOLUCION`, una de cada tipo por contrato. Es editable
   hasta cerrarse; el candado está en `lockOpen()`. El inquilino sólo descarga actas cerradas.
 - **Una renovación no vuelve a entregar el inmueble**: `findDelivery()` sube por
@@ -863,7 +895,8 @@ Qué se encola: recibo al liquidar un pago (`rentPaymentService`), contrato al f
 
 **Tres candados antes de que salga algo**: el contenedor sólo existe con
 `COMPOSE_PROFILES=whatsapp`; `WhatsAppSession.enabled` nace en `false`; y cada inquilino necesita
-`whatsappOptInAt`. La prueba al admin es lo único que ignora los dos últimos.
+`whatsappOptInAt`. La prueba al admin es lo único que ignora los dos últimos. El código de firma ignora sólo la
+autorización y el horario, porque lo pide el propio inquilino en ese momento.
 
 - **La idempotencia es `dedupeKey` único**, no una marca en `RentPayment`. Repetir un evento o el
   cron no duplica; mover el vencimiento o volver a registrar un pago revertido sí genera otro.

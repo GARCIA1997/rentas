@@ -28,6 +28,8 @@ const kindLabels: Record<WhatsAppMessage['kind'], string> = {
   CONTRACT_SIGNED: 'Contrato firmado',
   CONTRACT_EXPIRING: 'Fin de contrato',
   REPORT_UPDATE: 'Reporte',
+  SIGNATURE_REQUEST: 'Contrato por firmar',
+  SIGNATURE_CODE: 'Código de firma',
   TEST: 'Prueba',
 };
 
@@ -202,7 +204,7 @@ export default function WhatsAppSettingsPage() {
                 {messages.map((m) => (
                   <div key={m.id} className="flex items-center gap-3 px-4 py-3">
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[17px] leading-[22px] text-heading">{m.tenant?.fullName ?? 'Tú'}</p>
+                      <p className="truncate text-[17px] leading-[22px] text-heading">{m.tenant?.fullName ?? 'Administrador'}</p>
                       <p className="text-[15px] leading-5 text-muted">
                         {kindLabels[m.kind]} · {formatMoment(m.sentAt ?? m.createdAt)}
                       </p>

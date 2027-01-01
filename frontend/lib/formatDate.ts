@@ -6,6 +6,10 @@ export function formatDate(isoDate: string): string {
     .replace('.', '');
 }
 
+/** Día de un instante (no de una fecha de calendario) en México, como el vencimiento de un enlace. */
+export const formatMexicoDay = (moment: string) =>
+  formatDate(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(new Date(moment)));
+
 /** Día de hoy en México como YYYY-MM-DD, sin importar la zona del dispositivo. */
 export const todayIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(new Date());
 

@@ -7,6 +7,8 @@ import { isPdf, normalizePhoto, removeUpload, saveUpload, uploadPath } from './u
 const FOLDER = 'signed-contracts';
 
 export const removeSignedCopyFile = (fileName) => removeUpload(FOLDER, fileName);
+export const signedCopyFilePath = (fileName) => uploadPath(FOLDER, fileName);
+export const saveSignedCopyFile = (pdf) => saveUpload(FOLDER, pdf, 'pdf');
 
 // Las hojas fotografiadas se guardan como un solo PDF: es lo que se comparte e imprime.
 const pagesToPdf = async (buffers) => {
@@ -26,11 +28,16 @@ const pagesToPdf = async (buffers) => {
 export const saveSignedCopy = async (contractId, files, adminId) => {
   const contract = await prisma.contract.findUnique({
     where: { id: contractId },
-    select: { signedAt: true, tenant: { select: { fullName: true } }, property: { select: { name: true } } },
+    select: { signedAt: true, signature: { select: { signedAt: true } }, tenant: { select: { fullName: true } }, property: { select: { name: true } } },
   });
   if (!contract) throw { status: 404, message: 'Ese contrato ya no existe' };
   if (!contract.signedAt) {
     throw { status: 400, message: 'Marca el contrato como firmado antes de guardar la copia con firmas' };
+  }
+
+  // Reemplazarla borraría la hoja de firmas, que es la prueba de quién firmó.
+  if (contract.signature?.signedAt) {
+    throw { status: 409, message: 'Este contrato se firmó electrónicamente: su copia con firmas no se puede reemplazar' };
   }
 
   const buffers = files.map((file) => file.buffer);
@@ -38,7 +45,7 @@ export const saveSignedCopy = async (contractId, files, adminId) => {
   if (hasPdf && buffers.length > 1) {
     throw { status: 400, message: 'Envía un solo PDF, o sólo fotos de las hojas' };
   }
-  const fileName = await saveUpload(FOLDER, hasPdf ? buffers[0] : await pagesToPdf(buffers), 'pdf');
+  const fileName = await saveSignedCopyFile(hasPdf ? buffers[0] : await pagesToPdf(buffers));
 
   let previous;
   let saved;
@@ -76,7 +83,7 @@ export const saveSignedCopy = async (contractId, files, adminId) => {
 export const getSignedCopyPath = async (contractId) => {
   const copy = await prisma.signedCopy.findUnique({ where: { contractId } });
   if (!copy) throw { status: 404, message: 'Aún no hay copia firmada de este contrato' };
-  return uploadPath(FOLDER, copy.fileName);
+  return signedCopyFilePath(copy.fileName);
 };
 
 export const getMySignedCopyPath = async (userId, contractId) => {

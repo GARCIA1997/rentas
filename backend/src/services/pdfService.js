@@ -53,7 +53,24 @@ export const renderTemplate = (templateContent, variables) => {
   );
 };
 
-export const buildContractVariables = (contract, legalProfile = null) => {
+// Cierre del contrato y lo que va sobre cada línea de firma.
+const signingTexts = (isElectronic, city, date) =>
+  isElectronic
+    ? {
+        signing_text: `Leído que fue el presente contrato por ambas partes, y enteradas de su contenido, alcance y fuerza legal,
+          lo ratifican y acuerdan firmarlo por medios electrónicos en ${escapeHtml(city)}. La firma de cada parte, con su fecha y los
+          datos que la identifican, consta en la hoja de firmas que se agrega al final, ligada a este documento por su
+          huella digital (SHA-256). Cada parte recibe un ejemplar.`,
+        signature_note: '<div class="signature-note">Ver la hoja de firmas electrónicas</div>',
+      }
+    : {
+        signing_text: `Leído que fue el presente contrato por ambas partes, y enteradas de su contenido, alcance y fuerza legal,
+          lo ratifican y firman por duplicado en ${escapeHtml(city)}, a ${date}, quedando un ejemplar en
+          poder de cada una de ellas.`,
+        signature_note: '',
+      };
+
+export const buildContractVariables = (contract, legalProfile = null, { isElectronic = false } = {}) => {
   const penalty = contract.penaltyRules || {};
   const depositPolicy = contract.depositReturnPolicy || {};
   const utilities = contract.utilities || {};
@@ -89,6 +106,8 @@ export const buildContractVariables = (contract, legalProfile = null) => {
 
   const landlordName = contract.representative?.fullName || 'No asignado';
   const signatureDate = formatDate(mexicoToday());
+
+  const signing = signingTexts(isElectronic, contract.property.city, signatureDate);
 
   // Build utilities text
   const utilitiesText =
@@ -200,7 +219,9 @@ export const buildContractVariables = (contract, legalProfile = null) => {
       formatCurrency,
       formatDate,
       signatureDate,
+      signing,
     }),
+    ...signing,
     signature_date: signatureDate,
     witness_section: witnessSection,
     jurisdiction_text: buildJurisdictionText(jurisdiction, contract.property.propertyType),

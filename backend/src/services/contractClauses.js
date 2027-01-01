@@ -140,10 +140,10 @@ export const personalDataClause = (legalProfile) => {
     Esta autorización no condiciona el arrendamiento y puede retirarse en cualquier momento.</p>`;
 };
 
-const signatures = (landlord, tenant) => `
+const signatures = (landlord, tenant, { signature_note: note }) => `
   <div class="signatures">
-    <div class="signature-block"><div class="signature-line">${escapeHtml(landlord)}<br>Arrendador</div></div>
-    <div class="signature-block"><div class="signature-line">${escapeHtml(tenant)}<br>Arrendatario</div></div>
+    <div class="signature-block">${note}<div class="signature-line">${escapeHtml(landlord)}<br>Arrendador</div></div>
+    <div class="signature-block">${note}<div class="signature-line">${escapeHtml(tenant)}<br>Arrendatario</div></div>
   </div>`;
 
 const inventoryTable = (inventory, formatCurrency) => `
@@ -168,7 +168,7 @@ const careText = ({ jurisdiction }) =>
 
 // En Michoacán los muebles de una vivienda van en contrato por separado (Ley Inquilinaria,
 // art. 13); en Colima basta una cláusula con su anexo.
-export const buildFurnitureTexts = ({ contract, jurisdiction, landlord, formatCurrency, formatDate, signatureDate }) => {
+export const buildFurnitureTexts = ({ contract, jurisdiction, landlord, formatCurrency, formatDate, signatureDate, signing }) => {
   if (!contract.isFurnished) return { furniture_clause: '', furniture_annex: '' };
 
   const inventory = contract.inventory ?? [];
@@ -196,7 +196,7 @@ export const buildFurnitureTexts = ({ contract, jurisdiction, landlord, formatCu
           ${escapeHtml(property.address)}, ${escapeHtml(property.city)}, junto con el contrato de arrendamiento de
           fecha ${signatureDate}. Ambas partes revisaron su cantidad y estado.</p>
           ${inventoryTable(inventory, formatCurrency)}
-          ${signatures(landlord, tenant)}
+          ${signatures(landlord, tenant, signing)}
         </section>`,
     };
   }
@@ -239,8 +239,8 @@ export const buildFurnitureTexts = ({ contract, jurisdiction, landlord, formatCu
         )}
         ${named('CUARTA. Uso, conservación y devolución.', careText({ jurisdiction }))}
         ${named('QUINTA. Jurisdicción.', `Las partes se someten a los tribunales del fuero común del lugar donde se ubica EL INMUEBLE, en el Estado de ${jurisdiction.state}.`)}
-        <p class="clause">Leído por ambas partes, lo firman por duplicado en ${escapeHtml(property.city)}, a ${signatureDate}.</p>
-        ${signatures(landlord, tenant)}
+        <p class="clause">${signing.signing_text}</p>
+        ${signatures(landlord, tenant, signing)}
       </section>`,
   };
 };
