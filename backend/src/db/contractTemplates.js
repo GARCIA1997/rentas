@@ -257,7 +257,7 @@ ${isFurnished ? '  {{furniture_clause}}\n' : ''}
 
   ${legalBasisBlock}
 
-  <p class="footer-note">Documento generado por KsaRed · Conserve una copia impresa firmada por ambas partes.</p>
+  <p class="footer-note">Documento generado por KsaRed · Conserve su ejemplar firmado por ambas partes.</p>
 ${isFurnished ? '  {{furniture_annex}}\n' : ''}</body>
 </html>`;
 
@@ -443,7 +443,7 @@ export const LOCAL_TEMPLATE = `<!DOCTYPE html>
 
   ${legalBasisBlock}
 
-  <p class="footer-note">Documento generado por KsaRed · Conserve una copia impresa firmada por ambas partes.</p>
+  <p class="footer-note">Documento generado por KsaRed · Conserve su ejemplar firmado por ambas partes.</p>
 </body>
 </html>`;
 
@@ -580,7 +580,7 @@ export const COAHUAYANA_TEMPLATE = `<!DOCTYPE html>
 
   ${legalBasisBlock}
 
-  <p class="footer-note">Documento generado por KsaRed · Conserve una copia impresa firmada por ambas partes.</p>
+  <p class="footer-note">Documento generado por KsaRed · Conserve su ejemplar firmado por ambas partes.</p>
 </body>
 </html>`;
 

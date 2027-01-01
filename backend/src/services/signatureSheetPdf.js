@@ -24,11 +24,11 @@ export const buildSignatureSheetHtml = ({ signature, contract }) => {
   return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><style>
     ${documentStyles}
     body { font-size: 8.8pt; line-height: 1.35; }
-    h2 { margin: 4mm 0 1mm; }
+    h2 { margin: 3mm 0 1mm; }
     th, td { padding: 0.8mm 2mm; }
     td { overflow-wrap: anywhere; }
     .party { break-inside: avoid; }
-    .ink { width: 52mm; border-bottom: 0.3mm solid #1c2733; margin-bottom: 2mm; }
+    .ink { width: 38mm; border-bottom: 0.3mm solid #1c2733; margin-bottom: 2mm; }
     .ink svg { display: block; width: 100%; }
     .hash { font-family: monospace; font-size: 8pt; }
     .document-footer { margin-top: 5mm; }
