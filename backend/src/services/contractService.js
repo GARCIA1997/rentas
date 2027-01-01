@@ -413,6 +413,8 @@ export const generateContractPdf = async (id) => {
   if (contract.signedAt && contract.documentUrl && fs.existsSync(path.join(UPLOADS_DIR, `${contract.id}.pdf`))) {
     return contract;
   }
+  // Ni el que ya tiene enfrente el inquilino: habría dos versiones del mismo contrato.
+  await assertNoPendingSignature(prisma, id);
 
   saveContractPdf(id, await renderContractPdf(contract));
   return prisma.contract.update({

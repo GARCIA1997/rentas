@@ -137,7 +137,8 @@ const main = async () => {
     assert.equal((await post(`${route}/resend`)).status, 409);
     token = tokenOf(body.request.link);
   });
-  await step('mientras espera no se edita ni se envía dos veces', async () => {
+  await step('mientras espera no se edita, no se regenera el PDF ni se envía dos veces', async () => {
+    assert.equal((await post(`/contracts/${contractId}/generate-pdf`)).status, 409);
     assert.equal((await send()).status, 409);
     assert.equal((await request(`/contracts/${contractId}`, { method: 'PUT', body: { ...terms, monthlyRent: 9000 } })).status, 409);
   });

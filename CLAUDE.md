@@ -803,7 +803,7 @@ Firma electrónica **simple**, aprobada por Alejandro (enero 2027). La firma en 
 
 - **Nada cambia hasta que firma el inquilino**: no hay calendario ni propiedad ocupada. Todo ocurre después en
   `activateContract()`, la misma función que usa la firma en papel.
-- **Un contrato pendiente de firma no se edita**; hay que cancelar el envío. Marcarlo firmado en papel lo cancela.
+- **Un contrato pendiente de firma no se edita ni se regenera su PDF**; hay que cancelar el envío. Marcarlo firmado en papel lo cancela.
 - **Lo que impediría activarlo se revisa antes de enviar** (`findBlockers`), y si algo falla al final se avisa a los
   administradores. Un contrato con testigo sólo se firma en papel.
 - El PDF firmado lleva adjunto el original intacto (`contrato-original.pdf`): es el que da la huella de la hoja.

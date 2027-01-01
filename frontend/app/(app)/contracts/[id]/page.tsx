@@ -623,22 +623,25 @@ export default function ContractDetailPage() {
                 Cambiar de propiedad
               </button>
             )}
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={contract.documentUrl ? handleDownloadPdf : handleGeneratePdf}
-                disabled={isGeneratingPdf}
-                className={btnNeutral}
-              >
-                <span className="material-symbols-outlined text-[22px]">{contract.documentUrl ? 'download' : 'picture_as_pdf'}</span>
-                {isGeneratingPdf ? 'Generando…' : contract.documentUrl ? 'PDF' : 'Generar PDF'}
-              </button>
+            {/* En espera de firma, el único PDF válido es el enviado: se abre en su sección. */}
+            <div className={isAwaitingSignature ? 'grid' : 'grid grid-cols-2 gap-3'}>
+              {!isAwaitingSignature && (
+                <button
+                  type="button"
+                  onClick={contract.documentUrl ? handleDownloadPdf : handleGeneratePdf}
+                  disabled={isGeneratingPdf}
+                  className={btnNeutral}
+                >
+                  <span className="material-symbols-outlined text-[22px]">{contract.documentUrl ? 'download' : 'picture_as_pdf'}</span>
+                  {isGeneratingPdf ? 'Generando…' : contract.documentUrl ? 'PDF' : 'Generar PDF'}
+                </button>
+              )}
               <button type="button" onClick={shareWhatsApp} className={btnNeutral}>
                 <span className="material-symbols-outlined text-[22px]">chat</span>
                 WhatsApp
               </button>
             </div>
-            {contract.documentUrl && !contract.signedAt && (
+            {contract.documentUrl && !contract.signedAt && !isAwaitingSignature && (
               <button type="button" onClick={handleGeneratePdf} disabled={isGeneratingPdf} className={btnNeutral}>
                 Regenerar PDF
               </button>
