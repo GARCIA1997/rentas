@@ -336,6 +336,8 @@ export interface Representative {
   phone?: string | null;
   email?: string | null;
   signatureImageUrl?: string | null;
+  /** Firma guardada, para no trazarla en cada contrato. Al guardar, null la quita. */
+  signature?: [number, number][][] | null;
   isActive: boolean;
   createdBy: string;
   createdAt: string;
@@ -450,6 +452,8 @@ export interface Contract {
   // mayor al tope de la ley inquilinaria). Informativos: no impiden guardar el contrato.
   legalWarnings?: string[];
   settlement?: { id: string; createdAt: string } | null;
+  /** Firma electrónica, pendiente o hecha. Sin ella, el contrato se firma en papel. */
+  signature?: { signedAt: string | null; expiresAt: string } | null;
   // Sólo en el portal del inquilino (/me/contracts).
   signedCopy?: SignedCopy | null;
   handovers?: { id: string; type: HandoverType; date: string }[];
@@ -700,6 +704,73 @@ export const handoversApi = {
   },
   downloadPdf: (id: string, type: HandoverType, token: string) =>
     downloadBlob(`${API_URL}/api/handovers/${id}/pdf`, token, `acta-${type.toLowerCase()}-${id}.pdf`, 'No se pudo descargar el acta'),
+};
+
+// ---- Firma electrónica ----
+
+export interface SignatureRequest {
+  /** null cuando ya se firmó. */
+  link: string | null;
+  createdAt: string;
+  expiresAt: string;
+  isExpired: boolean;
+  documentOpenedAt: string | null;
+  signedAt: string | null;
+  tenantPhone: string;
+  documentHash: string;
+  signedHash: string | null;
+  message: Pick<WhatsAppMessage, 'status' | 'lastError'> | null;
+}
+
+export interface ContractSignature {
+  /** Lo que impide enviarlo a firma; vacío si se puede. */
+  blockers: string[];
+  legalNotice: string | null;
+  request: SignatureRequest | null;
+}
+
+interface SigningTermsInput {
+  includeDeposit: boolean;
+  rentCredit?: number;
+}
+
+/** Lo que ve el inquilino con el enlace, sin sesión. */
+export interface PublicSignature {
+  tenantName: string;
+  landlordName: string;
+  /** Últimos cuatro dígitos del WhatsApp al que llega el código. */
+  phoneHint: string;
+  expiresAt: string;
+  documentOpenedAt: string | null;
+  signedAt: string | null;
+  consentText: string;
+  property: { name: string; address: string; city: string };
+  startDate: string;
+  endDate: string;
+  monthlyRent: string;
+  depositAmount: string;
+  paymentDay: number;
+}
+
+export const signaturesApi = {
+  get: (contractId: string, token: string) => apiCall(`/api/contracts/${contractId}/signature`, { token }) as Promise<ContractSignature>,
+  request: (contractId: string, data: SigningTermsInput & { /** Sin trazo se usa la firma guardada del representante. */ strokes?: [number, number][][] }, token: string) =>
+    apiCall(`/api/contracts/${contractId}/signature`, { method: 'POST', body: JSON.stringify(data), token }) as Promise<
+      ContractSignature & { whatsappQueued: boolean }
+    >,
+  resend: (contractId: string, token: string) => apiCall(`/api/contracts/${contractId}/signature/resend`, { method: 'POST', token }),
+  cancel: (contractId: string, token: string) => apiCall(`/api/contracts/${contractId}/signature`, { method: 'DELETE', token }),
+  downloadDocument: (contractId: string, token: string) =>
+    downloadBlob(`${API_URL}/api/contracts/${contractId}/signature/document`, token, `contrato-por-firmar-${contractId}.pdf`, 'No se pudo descargar el contrato'),
+
+  // Públicas: la credencial es el token del enlace.
+  getPublic: (linkToken: string) => apiCall(`/api/signatures/${encodeURIComponent(linkToken)}`) as Promise<PublicSignature>,
+  /** Abrirla registra que el inquilino vio el contrato. */
+  publicDocumentUrl: (linkToken: string) => `${API_URL}/api/signatures/${encodeURIComponent(linkToken)}/document`,
+  sendCode: (linkToken: string) =>
+    apiCall(`/api/signatures/${encodeURIComponent(linkToken)}/code`, { method: 'POST' }) as Promise<{ resendInSeconds: number }>,
+  sign: (linkToken: string, data: { strokes: [number, number][][]; code: string; accepted: boolean }) =>
+    apiCall(`/api/signatures/${encodeURIComponent(linkToken)}`, { method: 'POST', body: JSON.stringify(data) }) as Promise<PublicSignature>,
 };
 
 // ---- Liquidación del depósito ----
@@ -1118,7 +1189,16 @@ export interface WhatsAppStatus {
 
 export interface WhatsAppMessage {
   id: string;
-  kind: 'PAYMENT_UPCOMING' | 'PAYMENT_OVERDUE' | 'PAYMENT_RECEIPT' | 'CONTRACT_SIGNED' | 'CONTRACT_EXPIRING' | 'REPORT_UPDATE' | 'TEST';
+  kind:
+    | 'PAYMENT_UPCOMING'
+    | 'PAYMENT_OVERDUE'
+    | 'PAYMENT_RECEIPT'
+    | 'CONTRACT_SIGNED'
+    | 'CONTRACT_EXPIRING'
+    | 'REPORT_UPDATE'
+    | 'SIGNATURE_REQUEST'
+    | 'SIGNATURE_CODE'
+    | 'TEST';
   body: string;
   status: 'QUEUED' | 'SENDING' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | 'UNCONFIRMED' | 'CANCELLED';
   lastError: string | null;

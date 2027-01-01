@@ -5,6 +5,7 @@ import { recordAudit } from './auditService.js';
 import { removeContractPdf } from './contractService.js';
 import { removePhotoFiles } from './handoverService.js';
 import { removeProofFile } from './paymentProofService.js';
+import { removeSignatureFile } from './pendingSignature.js';
 import { describePayment } from './rentPaymentService.js';
 import { removeSignedCopyFile } from './signedCopyService.js';
 import { removeIneFiles } from './tenantService.js';
@@ -25,6 +26,7 @@ const contractSelect = {
   transferredFrom: { select: { property: { select: { name: true } } } },
   transferredTo: { where: { status: { not: 'CANCELLED' } }, select: { property: { select: { name: true } } } },
   signedCopy: { select: { fileName: true } },
+  signature: { select: { fileName: true } },
   handovers: { select: { photos: { select: { fileName: true } } } },
   settlement: { select: { id: true } },
 };
@@ -121,6 +123,7 @@ const removeContracts = async (tx, { contractIds, payments, freedProperties }) =
   await tx.depositSettlement.deleteMany({ where });
   await tx.handover.deleteMany({ where });
   await tx.signedCopy.deleteMany({ where });
+  await tx.contractSignature.deleteMany({ where });
   await tx.contract.deleteMany({ where: { id: { in: contractIds } } });
   await tx.property.updateMany({ where: { id: { in: freedProperties.map(({ id }) => id) } }, data: { status: 'LIBRE' } });
 };
@@ -140,6 +143,7 @@ const contractFileRemovals = ({ contracts, payments }) => [
   ...proofRemovals(payments),
   ...contracts.map(({ id }) => removeContractPdf(id)),
   ...contracts.filter(({ signedCopy }) => signedCopy).map(({ signedCopy }) => removeSignedCopyFile(signedCopy.fileName)),
+  ...contracts.map(({ signature }) => removeSignatureFile(signature?.fileName)),
   ...contracts
     .flatMap(({ handovers }) => handovers)
     .flatMap(({ photos }) => photos)

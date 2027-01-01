@@ -1,5 +1,6 @@
 import { body, validationResult } from 'express-validator';
 import * as representativeService from '../services/representativeService.js';
+import { isValidSignature } from '../utils/signatureStrokes.js';
 
 const validators = [
   body('fullName')
@@ -27,6 +28,7 @@ const validators = [
     .customSanitizer((value) => value.toUpperCase())
     .matches(/^[A-Z0-9]{6,18}$/)
     .withMessage('Usa de 6 a 18 letras y números, sin espacios'),
+  body('signature').optional({ values: 'null' }).custom(isValidSignature).withMessage('Traza la firma completa'),
   body('isActive').optional().isBoolean().withMessage('isActive must be a boolean'),
 ];
 

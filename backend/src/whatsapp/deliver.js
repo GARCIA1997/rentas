@@ -14,8 +14,17 @@ const REMINDERS = ['PAYMENT_UPCOMING', 'PAYMENT_OVERDUE'];
 // Entre encolar y enviar pueden pasar horas: se revisa que el mensaje todavía sea cierto.
 const reasonToCancel = async (message) => {
   if (message.kind === 'TEST') return null;
-  if (!message.tenant?.whatsappOptInAt) return 'El inquilino retiró su autorización';
+  // El código lo pide el propio inquilino desde la página de firma: eso autoriza ese mensaje.
+  if (message.kind === 'SIGNATURE_CODE') return (await outbox.findLiveCode(message)) ? null : 'El código ya no sirve';
+  if (message.tenantId && !message.tenant?.whatsappOptInAt) return 'El inquilino retiró su autorización';
   if (isExpired(message.queuedAt)) return 'Caducó antes de poder enviarse';
+
+  if (message.kind === 'SIGNATURE_REQUEST') {
+    const pending = await prisma.contractSignature.count({
+      where: { id: message.referenceId, signedAt: null, expiresAt: { gt: new Date() } },
+    });
+    return pending > 0 ? null : 'La solicitud de firma ya no está vigente';
+  }
 
   if (REMINDERS.includes(message.kind) || message.kind === 'PAYMENT_RECEIPT') {
     const payment = await prisma.rentPayment.findUnique({
@@ -68,13 +77,15 @@ export const deliver = async (message, provider, { loadDocument = buildDocument 
       return 'CANCELLED';
     }
 
-    const phone = message.tenant?.phone ?? message.phone;
+    const phone = message.phone ?? message.tenant?.phone;
     if (!phone) throw new PermanentError('El inquilino no tiene teléfono');
 
+    const text = await outbox.renderBody(message);
+    if (!text) throw new PermanentError('El código ya no sirve');
     const document = await loadDocument(message);
     const messageId = message.providerMessageId ?? provider.newMessageId();
     await outbox.saveProviderId(message.id, messageId);
-    await provider.send({ phone, text: message.body, document, messageId });
+    await provider.send({ phone, text, document, messageId });
   } catch (error) {
     // Los servicios lanzan { status, message }: un 4xx no cambia por reintentarlo.
     const permanent = error instanceof PermanentError || (error?.status >= 400 && error.status < 500);

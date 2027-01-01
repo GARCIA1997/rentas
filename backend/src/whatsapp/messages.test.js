@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CODE_PLACEHOLDER,
+  signatureCodeKey,
+  signatureCodeMessage,
+  signatureRequestMessage,
   contractExpiringMessage,
   contractSignedMessage,
   isBackfilled,
@@ -87,4 +91,22 @@ test('todo aviso al inquilino lleva el enlace legal y cómo darse de baja', () =
     reportUpdateMessage({ tenant, reportId: 'r1', eventId: 'e1', text: 'tu reporte cambió de estatus.' }),
   ];
   for (const { body } of messages) assert.match(body, /https?:\/\/\S+\/legal\nResponde BAJA/);
+});
+
+test('la cola nunca guarda el código de firma', () => {
+  const signature = { id: 's1', tenantPhone: '3120000001', code: '482913', contract: { tenantId: 't1', property: { name: 'Casa Centro' } } };
+  const message = signatureCodeMessage(signature, 2);
+  assert.ok(message.body.includes(CODE_PLACEHOLDER));
+  assert.ok(!JSON.stringify(message).includes('482913'));
+  assert.equal(message.dedupeKey, signatureCodeKey('s1', 2));
+});
+
+test('la solicitud de firma lleva el enlace y su vencimiento en hora de México', () => {
+  const { body } = signatureRequestMessage(
+    { id: 's1', tenantPhone: '3120000001', expiresAt: new Date('2027-01-09T03:00:00Z') },
+    { tenantId: 't1', tenant: { fullName: 'María López' }, property: { name: 'Casa Centro' } },
+    'https://ejemplo.mx/firmar?token=abc'
+  );
+  assert.ok(body.includes('https://ejemplo.mx/firmar?token=abc'));
+  assert.ok(body.includes('8 de enero de 2027'));
 });

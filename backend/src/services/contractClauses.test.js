@@ -68,6 +68,16 @@ describe('plantillas', () => {
     assert.doesNotMatch(html, /deberá desocupar y entregar EL INMUEBLE\. El contrato no se prorroga/);
   });
 
+  test('sólo la versión electrónica remite a la hoja de firmas, también en el contrato de muebles', () => {
+    const furnished = contract({ isFurnished: true, furnitureRent: 1000, inventory: [{ name: 'Sala' }] });
+    const electronic = renderTemplate(AMUEBLADA_TEMPLATE, buildContractVariables(furnished, null, { isElectronic: true }));
+    assert.equal(electronic.match(/Ver la hoja de firmas electrónicas/g).length, 4);
+    assert.doesNotMatch(electronic, /por duplicado/);
+    const paper = render(AMUEBLADA_TEMPLATE, furnished);
+    assert.equal(paper.match(/firman por duplicado/g).length, 2);
+    assert.doesNotMatch(paper, /medios electrónicos/);
+  });
+
   test('escapa los datos capturados', () => {
     const html = render(CASA_TEMPLATE, contract({ tenant: { fullName: '<img src=x> & Hijos' } }));
     assert.doesNotMatch(html, /<img src=x>/);

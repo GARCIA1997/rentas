@@ -21,6 +21,13 @@
 //     y tiempo indeterminado) se leyeron en la edición de 2008: el visor no cargó esas
 //     páginas de la de 2025. Cotejarlos en la revisión del abogado.
 //
+// FIRMA ELECTRÓNICA, consultada el 1 de enero de 2027:
+//   · Colima: Código Civil, arts. 1702 (propuesta y aceptación por medios electrónicos sin pacto
+//     previo) y 1725 Bis (la firma que exige la ley se cumple con un mensaje de datos atribuible a las
+//     partes y consultable después). Leídos en leyes-mx.com, no en el sitio del Congreso.
+//   · Michoacán: sin confirmar. No se pudo leer esa parte de su Código Civil, así que ni el contrato
+//     ni la app citan un artículo y se le avisa al administrador.
+//
 // En trámite, sin aprobar a esa fecha: iniciativas de 2026 en Michoacán para limitar el
 // incremento a la inflación y para acelerar los juicios. La ley de rentas de la Ciudad de
 // México (dic-2026) no aplica en estas entidades.
@@ -40,6 +47,7 @@ const MICHOACAN = {
     tenantMayTerminate: true,
     tenantNoticeMonths: 2,
   },
+  electronicSignature: null, // sin confirmar; ver el encabezado
   // Con qué incremento topa la renta al prorrogar o renovar.
   rentIncreaseCap: { percent: 10, civil: '1646', tenancy: '4' },
   citations: {
@@ -64,6 +72,7 @@ const COLIMA = {
   state: 'Colima',
   civilCode: 'Código Civil para el Estado de Colima',
   tenancyLaw: null,
+  electronicSignature: '1702 y 1725 Bis',
   rentIncreaseCap: { percent: 10, civil: '2375' },
   citations: {
     range: '2288 a 2386 Bis',
@@ -101,6 +110,10 @@ export const resolveTenancyLaw = (jurisdiction, propertyType) => {
   const law = jurisdiction.tenancyLaw;
   return law && law.appliesTo === propertyType ? law : null;
 };
+
+/** Fundamento que imprime la hoja de firmas; null donde no se ha confirmado. */
+export const electronicSignatureBasis = (jurisdiction) =>
+  jurisdiction.electronicSignature && `${jurisdiction.civilCode}, artículos ${jurisdiction.electronicSignature}`;
 
 // Plazo máximo legal del arrendamiento según el destino del inmueble: 10 años habitación,
 // 15 comercio, 20 industria. Regla idéntica en el CCF (2398) y en Colima (2288).

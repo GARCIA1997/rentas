@@ -40,6 +40,8 @@ const baseStyles = `
   .signatures { margin-top: 44px; display: flex; justify-content: space-between; }
   .signature-block { width: 45%; text-align: center; }
   .signature-line { border-top: 1px solid #0f172a; margin-top: 44px; padding-top: 5px; font-size: 11px; }
+  .signature-note { margin-top: 30px; font-size: 9.5px; color: #64748b; }
+  .signature-note + .signature-line { margin-top: 2px; }
   .new-document { break-before: page; }
   .annex-table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 10.5px; }
   .annex-table th, .annex-table td {
@@ -71,17 +73,15 @@ const legalBasisBlock = `
 
 const signatureBlock = (landlordVar) => `
   <p class="clause" style="margin-top:14px">
-    Leído que fue el presente contrato por ambas partes, y enteradas de su contenido, alcance y fuerza legal,
-    lo ratifican y firman por duplicado en {{property_city}}, a {{signature_date}}, quedando un ejemplar en
-    poder de cada una de ellas.
+    {{signing_text}}
   </p>
 
   <div class="signatures">
     <div class="signature-block">
-      <div class="signature-line">${landlordVar}<br>Arrendador</div>
+      {{signature_note}}<div class="signature-line">${landlordVar}<br>Arrendador</div>
     </div>
     <div class="signature-block">
-      <div class="signature-line">{{tenant_name}}<br>Arrendatario</div>
+      {{signature_note}}<div class="signature-line">{{tenant_name}}<br>Arrendatario</div>
     </div>
   </div>
 `;
@@ -257,7 +257,7 @@ ${isFurnished ? '  {{furniture_clause}}\n' : ''}
 
   ${legalBasisBlock}
 
-  <p class="footer-note">Documento generado por KsaRed · Conserve una copia impresa firmada por ambas partes.</p>
+  <p class="footer-note">Documento generado por KsaRed · Conserve su ejemplar firmado por ambas partes.</p>
 ${isFurnished ? '  {{furniture_annex}}\n' : ''}</body>
 </html>`;
 
@@ -443,7 +443,7 @@ export const LOCAL_TEMPLATE = `<!DOCTYPE html>
 
   ${legalBasisBlock}
 
-  <p class="footer-note">Documento generado por KsaRed · Conserve una copia impresa firmada por ambas partes.</p>
+  <p class="footer-note">Documento generado por KsaRed · Conserve su ejemplar firmado por ambas partes.</p>
 </body>
 </html>`;
 
@@ -580,7 +580,7 @@ export const COAHUAYANA_TEMPLATE = `<!DOCTYPE html>
 
   ${legalBasisBlock}
 
-  <p class="footer-note">Documento generado por KsaRed · Conserve una copia impresa firmada por ambas partes.</p>
+  <p class="footer-note">Documento generado por KsaRed · Conserve su ejemplar firmado por ambas partes.</p>
 </body>
 </html>`;
 
@@ -616,6 +616,8 @@ export const CONTRACT_VARIABLES = [
   'deposit_return_text',
   'auto_renewal_text',
   'signature_date',
+  'signing_text',
+  'signature_note',
   'inventory_text',
   'witness_section',
   'jurisdiction_text',

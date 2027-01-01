@@ -112,6 +112,10 @@ jobs:
         working-directory: ./backend
         run: npm run test:whatsapp
 
+      - name: Integración de firma electrónica
+        working-directory: ./backend
+        run: npm run test:signature
+
       - name: Auditar plantillas de contrato
         working-directory: ./backend
         run: node scripts/audit-contract-templates.js

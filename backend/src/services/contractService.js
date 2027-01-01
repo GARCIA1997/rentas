@@ -11,9 +11,10 @@ import { addDays, mexicoToday } from '../utils/mexicoDate.js';
 import { addMonths, termEnd } from '../utils/contractTerm.js';
 import { recordAudit } from './auditService.js';
 import { enqueue } from '../whatsapp/outbox.js';
-import { contractSignedMessage, isBackfilled } from '../whatsapp/messages.js';
+import { contractSignedAdminMessage, contractSignedMessage, isBackfilled } from '../whatsapp/messages.js';
 import { getLegalProfile } from './legalProfileService.js';
 import { lockProperties } from './contractLock.js';
+import { assertNoPendingSignature, discardPendingSignature, removeSignatureFile } from './pendingSignature.js';
 import { assertTransferable, closePreviousContract, notTransferred } from './contractTransferService.js';
 
 const UPLOADS_DIR = path.join(process.cwd(), 'uploads', 'contracts');
@@ -53,6 +54,7 @@ const includeRelations = {
   },
   representative: { select: { id: true, fullName: true, position: true, idDocument: true } },
   settlement: { select: { id: true, createdAt: true } },
+  signature: { select: { signedAt: true, expiresAt: true } },
 };
 
 const describeContract = ({ tenant, property }) => `${tenant.fullName} en ${property.name}`;
@@ -337,6 +339,7 @@ export const updateContract = async (id, data) => {
   // cambiar un contrato que ya generó sus pagos.
   return prisma.$transaction(async (tx) => {
     await lockForSigning(tx, id);
+    await assertNoPendingSignature(tx, id);
     return tx.contract.update({ where: { id }, data: updateData, include: includeRelations });
   });
 };
@@ -382,6 +385,26 @@ export const cancelContract = async (id, reason) => {
   });
 };
 
+/** `isElectronic` cambia el cierre: las firmas van en una hoja aparte y no sobre la línea. */
+export const renderContractPdf = async (contract, { isElectronic = false } = {}) => {
+  if (!contract.templateUsed) {
+    throw { status: 400, message: 'El contrato no tiene una plantilla asignada' };
+  }
+  const template = await prisma.contractTemplate.findUnique({ where: { id: contract.templateUsed } });
+  if (!template) {
+    throw { status: 400, message: 'La plantilla del contrato ya no existe' };
+  }
+  const variables = buildContractVariables(contract, await getLegalProfile(), { isElectronic });
+  return Buffer.from(await generatePdfBuffer(renderTemplate(template.templateContent, variables)));
+};
+
+const documentUrlOf = (id) => `/uploads/contracts/${id}.pdf`;
+
+export const saveContractPdf = (id, pdfBuffer) => {
+  ensureUploadsDir();
+  fs.writeFileSync(path.join(UPLOADS_DIR, `${id}.pdf`), pdfBuffer);
+};
+
 export const generateContractPdf = async (id) => {
   const contract = await getContract(id);
 
@@ -390,29 +413,13 @@ export const generateContractPdf = async (id) => {
   if (contract.signedAt && contract.documentUrl && fs.existsSync(path.join(UPLOADS_DIR, `${contract.id}.pdf`))) {
     return contract;
   }
+  // Ni el que ya tiene enfrente el inquilino: habría dos versiones del mismo contrato.
+  await assertNoPendingSignature(prisma, id);
 
-  if (!contract.templateUsed) {
-    throw { status: 400, message: 'El contrato no tiene una plantilla asignada' };
-  }
-
-  const template = await prisma.contractTemplate.findUnique({ where: { id: contract.templateUsed } });
-  if (!template) {
-    throw { status: 400, message: 'La plantilla del contrato ya no existe' };
-  }
-
-  const variables = buildContractVariables(contract, await getLegalProfile());
-  const html = renderTemplate(template.templateContent, variables);
-  const pdfBuffer = await generatePdfBuffer(html);
-
-  ensureUploadsDir();
-  const fileName = `${contract.id}.pdf`;
-  fs.writeFileSync(path.join(UPLOADS_DIR, fileName), pdfBuffer);
-
+  saveContractPdf(id, await renderContractPdf(contract));
   return prisma.contract.update({
     where: { id },
-    data: {
-      documentUrl: `/uploads/contracts/${fileName}`,
-    },
+    data: { documentUrl: documentUrlOf(id) },
     include: includeRelations,
   });
 };
@@ -429,7 +436,7 @@ export const removeContractPdf = (id) => fs.promises.rm(path.join(UPLOADS_DIR, `
 
 // Serializa las firmas de una misma propiedad y relee el contrato ya con el candado: la
 // segunda de dos peticiones simultáneas ve lo que dejó la primera.
-const lockForSigning = async (tx, id) => {
+export const lockForSigning = async (tx, id) => {
   await lockProperties(tx, id);
   await tx.$queryRaw`SELECT "id" FROM "Contract" WHERE "id" = ${id} FOR UPDATE`;
   const contract = await tx.contract.findUnique({ where: { id }, include: includeRelations });
@@ -443,7 +450,7 @@ const lockForSigning = async (tx, id) => {
   return contract;
 };
 
-const assertPropertyAvailable = async (tx, contract) => {
+export const assertPropertyAvailable = async (tx, contract) => {
   const activeContracts = await tx.contract.findMany({
     where: { propertyId: contract.propertyId, status: 'ACTIVE', id: { not: contract.id } },
     include: { tenant: { select: { fullName: true } } },
@@ -459,62 +466,80 @@ const assertPropertyAvailable = async (tx, contract) => {
 };
 
 /**
+ * Lo que pasa al firmar, en papel o electrónicamente: calendario de pagos, depósito, estado y aviso.
+ * Recibe el contrato que devuelve `lockForSigning`. `signature` sólo viene en la electrónica:
+ * { signedAt, adminPhone }.
+ *
  * En un cambio de propiedad termina también el contrato anterior. Ahí el depósito no se cobra
  * salvo que se pida: se define al liquidar el anterior, cuando ya se sabe si hubo daños.
  */
-export const markAsSigned = async (id, { signedDigitallyPhone, includeDeposit, rentCredit }) => {
-  return prisma.$transaction(async (tx) => {
-    const contract = await lockForSigning(tx, id);
-    await assertPropertyAvailable(tx, contract);
-    const isTransfer = Boolean(contract.transferredFromId);
-    const credit = isTransfer ? await closePreviousContract(tx, contract, rentCredit) : 0;
+export const activateContract = async (tx, contract, { signedDigitallyPhone, includeDeposit, rentCredit, signature = null }) => {
+  const { id } = contract;
+  await assertPropertyAvailable(tx, contract);
+  const isTransfer = Boolean(contract.transferredFromId);
+  const credit = isTransfer ? await closePreviousContract(tx, contract, rentCredit) : 0;
 
-    // Generar el plan de pagos de renta
-    const rentPayments = applyRentCredit(buildPaymentSchedule(contract), credit);
-    await tx.rentPayment.createMany({ data: rentPayments });
+  // Generar el plan de pagos de renta
+  const rentPayments = applyRentCredit(buildPaymentSchedule(contract), credit);
+  await tx.rentPayment.createMany({ data: rentPayments });
 
-    if ((includeDeposit ?? !isTransfer) && contract.depositAmount && Number(contract.depositAmount) > 0) {
-      await tx.rentPayment.create({
-        data: {
-          contractId: contract.id,
-          tenantId: contract.tenantId,
-          propertyId: contract.propertyId,
-          paymentType: 'DEPOSIT',
-          amountDue: contract.depositAmount,
-          amountPaid: 0,
-          dueDate: new Date(contract.startDate),
-          paymentMethod: 'MANUAL',
-          status: 'PENDING',
-        },
-      });
-    }
-
-    // Marcar como firmado, cambiar status a ACTIVE, marcar propiedad como OCUPADA
-    const signed = await tx.contract.update({
-      where: { id },
+  if ((includeDeposit ?? !isTransfer) && contract.depositAmount && Number(contract.depositAmount) > 0) {
+    await tx.rentPayment.create({
       data: {
-        signedAt: new Date(),
-        signedDigitallyPhone: !!signedDigitallyPhone,
-        status: 'ACTIVE',
+        contractId: contract.id,
+        tenantId: contract.tenantId,
+        propertyId: contract.propertyId,
+        paymentType: 'DEPOSIT',
+        amountDue: contract.depositAmount,
+        amountPaid: 0,
+        dueDate: new Date(contract.startDate),
+        paymentMethod: 'MANUAL',
+        status: 'PENDING',
       },
-      include: includeRelations,
     });
+  }
 
-    await tx.property.update({ where: { id: contract.propertyId }, data: { status: 'OCUPADA' } });
-
-    if (!isBackfilled(signed.startDate, signed.signedAt)) {
-      await enqueue([contractSignedMessage(signed)], tx);
-    }
-
-    await recordAudit(tx, {
-      action: 'SIGNED',
-      entityType: 'Contract',
-      entityId: id,
-      summary: `Marcó como firmado el contrato de ${describeContract(contract)}`,
-    });
-
-    return signed;
+  // Marcar como firmado, cambiar status a ACTIVE, marcar propiedad como OCUPADA
+  const signed = await tx.contract.update({
+    where: { id },
+    data: {
+      signedAt: signature?.signedAt ?? new Date(),
+      signedDigitallyPhone: !!signedDigitallyPhone,
+      ...(signature && { documentUrl: documentUrlOf(id) }),
+      status: 'ACTIVE',
+    },
+    include: includeRelations,
   });
+
+  await tx.property.update({ where: { id: contract.propertyId }, data: { status: 'OCUPADA' } });
+
+  if (signature) {
+    const copies = [contractSignedMessage(signed, { isElectronic: true })];
+    if (signature.adminPhone) copies.push(contractSignedAdminMessage(signed, signature.adminPhone));
+    await enqueue(copies, tx);
+  } else if (!isBackfilled(signed.startDate, signed.signedAt)) {
+    await enqueue([contractSignedMessage(signed)], tx);
+  }
+
+  await recordAudit(tx, {
+    action: 'SIGNED',
+    entityType: 'Contract',
+    entityId: id,
+    summary: `${signature ? 'Firmó electrónicamente' : 'Marcó como firmado'} el contrato de ${describeContract(contract)}`,
+  });
+
+  return signed;
+};
+
+/** Registra una firma hecha fuera de la app. Una firma electrónica a medias queda sin efecto. */
+export const markAsSigned = async (id, options) => {
+  const { signed, discardedFile } = await prisma.$transaction(async (tx) => {
+    const contract = await lockForSigning(tx, id);
+    const discardedFile = await discardPendingSignature(tx, id);
+    return { signed: await activateContract(tx, contract, options), discardedFile };
+  });
+  await removeSignatureFile(discardedFile);
+  return signed;
 };
 
 // Get contracts that need renewal: ACTIVE and endDate within 2 months
