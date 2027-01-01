@@ -22,6 +22,7 @@ export default function PrivacyPage() {
             'Contacto: teléfono y correo.',
             'Renta: contratos, incluido el firmado y escaneado, pagos, saldos, recibos y los comprobantes que subes, que pueden mostrar datos de tu cuenta bancaria.',
             'Firma electrónica, si firmas así tu contrato: el trazo de tu firma, el teléfono que confirmaste, la fecha y hora, tu dirección IP y el tipo de dispositivo y navegador.',
+            'Si representas al arrendador: nombre, cargo, identificación, contacto y, si decides guardarla, tu firma.',
             'Uso del inmueble: reportes, mensajes y fotos del estado de la vivienda y sus muebles.',
             'Tu cuenta: contraseña cifrada y, si activas las notificaciones, el identificador que asigna tu navegador.',
             'Bitácora: quién hizo cada operación delicada, como registrar un pago o cancelar un contrato, y cuándo.',

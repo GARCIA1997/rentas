@@ -336,6 +336,8 @@ export interface Representative {
   phone?: string | null;
   email?: string | null;
   signatureImageUrl?: string | null;
+  /** Firma guardada, para no trazarla en cada contrato. Al guardar, null la quita. */
+  signature?: [number, number][][] | null;
   isActive: boolean;
   createdBy: string;
   createdAt: string;
@@ -752,7 +754,7 @@ export interface PublicSignature {
 
 export const signaturesApi = {
   get: (contractId: string, token: string) => apiCall(`/api/contracts/${contractId}/signature`, { token }) as Promise<ContractSignature>,
-  request: (contractId: string, data: SigningTermsInput & { strokes: [number, number][][] }, token: string) =>
+  request: (contractId: string, data: SigningTermsInput & { /** Sin trazo se usa la firma guardada del representante. */ strokes?: [number, number][][] }, token: string) =>
     apiCall(`/api/contracts/${contractId}/signature`, { method: 'POST', body: JSON.stringify(data), token }) as Promise<
       ContractSignature & { whatsappQueued: boolean }
     >,

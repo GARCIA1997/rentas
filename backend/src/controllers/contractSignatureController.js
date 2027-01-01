@@ -6,7 +6,8 @@ import { isValidSignature } from '../utils/signatureStrokes.js';
 const strokes = body('strokes').custom(isValidSignature).withMessage('Traza tu firma completa');
 
 const requestValidators = [
-  strokes,
+  // Sin trazo se usa la firma guardada del representante.
+  body('strokes').optional().custom(isValidSignature).withMessage('Traza tu firma completa'),
   body('includeDeposit').optional().isBoolean({ strict: true }).withMessage('Valor inválido'),
   body('rentCredit').optional().isFloat({ min: 0, max: 9999999999 }).withMessage('El descuento no puede ser negativo').toFloat(),
 ];

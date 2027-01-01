@@ -46,6 +46,7 @@ export const buildSignatureSheetHtml = ({ signature, contract }) => {
     rows: [
       ['Fecha y hora', moment(signature.createdAt)],
       ['Cuenta con la que firmó', signature.landlordAccount],
+      ...(signature.isLandlordSignatureSaved ? [['Trazo', 'Firma guardada en el perfil del representante']] : []),
       ['Dirección IP', signature.landlordIp],
       ['Dispositivo', signature.landlordDevice],
     ],

@@ -108,6 +108,10 @@ export const requestSignature = async (contractId, { strokes, includeDeposit, re
   const [blocker] = await findBlockers(contract);
   if (blocker) throw { status: 409, message: blocker };
 
+  const saved =
+    !strokes && (await prisma.representative.findUnique({ where: { id: contract.representative.id }, select: { signature: true } }))?.signature;
+  if (!strokes && !saved) throw { status: 422, field: 'strokes', message: 'Traza la firma del arrendador' };
+
   const original = await renderContractPdf(contract, { isElectronic: true });
   const fileName = await saveUpload(signatureFolder, original, 'pdf');
 
@@ -133,7 +137,8 @@ export const requestSignature = async (contractId, { strokes, includeDeposit, re
           fileName,
           documentHash: sha256(original),
           landlordName: contract.representative.fullName,
-          landlordSignature: strokes,
+          landlordSignature: strokes ?? saved,
+          isLandlordSignatureSaved: !strokes,
           landlordUserId: user.id,
           landlordAccount: `${user.firstName} ${user.lastName}`.trim(),
           landlordIp: ip,

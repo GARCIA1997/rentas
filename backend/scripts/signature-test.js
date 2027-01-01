@@ -112,6 +112,23 @@ const main = async () => {
     await request(`/contracts/${other}`, { method: 'DELETE' });
   });
 
+  await step('guarda la firma del representante y la usa sin volver a trazarla', async () => {
+    const save = (signature) =>
+      request(`/representatives/${representative.id}`, { method: 'PUT', body: { fullName: representative.fullName, signature } });
+    assert.equal((await send({ strokes: undefined })).status, 422);
+    assert.equal((await save([[[1, 1]]])).status, 422);
+    assert.deepEqual((await save(STROKES)).body.signature, STROKES);
+    assert.deepEqual((await save(undefined)).body.signature, STROKES);
+    assert.equal((await send({ strokes: undefined })).status, 201);
+    const sentSignature = await row();
+    assert.deepEqual(sentSignature.landlordSignature, STROKES);
+    assert.equal(sentSignature.isLandlordSignatureSaved, true);
+    assert.equal((await request(route, { method: 'DELETE' })).status, 204);
+    assert.equal((await save(null)).body.signature, null);
+    const actions = await prisma.auditLog.findMany({ where: { entityId: representative.id }, select: { action: true } });
+    assert.deepEqual(actions.map(({ action }) => action).sort(), ['SIGNATURE_REMOVED', 'SIGNATURE_SAVED']);
+  });
+
   let token;
   await step('sin autorización de avisos crea el enlace pero no manda WhatsApp', async () => {
     const { status, body } = await send();

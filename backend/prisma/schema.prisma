@@ -277,6 +277,7 @@ model Representative {
   phone             String?
   email             String?
   signatureImageUrl String?
+  signature         Json? // Firma guardada para la firma electrónica: trazos, ver utils/signatureStrokes.js
   isActive          Boolean  @default(true)
   createdBy         String
   createdAt         DateTime @default(now())
@@ -411,12 +412,14 @@ model ContractSignature {
   fileName     String // Nombre dentro de uploads/contract-signatures
   documentHash String // SHA-256 de ese archivo
 
-  landlordName      String
-  landlordSignature Json // Trazo: ver utils/signatureStrokes.js
-  landlordUserId    String // Cuenta con la que firmó
-  landlordAccount   String
-  landlordIp        String
-  landlordDevice    String
+  landlordName             String
+  landlordSignature        Json // Trazo: ver utils/signatureStrokes.js
+  // La firma salió del perfil del representante en vez de trazarse para este contrato.
+  isLandlordSignatureSaved Boolean @default(false)
+  landlordUserId           String // Cuenta con la que firmó
+  landlordAccount          String
+  landlordIp               String
+  landlordDevice           String
 
   // Lo que el administrador eligió al enviar; se aplica cuando firma el inquilino.
   includeDeposit Boolean

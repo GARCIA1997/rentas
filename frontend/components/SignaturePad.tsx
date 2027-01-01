@@ -19,7 +19,20 @@ export const hasSignature = (strokes: SignatureStrokes) => {
 };
 
 /** Recuadro para firmar con el dedo. Entrega trazos y no una imagen: pesa menos y se imprime nítido. */
-export function SignaturePad({ label, strokes, onChange }: { label: string; strokes: SignatureStrokes; onChange: (strokes: SignatureStrokes) => void }) {
+export function SignaturePad({
+  label,
+  strokes,
+  onChange,
+  isLocked = false,
+  placeholder = 'Firma aquí con el dedo',
+}: {
+  label: string;
+  strokes: SignatureStrokes;
+  onChange: (strokes: SignatureStrokes) => void;
+  /** Muestra una firma ya guardada: para cambiarla hay que borrarla, no se le agregan trazos. */
+  isLocked?: boolean;
+  placeholder?: string;
+}) {
   const [current, setCurrent] = useState<[number, number][]>([]);
   const activePointer = useRef<number | null>(null);
 
@@ -30,7 +43,7 @@ export function SignaturePad({ label, strokes, onChange }: { label: string; stro
 
   const start = (e: PointerEvent<SVGSVGElement>) => {
     // La palma apoyada es otro puntero: sólo cuenta el primero.
-    if (activePointer.current !== null) return;
+    if (isLocked || activePointer.current !== null) return;
     activePointer.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
     setCurrent([pointOf(e)]);
@@ -65,7 +78,7 @@ export function SignaturePad({ label, strokes, onChange }: { label: string; stro
           onPointerMove={move}
           onPointerUp={end}
           onPointerCancel={end}
-          className="block w-full touch-none select-none text-heading"
+          className={`block w-full select-none text-heading ${isLocked ? '' : 'touch-none'}`}
           fill="none"
           stroke="currentColor"
           strokeWidth={7}
@@ -75,11 +88,11 @@ export function SignaturePad({ label, strokes, onChange }: { label: string; stro
           <line x1={80} x2={WIDTH - 80} y1={320} y2={320} className="text-line" strokeWidth={3} />
           {[...strokes, current].map((points, i) => points.length > 0 && <path key={i} d={`M${points.map((point) => point.join(' ')).join('L')}`} />)}
         </svg>
-        {isEmpty && <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-[17px] text-muted">Firma aquí con el dedo</p>}
+        {isEmpty && <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-[17px] text-muted">{placeholder}</p>}
       </div>
       {!isEmpty && (
         <button type="button" onClick={() => onChange([])} className="flex min-h-11 w-full items-center justify-center border-t border-line text-[17px] text-accent active:bg-fill">
-          Borrar y firmar otra vez
+          {isLocked ? 'Usar otra firma' : 'Borrar y firmar otra vez'}
         </button>
       )}
     </div>

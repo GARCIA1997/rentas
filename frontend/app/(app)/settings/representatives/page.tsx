@@ -6,6 +6,7 @@ import { Modal } from '@/components/Modal';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { EmptyState, ListSkeleton } from '@/components/ios/Controls';
 import { Form, FormError, FormSection, PhoneField, SwitchField, TextField, useFormId } from '@/components/ios/Form';
+import { hasSignature, SignaturePad, SignatureStrokes } from '@/components/SignaturePad';
 import { btnDestructive } from '@/components/ios/buttons';
 import { useAuth } from '@/hooks/useAuth';
 import { checkIdDocument } from '@/lib/curp';
@@ -33,6 +34,8 @@ export default function RepresentativesPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<RepresentativeInput>(emptyForm);
+  const [savedSignature, setSavedSignature] = useState<SignatureStrokes>([]);
+  const [signature, setSignature] = useState<SignatureStrokes>([]);
   const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
@@ -54,9 +57,15 @@ export default function RepresentativesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
+  const openSignature = (strokes: SignatureStrokes) => {
+    setSavedSignature(strokes);
+    setSignature(strokes);
+  };
+
   const openCreateModal = () => {
     setEditingId(null);
     setForm(emptyForm);
+    openSignature([]);
     setIsModalOpen(true);
   };
 
@@ -71,18 +80,22 @@ export default function RepresentativesPage() {
       signatureImageUrl: representative.signatureImageUrl ?? '',
       isActive: representative.isActive,
     });
+    openSignature(representative.signature ?? []);
     setIsModalOpen(true);
   };
 
   const handleSubmit = async () => {
     if (!token) return;
+    if (signature.length > 0 && !hasSignature(signature)) throw new Error('La firma quedó incompleta. Bórrala y fírmala otra vez.');
     setIsSaving(true);
+    // Sólo viaja si cambió: así la bitácora no anota una firma nueva en cada edición.
+    const data = signature === savedSignature ? form : { ...form, signature: signature.length > 0 ? signature : null };
 
     try {
       if (editingId) {
-        await representativesApi.update(editingId, form, token);
+        await representativesApi.update(editingId, data, token);
       } else {
-        await representativesApi.create(form, token);
+        await representativesApi.create(data, token);
       }
       setIsModalOpen(false);
       await loadData();
@@ -146,7 +159,7 @@ export default function RepresentativesPage() {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[17px] leading-[22px] font-semibold text-heading">{rep.fullName}</span>
-                  <span className="block truncate text-[15px] leading-5 text-muted">{[rep.position, rep.phone].filter(Boolean).join(' · ') || 'Sin cargo'}</span>
+                  <span className="block truncate text-[15px] leading-5 text-muted">{[rep.position, rep.phone, rep.signature && 'Firma guardada'].filter(Boolean).join(' · ') || 'Sin cargo'}</span>
                 </span>
                 {!rep.isActive && <span className="text-[15px] text-muted">Inactivo</span>}
                 <span className="material-symbols-outlined text-[20px] text-muted">chevron_right</span>
@@ -197,6 +210,18 @@ export default function RepresentativesPage() {
               onChange={(email) => setForm({ ...form, email })}
               autoCapitalize="none"
               autoComplete="off"
+            />
+          </FormSection>
+          <FormSection
+            title="Firma"
+            footer="Opcional. Se propone al enviar un contrato a firma electrónica, y cualquier administrador puede usarla: guárdala sólo con permiso de esta persona."
+          >
+            <SignaturePad
+              label="Firma del representante"
+              placeholder="Firmar aquí con el dedo"
+              strokes={signature}
+              onChange={setSignature}
+              isLocked={signature.length > 0 && signature === savedSignature}
             />
           </FormSection>
           <FormSection>

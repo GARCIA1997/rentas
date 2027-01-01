@@ -796,7 +796,7 @@ la intercalación de Postgres depende de la imagen y no garantiza acentos ni Ñ.
 Firma electrónica **simple**, aprobada por Alejandro (enero 2027). La firma en papel sigue disponible. Todo está en
 `contractSignatureService.js`; `/firmar?token=` es la página pública del inquilino.
 
-1. El administrador firma en la app por el representante y envía. Se guarda el PDF exacto y su SHA-256.
+1. El administrador firma en la app por el representante, o usa la que guardó en Ajustes › Representantes, y envía. Se guarda el PDF exacto y su SHA-256.
 2. El inquilino recibe el enlace (7 días), abre el contrato, lo acepta y traza su firma.
 3. La confirma con un código de 6 dígitos que llega al WhatsApp de su perfil (10 minutos, 5 intentos, 8 códigos).
 4. Se agrega la hoja de firmas (`signatureSheetPdf.js`), se activa el contrato y la copia sale a las dos partes.
@@ -808,6 +808,8 @@ Firma electrónica **simple**, aprobada por Alejandro (enero 2027). La firma en 
   administradores. Un contrato con testigo sólo se firma en papel.
 - El PDF firmado lleva adjunto el original intacto (`contrato-original.pdf`): es el que da la huella de la hoja.
 - La firma se guarda como trazos (`utils/signatureStrokes.js`), no como imagen. `SignaturePad.tsx` usa el mismo lienzo.
+- **`Representative.signature`** es la firma guardada. El servidor la toma de ahí cuando no llega un trazo, la hoja de
+  firmas lo dice (`isLandlordSignatureSaved`) y guardarla o quitarla queda en la bitácora.
 - **El administrador no debe abrir el enlace del inquilino**: abrirlo queda como prueba de que éste leyó el contrato.
 - El código nunca llega al administrador: ni la API ni Ajustes › WhatsApp lo muestran.
 - **Sustento**: Colima, Código Civil arts. 1702 y 1725 Bis. En Michoacán no se ha confirmado, así que no se cita
