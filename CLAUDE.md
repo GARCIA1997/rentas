@@ -808,6 +808,10 @@ Firma electrónica **simple**, aprobada por Alejandro (enero 2027). La firma en 
   administradores. Un contrato con testigo sólo se firma en papel.
 - El PDF firmado lleva adjunto el original intacto (`contrato-original.pdf`): es el que da la huella de la hoja.
 - La firma se guarda como trazos (`utils/signatureStrokes.js`), no como imagen. `SignaturePad.tsx` usa el mismo lienzo.
+- **Siempre se firma en pantalla completa** (`SignatureField`, en `SignaturePad.tsx`): en un teléfono de pie el lienzo va
+  girado 90° para usar el lado largo. Nunca un recuadro dentro de un formulario, que queda muy pequeño.
+- **"Firmar contrato" es la única entrada** (`SignContractModal`): Digital sigue ahí mismo hasta enviarlo, y Papel lo
+  registra. No volver a ofrecer "digital, hecho fuera de la app": se confundía con firmar y activaba el contrato sin firmas.
 - **`Representative.signature`** es la firma guardada. El servidor la toma de ahí cuando no llega un trazo, la hoja de
   firmas lo dice (`isLandlordSignatureSaved`) y guardarla o quitarla queda en la bitácora.
 - **El administrador no debe abrir el enlace del inquilino**: abrirlo queda como prueba de que éste leyó el contrato.

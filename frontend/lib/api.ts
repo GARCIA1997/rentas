@@ -725,6 +725,7 @@ export interface SignatureRequest {
 export interface ContractSignature {
   /** Lo que impide enviarlo a firma; vacío si se puede. */
   blockers: string[];
+  isWhatsAppReady: boolean;
   legalNotice: string | null;
   request: SignatureRequest | null;
 }

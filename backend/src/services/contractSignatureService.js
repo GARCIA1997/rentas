@@ -95,6 +95,7 @@ export const getSignature = async (contractId) => {
     }));
   return {
     blockers: contract.signedAt ? [] : await findBlockers(contract),
+    isWhatsAppReady: isWhatsAppReady(await getSession()),
     legalNotice: electronicSignatureBasis(jurisdiction)
       ? null
       : `No hemos confirmado que el ${jurisdiction.civilCode} equipare esta firma con la autógrafa. Hasta que lo revise un abogado, la firma en papel es la opción segura.`,
