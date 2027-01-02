@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Modal } from './Modal';
 import { useToast } from './ToastProvider';
-import { Form, FormSection, useFormId } from './ios/Form';
+import { Form, FormSection, ListRow, useFormId } from './ios/Form';
 import { useAuth } from '@/hooks/useAuth';
 import { contractRecordsApi } from '@/lib/api';
 import { compressPhoto } from '@/lib/compressPhoto';
@@ -19,12 +19,15 @@ export function SignedCopyModal({
   isReplacing,
   onClose,
   onSaved,
+  onSignElectronically,
 }: {
   contractId: string;
   isOpen: boolean;
   isReplacing: boolean;
   onClose: () => void;
   onSaved: () => void;
+  /** Sólo si el contrato aún no tiene ninguna copia con firmas. */
+  onSignElectronically?: () => void;
 }) {
   const { token } = useAuth();
   const { showToast } = useToast();
@@ -108,6 +111,11 @@ export function SignedCopyModal({
             />
           </label>
         </FormSection>
+        {onSignElectronically && files.length === 0 && (
+          <FormSection title="¿Aún no lo firman?" footer="Firmas aquí y el inquilino recibe un enlace por WhatsApp. La copia con las dos firmas se guarda sola.">
+            <ListRow icon="draw" label="Firmar contrato electrónico" onClick={onSignElectronically} />
+          </FormSection>
+        )}
       </Form>
     </Modal>
   );

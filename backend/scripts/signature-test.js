@@ -286,6 +286,51 @@ const main = async () => {
     assert.equal(await row(), null);
     assert.equal(filesIn('contract-signatures'), before - 1);
   });
+  await step('un contrato activado sin firmas se firma después, sin tocar sus pagos', async () => {
+    const id = await draft();
+    const late = `/contracts/${id}/signature`;
+    assert.equal((await post(`/contracts/${id}/mark-signed`, {})).status, 200);
+    const state = () =>
+      prisma.contract.findUnique({ where: { id }, select: { status: true, rentPayments: { orderBy: { id: 'asc' } }, property: { select: { status: true } } } });
+    const before = await state();
+    await drain();
+
+    const firstLink = tokenOf((await post(late, { strokes: STROKES })).body.request.link);
+    assert.equal((await request(late, { method: 'DELETE' })).status, 204);
+    assert.equal((await visit(`/signatures/${firstLink}`)).status, 410);
+    assert.equal((await request(`/contracts/${id}`)).body.status, 'ACTIVE');
+
+    const lateToken = tokenOf((await post(late, { strokes: STROKES })).body.request.link);
+    await prisma.contract.update({ where: { id }, data: { status: 'CANCELLED' } });
+    assert.equal((await visit(`/signatures/${lateToken}`)).status, 410, 'cancelado, el enlace no sirve');
+    await prisma.contract.update({ where: { id }, data: { status: 'ACTIVE' } });
+    await visit(`/signatures/${lateToken}/document`);
+    assert.equal((await visit(`/signatures/${lateToken}/code`, { method: 'POST' })).status, 202);
+    const { code } = await prisma.contractSignature.findUnique({ where: { contractId: id } });
+    await drain();
+    const from = sent.length;
+    const body = { strokes: STROKES, code, accepted: true };
+    const results = await Promise.all([1, 2].map(() => visit(`/signatures/${lateToken}`, { method: 'POST', body })));
+    assert.deepEqual(results.map(({ status }) => status).sort(), [200, 409], JSON.stringify(results.map((r) => r.body)));
+    assert.deepEqual(await state(), before);
+    assert.equal((await request(`/contracts/${id}/signed-copy`)).status, 200);
+    await drain();
+    assert.deepEqual(sent.slice(from).filter(({ document }) => document).map(({ phone }) => phone).sort(), [PHONE, admin.phone].sort());
+    assert.equal((await post(late, { strokes: STROKES })).status, 409);
+    await request(`/contracts/${id}`, { method: 'DELETE', body: { confirmation: tenant.fullName } });
+  });
+  await step('subir la copia en papel anula el envío y ya no se firma electrónicamente', async () => {
+    const id = await draft();
+    await post(`/contracts/${id}/mark-signed`, {});
+    const { body } = await post(`/contracts/${id}/signature`, { strokes: STROKES });
+    const form = new FormData();
+    form.append('files', new Blob([signedPdf], { type: 'application/pdf' }), 'papel.pdf');
+    const res = await fetch(`${BASE}/contracts/${id}/signed-copy`, { method: 'POST', headers: { Authorization: `Bearer ${created.token}` }, body: form });
+    assert.equal(res.status, 201);
+    assert.equal((await visit(`/signatures/${tokenOf(body.request.link)}`)).status, 410);
+    assert.equal((await post(`/contracts/${id}/signature`, { strokes: STROKES })).status, 409);
+    await request(`/contracts/${id}`, { method: 'DELETE', body: { confirmation: tenant.fullName } });
+  });
   await step('firmar en papel deja sin efecto la solicitud pendiente', async () => {
     const id = await draft();
     const { body } = await post(`/contracts/${id}/signature`, { strokes: STROKES });

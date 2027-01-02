@@ -11,7 +11,10 @@ import { Contract, contractsApi, ContractSignature, representativesApi, signatur
 
 type Method = 'digital' | 'paper';
 
-/** Firma digital con envío al inquilino, o registro de una firma en papel, sin salir de la hoja. */
+/**
+ * Firma digital con envío al inquilino, o registro de una firma en papel, sin salir de la hoja. En un
+ * contrato ya activo sólo se firma digitalmente: el papel se sube en el expediente.
+ */
 export function SignContractModal({
   contract,
   signature,
@@ -24,15 +27,16 @@ export function SignContractModal({
   signature: ContractSignature | null;
   onClose: () => void;
   onSent: (signature: ContractSignature) => void;
-  onSigned: () => void;
+  onSigned?: () => void;
 }) {
   const { token } = useAuth();
   const { showToast } = useToast();
   const formId = useFormId();
   const { fields, isBlocked, terms } = useSigningTerms(contract);
+  const isActive = Boolean(contract.signedAt);
   // Ya enviado a firma, lo único que queda por registrar aquí es que se firmó en papel.
   const isAwaiting = Boolean(signature?.request && !signature.request.isExpired);
-  const [method, setMethod] = useState<Method | null>(isAwaiting ? 'paper' : null);
+  const [method, setMethod] = useState<Method | null>(isActive ? 'digital' : isAwaiting ? 'paper' : null);
   const [strokes, setStrokes] = useState<SignatureStrokes>([]);
   const [saved, setSaved] = useState<SignatureStrokes | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -63,7 +67,7 @@ export function SignContractModal({
       if (method === 'paper') {
         await contractsApi.markSigned(contract.id, { signedDigitallyPhone: false, ...terms }, token);
         showToast('Contrato registrado como firmado en papel.', 'success');
-        onSigned();
+        onSigned?.();
       } else {
         const { whatsappQueued, ...sent } = await signaturesApi.request(contract.id, { ...(!isUsingSaved && { strokes }), ...terms }, token);
         showToast(whatsappQueued ? 'Enviado. El enlace sale por WhatsApp de 8:00 a 20:00.' : 'Listo para firmar. Comparte tú el enlace.', 'success');
@@ -86,7 +90,7 @@ export function SignContractModal({
       action={method ? { label, formId, disabled: isSaving || isBlocked || !isReady } : undefined}
     >
       <Form id={formId} onSubmit={submit}>
-        {!isAwaiting && (
+        {!isAwaiting && !isActive && (
           <FormSection title="¿Cómo se firma?">
             <ChoiceRow
               label="Digital"
@@ -134,14 +138,16 @@ export function SignContractModal({
             </FormSection>
             <FormSection
               title="2. Firma del inquilino"
-              footer="Al enviar recibe un enlace que vence en 7 días y confirma su firma con un código que le llega a ese WhatsApp. El contrato se activa cuando firma."
+              footer={`Al enviar recibe un enlace que vence en 7 días y confirma su firma con un código que le llega a ese WhatsApp. ${
+                isActive ? 'El contrato sigue activo y sus pagos no cambian.' : 'El contrato se activa cuando firma.'
+              }`}
             >
               <ValueRow label="Nombre">{contract.tenant?.fullName}</ValueRow>
               <ValueRow label="WhatsApp">{contract.tenant?.phone}</ValueRow>
             </FormSection>
           </>
         )}
-        {(method === 'paper' || (method === 'digital' && canSend)) && fields}
+        {!isActive && (method === 'paper' || (method === 'digital' && canSend)) && fields}
       </Form>
     </Modal>
   );

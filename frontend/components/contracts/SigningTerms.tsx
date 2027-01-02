@@ -11,7 +11,8 @@ import { formatMoney } from '@/lib/formatMoney';
 /** Lo que se decide al firmar, en papel o electrónicamente. En un cambio de propiedad muestra qué pasa con el anterior. */
 export function useSigningTerms(contract: Contract) {
   const { token } = useAuth();
-  const isTransfer = Boolean(contract.transferredFrom);
+  // Ya activo, estos términos se resolvieron al activarlo.
+  const isTransfer = Boolean(contract.transferredFrom) && !contract.signedAt;
   const [includeDeposit, setIncludeDeposit] = useState(!isTransfer);
   const [transfer, setTransfer] = useState<TransferPreview | null>(null);
   const [rentCredit, setRentCredit] = useState('');

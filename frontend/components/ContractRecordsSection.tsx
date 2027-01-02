@@ -19,7 +19,20 @@ const settlementDetail = (settlement: ContractRecords['settlement']) => {
 };
 
 /** Copia firmada, actas y liquidación de un contrato ya firmado. */
-export function ContractRecordsSection({ contractId, isElectronic }: { contractId: string; isElectronic: boolean }) {
+export function ContractRecordsSection({
+  contractId,
+  isElectronic,
+  isAwaitingSignature,
+  onSignElectronically,
+  onChange,
+}: {
+  contractId: string;
+  isElectronic: boolean;
+  isAwaitingSignature: boolean;
+  /** Abre la firma electrónica; ausente si el contrato ya no la admite. */
+  onSignElectronically?: () => void;
+  onChange: () => void;
+}) {
   const { token } = useAuth();
   const { showToast } = useToast();
   const router = useRouter();
@@ -75,7 +88,7 @@ export function ContractRecordsSection({ contractId, isElectronic }: { contractI
         <ListRow
           icon="history_edu"
           label="Contrato con firmas"
-          detail={isElectronic ? 'Firma electrónica, con su hoja de firmas' : records.signedCopy ? `Guardado el ${formatDate(records.signedCopy.createdAt)}` : 'Sube el PDF o fotos de las hojas'}
+          detail={isElectronic ? 'Firma electrónica, con su hoja de firmas' : records.signedCopy ? `Guardado el ${formatDate(records.signedCopy.createdAt)}` : isAwaitingSignature ? 'Esperando la firma del inquilino' : 'Fírmenlo aquí, o sube el PDF o fotos'}
           value={records.signedCopy ? undefined : 'Agregar'}
           trailingIcon={records.signedCopy ? 'download' : 'chevron_right'}
           disabled={isBusy}
@@ -101,7 +114,18 @@ export function ContractRecordsSection({ contractId, isElectronic }: { contractI
         isOpen={isUploadOpen}
         isReplacing={Boolean(records.signedCopy)}
         onClose={() => setIsUploadOpen(false)}
-        onSaved={load}
+        onSaved={() => {
+          load();
+          onChange();
+        }}
+        onSignElectronically={
+          onSignElectronically && !records.signedCopy && !isAwaitingSignature
+            ? () => {
+                setIsUploadOpen(false);
+                onSignElectronically();
+              }
+            : undefined
+        }
       />
     </>
   );

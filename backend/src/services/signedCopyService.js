@@ -2,6 +2,7 @@ import { prisma } from '../db/prisma.js';
 import { recordAudit } from './auditService.js';
 import { getMyTenant } from './meService.js';
 import { generatePdfBuffer } from './pdfService.js';
+import { discardPendingSignature, removeSignatureFile } from './pendingSignature.js';
 import { isPdf, normalizePhoto, removeUpload, saveUpload, uploadPath } from './uploadStorage.js';
 
 const FOLDER = 'signed-contracts';
@@ -49,10 +50,16 @@ export const saveSignedCopy = async (contractId, files, adminId) => {
 
   let previous;
   let saved;
+  let discardedFile;
   try {
-    [previous, saved] = await prisma.$transaction(async (tx) => {
+    [previous, saved, discardedFile] = await prisma.$transaction(async (tx) => {
       // El candado evita que dos reemplazos simultáneos dejen un archivo huérfano.
       await tx.$queryRaw`SELECT "id" FROM "Contract" WHERE "id" = ${contractId} FOR UPDATE`;
+      // Con la copia en papel, un envío a firma a medias queda sin efecto.
+      const discarded = await discardPendingSignature(tx, contractId);
+      if (await tx.contractSignature.count({ where: { contractId } })) {
+        throw { status: 409, message: 'El inquilino acaba de firmar este contrato electrónicamente' };
+      }
       const current = await tx.signedCopy.findUnique({ where: { contractId } });
       const data = { fileName, uploadedBy: adminId, createdAt: new Date() };
       const copy = await tx.signedCopy.upsert({
@@ -70,13 +77,14 @@ export const saveSignedCopy = async (contractId, files, adminId) => {
           summary: `Reemplazó la copia firmada del contrato de ${contract.tenant.fullName} en ${contract.property.name}`,
         });
       }
-      return [current, copy];
+      return [current, copy, discarded];
     });
   } catch (error) {
     await removeUpload(FOLDER, fileName);
     throw error;
   }
   if (previous) await removeUpload(FOLDER, previous.fileName);
+  await removeSignatureFile(discardedFile);
   return saved;
 };
 

@@ -16,7 +16,18 @@ const describeMessage = (message: SignatureRequest['message']) => {
 };
 
 /** Seguimiento de un contrato que espera la firma del inquilino. */
-export function PendingSignatureSection({ contractId, request, onChange }: { contractId: string; request: SignatureRequest; onChange: () => Promise<unknown> }) {
+export function PendingSignatureSection({
+  contractId,
+  isActive,
+  request,
+  onChange,
+}: {
+  contractId: string;
+  /** El contrato ya estaba activo: cancelar el envío no lo regresa a borrador. */
+  isActive: boolean;
+  request: SignatureRequest;
+  onChange: () => Promise<unknown>;
+}) {
   const { token } = useAuth();
   const { showToast } = useToast();
   const confirm = useConfirm();
@@ -37,7 +48,7 @@ export function PendingSignatureSection({ contractId, request, onChange }: { con
   const cancel = async () => {
     const confirmed = await confirm({
       title: 'Cancelar la firma',
-      message: 'El enlace dejará de servir y podrás editar el contrato. Para firmarlo habrá que enviarlo otra vez.',
+      message: `El enlace dejará de servir${isActive ? '; el contrato sigue activo' : ' y podrás editar el contrato'}. Para firmarlo habrá que enviarlo otra vez.`,
       confirmLabel: 'Cancelar la firma',
       cancelLabel: 'Volver',
       destructive: true,

@@ -173,9 +173,9 @@ export default function ContractDetailPage() {
     setSignature(await signaturesApi.get(contractId, token));
   };
 
-  // Después del contrato: si aún no se firma, dice si se puede enviar o qué falta.
+  // Después del contrato: sin firma electrónica, dice si se puede enviar o qué falta.
   useEffect(() => {
-    if (contract && !contract.signedAt) loadSignature().catch(() => setSignature(null));
+    if (contract && !contract.signature?.signedAt) loadSignature().catch(() => setSignature(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contract]);
 
@@ -256,10 +256,11 @@ export default function ContractDetailPage() {
     );
   }
 
-  const request = contract.signedAt ? null : signature?.request;
+  const isActive = contract.status === 'ACTIVE';
+  const request = contract.signature?.signedAt || (contract.signedAt && !isActive) ? null : signature?.request;
   const isAwaitingSignature = Boolean(request && !request.isExpired);
   const canEdit = !contract.signedAt && !isAwaitingSignature;
-  const canCancel = contract.status === 'ACTIVE';
+  const canCancel = isActive;
   const canRenew = isRenewable(contract);
   const canTransfer = ['ACTIVE', 'EXPIRED'].includes(contract.status) && !contract.transferredTo?.length;
 
@@ -447,7 +448,7 @@ export default function ContractDetailPage() {
                 ['event_busy', 'Fecha de término', contract.endDate ? formatDate(contract.endDate) : '—'],
                 ['today', 'Día de corte y pago', `Día ${String(contract.paymentDay).padStart(2, '0')} de cada mes`],
                 ['badge', 'Plantilla', contract.templateName ?? '—'],
-                ['history_edu', 'Firma', contract.signedAt ? `${formatDate(contract.signedAt)} · ${contract.signature ? 'Electrónica' : contract.signedDigitallyPhone ? 'Digital' : 'Física'}` : 'Pendiente'],
+                ['history_edu', 'Firma', contract.signedAt ? `${formatDate(contract.signedAt)} · ${contract.signature?.signedAt ? 'Electrónica' : contract.signedDigitallyPhone ? 'Digital' : 'Física'}` : 'Pendiente'],
               ].map(([icon, label, value]) => (
                 <div key={label} className="flex justify-between py-1 border-b border-line gap-3">
                   <dt className="text-subtle flex items-center gap-1.5 whitespace-nowrap">
@@ -575,10 +576,19 @@ export default function ContractDetailPage() {
             </article>
           )}
 
-          {contract.signedAt && <ContractRecordsSection contractId={contract.id} isElectronic={Boolean(contract.signature)} />}
+          {contract.signedAt && (
+            <ContractRecordsSection
+              key={contract.signature?.signedAt ?? 'pendiente'}
+              contractId={contract.id}
+              isElectronic={Boolean(contract.signature?.signedAt)}
+              isAwaitingSignature={isAwaitingSignature}
+              onSignElectronically={isActive && !contract.signature?.signedAt ? () => setIsSignOpen(true) : undefined}
+              onChange={() => loadContract({ silent: true })}
+            />
+          )}
 
           {request && isAwaitingSignature && (
-            <PendingSignatureSection contractId={contract.id} request={request} onChange={() => loadContract({ silent: true })} />
+            <PendingSignatureSection contractId={contract.id} isActive={Boolean(contract.signedAt)} request={request} onChange={() => loadContract({ silent: true })} />
           )}
 
           {request?.isExpired && (
