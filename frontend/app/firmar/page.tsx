@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { BrandLogo } from '@/components/BrandLogo';
 import { btnNeutral, btnPrimary } from '@/components/ios/buttons';
 import { Form, FormSection, ListRow, SwitchField, TextField, ValueRow } from '@/components/ios/Form';
-import { hasSignature, SignaturePad, SignatureStrokes } from '@/components/SignaturePad';
+import { SignatureField, SignatureStrokes } from '@/components/SignaturePad';
 import { PublicSignature, signaturesApi } from '@/lib/api';
 import { formatDate } from '@/lib/formatDate';
 import { formatMoney } from '@/lib/formatMoney';
@@ -47,7 +47,7 @@ function SignForm({ token, signature, onSigned }: { token: string; signature: Pu
     return () => clearTimeout(timer);
   }, [wait]);
 
-  const isReady = isAccepted && hasSignature(strokes);
+  const isReady = isAccepted && strokes.length > 0;
 
   // Un solo formulario con dos pasos: así el error de cualquiera sale en el mismo lugar.
   const submit = async (action: 'code' | 'sign') => {
@@ -76,7 +76,7 @@ function SignForm({ token, signature, onSigned }: { token: string; signature: Pu
     <Form onSubmit={() => submit(hasCode ? 'sign' : 'code')}>
       <FormSection title="Tu firma">
         <SwitchField label="Acepto el contrato" detail={signature.consentText} checked={isAccepted} onChange={setIsAccepted} />
-        <SignaturePad label="Tu firma" strokes={strokes} onChange={setStrokes} />
+        <SignatureField title={`Firma de ${signature.tenantName}`} strokes={strokes} onChange={setStrokes} />
       </FormSection>
       {hasCode && (
         <FormSection

@@ -1,5 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { addDays, mexicoToday } from './mexicoDate.js';
 import {
   calculateSuggestedRent,
   getNextPaymentDateFromDay,
@@ -38,7 +39,8 @@ describe('getNextPaymentDateFromDay', () => {
 });
 
 describe('isContractRenewalEligible', () => {
-  const enDias = (dias) => new Date(Date.now() + dias * 24 * 60 * 60 * 1000);
+  // Días de calendario en México: con la hora UTC, de noche "ayer" todavía era hoy.
+  const enDias = (dias) => addDays(mexicoToday(), dias);
 
   test('es elegible un contrato ACTIVE que vence dentro de 2 meses', () => {
     assert.equal(isContractRenewalEligible({ status: 'ACTIVE', endDate: enDias(30) }), true);

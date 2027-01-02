@@ -93,7 +93,8 @@ export const contractSignedMessage = (contract, { isElectronic = false } = {}) =
   referenceId: contract.id,
   // Sin representante el PDF saldría con el arrendador "No asignado".
   hasDocument: Boolean(contract.representativeId),
-  dedupeKey: `CONTRACT_SIGNED:${contract.id}`,
+  // Clave propia: un contrato activado antes sin firmas ya mandó la otra.
+  dedupeKey: `CONTRACT_SIGNED:${contract.id}${isElectronic ? ':electronic' : ''}`,
   body: compose(
     isElectronic
       ? `${greeting(contract.tenant)}, tu contrato quedó firmado. Te compartimos tu copia con las firmas de ambas partes.`

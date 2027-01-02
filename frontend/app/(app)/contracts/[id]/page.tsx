@@ -8,8 +8,7 @@ import { DeleteRecordModal } from '@/components/DeleteRecordModal';
 import { Modal } from '@/components/Modal';
 import { ContractEditModal } from '@/components/contracts/ContractEditModal';
 import { PendingSignatureSection } from '@/components/contracts/PendingSignatureSection';
-import { SendToSignModal } from '@/components/contracts/SendToSignModal';
-import { SignedModal } from '@/components/contracts/SignedModal';
+import { SignContractModal } from '@/components/contracts/SignContractModal';
 import { TransferRows } from '@/components/contracts/TransferRows';
 import { LegalWarnings } from '@/components/contracts/LegalWarnings';
 import { ChoiceRow, Form, FormError, FormSection, SwitchField, TextAreaField, ValueRow, useFormId } from '@/components/ios/Form';
@@ -145,9 +144,8 @@ export default function ContractDetailPage() {
   const [isCancelOpen, setIsCancelOpen] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
-  const [isSignedOpen, setIsSignedOpen] = useState(false);
+  const [isSignOpen, setIsSignOpen] = useState(false);
   const [isStoppingRenewal, setIsStoppingRenewal] = useState(false);
-  const [isSendOpen, setIsSendOpen] = useState(false);
   const [signature, setSignature] = useState<ContractSignature | null>(null);
   const [payments, setPayments] = useState<RentPayment[]>([]);
 
@@ -175,9 +173,9 @@ export default function ContractDetailPage() {
     setSignature(await signaturesApi.get(contractId, token));
   };
 
-  // Después del contrato: si aún no se firma, dice si se puede enviar o qué falta.
+  // Después del contrato: sin firma electrónica, dice si se puede enviar o qué falta.
   useEffect(() => {
-    if (contract && !contract.signedAt) loadSignature().catch(() => setSignature(null));
+    if (contract && !contract.signature?.signedAt) loadSignature().catch(() => setSignature(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contract]);
 
@@ -258,11 +256,11 @@ export default function ContractDetailPage() {
     );
   }
 
-  const request = contract.signedAt ? null : signature?.request;
+  const isActive = contract.status === 'ACTIVE';
+  const request = contract.signature?.signedAt || (contract.signedAt && !isActive) ? null : signature?.request;
   const isAwaitingSignature = Boolean(request && !request.isExpired);
-  const canSendToSign = Boolean(!contract.signedAt && signature && !isAwaitingSignature && signature.blockers.length === 0);
   const canEdit = !contract.signedAt && !isAwaitingSignature;
-  const canCancel = contract.status === 'ACTIVE';
+  const canCancel = isActive;
   const canRenew = isRenewable(contract);
   const canTransfer = ['ACTIVE', 'EXPIRED'].includes(contract.status) && !contract.transferredTo?.length;
 
@@ -450,7 +448,7 @@ export default function ContractDetailPage() {
                 ['event_busy', 'Fecha de término', contract.endDate ? formatDate(contract.endDate) : '—'],
                 ['today', 'Día de corte y pago', `Día ${String(contract.paymentDay).padStart(2, '0')} de cada mes`],
                 ['badge', 'Plantilla', contract.templateName ?? '—'],
-                ['history_edu', 'Firma', contract.signedAt ? `${formatDate(contract.signedAt)} · ${contract.signature ? 'Electrónica' : contract.signedDigitallyPhone ? 'Digital' : 'Física'}` : 'Pendiente'],
+                ['history_edu', 'Firma', contract.signedAt ? `${formatDate(contract.signedAt)} · ${contract.signature?.signedAt ? 'Electrónica' : contract.signedDigitallyPhone ? 'Digital' : 'Física'}` : 'Pendiente'],
               ].map(([icon, label, value]) => (
                 <div key={label} className="flex justify-between py-1 border-b border-line gap-3">
                   <dt className="text-subtle flex items-center gap-1.5 whitespace-nowrap">
@@ -578,20 +576,24 @@ export default function ContractDetailPage() {
             </article>
           )}
 
-          {contract.signedAt && <ContractRecordsSection contractId={contract.id} isElectronic={Boolean(contract.signature)} />}
-
-          {request && isAwaitingSignature && (
-            <PendingSignatureSection contractId={contract.id} request={request} onChange={() => loadContract({ silent: true })} />
+          {contract.signedAt && (
+            <ContractRecordsSection
+              key={contract.signature?.signedAt ?? 'pendiente'}
+              contractId={contract.id}
+              isElectronic={Boolean(contract.signature?.signedAt)}
+              isAwaitingSignature={isAwaitingSignature}
+              onSignElectronically={isActive && !contract.signature?.signedAt ? () => setIsSignOpen(true) : undefined}
+              onChange={() => loadContract({ silent: true })}
+            />
           )}
 
-          {!contract.signedAt && signature && !isAwaitingSignature && (request?.isExpired || signature.blockers.length > 0) && (
+          {request && isAwaitingSignature && (
+            <PendingSignatureSection contractId={contract.id} isActive={Boolean(contract.signedAt)} request={request} onChange={() => loadContract({ silent: true })} />
+          )}
+
+          {request?.isExpired && (
             <FormSection title="Firma electrónica">
-              {request?.isExpired && <p className="px-4 py-3 text-[15px] leading-5 text-muted">El enlace venció sin que el inquilino firmara. Puedes enviarlo otra vez.</p>}
-              {signature.blockers.map((blocker) => (
-                <p key={blocker} className="px-4 py-3 text-[15px] leading-5 text-muted">
-                  {blocker}
-                </p>
-              ))}
+              <p className="px-4 py-3 text-[15px] leading-5 text-muted">El enlace venció sin que el inquilino firmara. Puedes enviarlo otra vez.</p>
             </FormSection>
           )}
 
@@ -602,14 +604,9 @@ export default function ContractDetailPage() {
           )}
 
           <section aria-label="Acciones" className="flex flex-col gap-3">
-            {canSendToSign && (
-              <button type="button" onClick={() => setIsSendOpen(true)} className={btnPrimary}>
-                Enviar a firma por WhatsApp
-              </button>
-            )}
             {!contract.signedAt && contract.status !== 'CANCELLED' && (
-              <button type="button" onClick={() => setIsSignedOpen(true)} className={canSendToSign || isAwaitingSignature ? btnNeutral : btnPrimary}>
-                Marcar como firmado
+              <button type="button" onClick={() => setIsSignOpen(true)} className={isAwaitingSignature ? btnNeutral : btnPrimary}>
+                {isAwaitingSignature ? 'Ya se firmó en papel' : 'Firmar contrato'}
               </button>
             )}
             {canRenew && (
@@ -675,10 +672,15 @@ export default function ContractDetailPage() {
       {isDeleteOpen && (
         <DeleteRecordModal kind="contract" id={contract.id} onClose={() => setIsDeleteOpen(false)} onDeleted={() => finishTo('/contracts')} />
       )}
-      {isSendOpen && signature && (
-        <SendToSignModal contract={contract} legalNotice={signature.legalNotice} onClose={() => setIsSendOpen(false)} onSent={setSignature} />
+      {isSignOpen && (
+        <SignContractModal
+          contract={contract}
+          signature={signature}
+          onClose={() => setIsSignOpen(false)}
+          onSent={setSignature}
+          onSigned={() => loadContract({ silent: true })}
+        />
       )}
-      {isSignedOpen && <SignedModal contract={contract} onClose={() => setIsSignedOpen(false)} onSigned={() => loadContract({ silent: true })} />}
     </ProtectedRoute>
   );
 }

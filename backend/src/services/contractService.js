@@ -436,7 +436,7 @@ export const removeContractPdf = (id) => fs.promises.rm(path.join(UPLOADS_DIR, `
 
 // Serializa las firmas de una misma propiedad y relee el contrato ya con el candado: la
 // segunda de dos peticiones simultáneas ve lo que dejó la primera.
-export const lockForSigning = async (tx, id) => {
+export const lockContract = async (tx, id) => {
   await lockProperties(tx, id);
   await tx.$queryRaw`SELECT "id" FROM "Contract" WHERE "id" = ${id} FOR UPDATE`;
   const contract = await tx.contract.findUnique({ where: { id }, include: includeRelations });
@@ -444,6 +444,11 @@ export const lockForSigning = async (tx, id) => {
   if (!contract) {
     throw { status: 404, message: 'Contrato no encontrado' };
   }
+  return contract;
+};
+
+export const lockForSigning = async (tx, id) => {
+  const contract = await lockContract(tx, id);
   if (contract.signedAt) {
     throw { status: 409, message: 'Este contrato ya está firmado' };
   }
@@ -463,6 +468,12 @@ export const assertPropertyAvailable = async (tx, contract) => {
       message: `La propiedad ya tiene un contrato vigente con ${conflict.tenant.fullName} en esas fechas. Cancélalo antes de firmar este.`,
     };
   }
+};
+
+const enqueueSignedCopies = async (tx, contract, adminPhone) => {
+  const copies = [contractSignedMessage(contract, { isElectronic: true })];
+  if (adminPhone) copies.push(contractSignedAdminMessage(contract, adminPhone));
+  await enqueue(copies, tx);
 };
 
 /**
@@ -514,9 +525,7 @@ export const activateContract = async (tx, contract, { signedDigitallyPhone, inc
   await tx.property.update({ where: { id: contract.propertyId }, data: { status: 'OCUPADA' } });
 
   if (signature) {
-    const copies = [contractSignedMessage(signed, { isElectronic: true })];
-    if (signature.adminPhone) copies.push(contractSignedAdminMessage(signed, signature.adminPhone));
-    await enqueue(copies, tx);
+    await enqueueSignedCopies(tx, signed, signature.adminPhone);
   } else if (!isBackfilled(signed.startDate, signed.signedAt)) {
     await enqueue([contractSignedMessage(signed)], tx);
   }
@@ -529,6 +538,25 @@ export const activateContract = async (tx, contract, { signedDigitallyPhone, inc
   });
 
   return signed;
+};
+
+/**
+ * La firma electrónica de un contrato que ya estaba activo sin copia firmada. Sólo agrega la firma:
+ * sus pagos, su estado y la propiedad quedan como están.
+ */
+export const attachSignature = async (tx, contract, { signedAt, adminPhone }) => {
+  const signed = await tx.contract.update({
+    where: { id: contract.id },
+    data: { signedAt, signedDigitallyPhone: true, documentUrl: documentUrlOf(contract.id) },
+    include: includeRelations,
+  });
+  await enqueueSignedCopies(tx, signed, adminPhone);
+  await recordAudit(tx, {
+    action: 'SIGNED',
+    entityType: 'Contract',
+    entityId: contract.id,
+    summary: `Firmó electrónicamente el contrato de ${describeContract(contract)}, que ya estaba activo`,
+  });
 };
 
 /** Registra una firma hecha fuera de la app. Una firma electrónica a medias queda sin efecto. */

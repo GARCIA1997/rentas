@@ -9,8 +9,9 @@ import { recordAudit, runAsActor } from './auditService.js';
 import {
   activateContract,
   assertPropertyAvailable,
+  attachSignature,
   getContract,
-  lockForSigning,
+  lockContract,
   renderContractPdf,
   saveContractPdf,
 } from './contractService.js';
@@ -50,19 +51,41 @@ const withContract = {
 
 const isWhatsAppReady = (session) => session.enabled && session.status === 'CONNECTED' && isWorkerOnline(session);
 
+/**
+ * Se firma un borrador o un contrato que se marcó como firmado y sigue activo sin copia con firmas.
+ * En el segundo caso la firma se agrega después, sin volver a activarlo.
+ */
+const assertSignable = async (db, contract) => {
+  if (contract.signature?.signedAt) throw { status: 409, message: 'Este contrato ya está firmado' };
+  if (!contract.signedAt) return;
+  if (contract.status !== 'ACTIVE') throw { status: 409, message: 'Este contrato ya terminó: no se puede enviar a firma' };
+  if ((await db.signedCopy.count({ where: { contractId: contract.id } })) > 0) {
+    throw { status: 409, message: 'Este contrato ya tiene su copia con firmas' };
+  }
+};
+
 /** Lo que impide enviarlo a firma. Se revisa todo antes, para no fallar cuando el inquilino ya firmó. */
 const findBlockers = async (contract) => {
   const blockers = [];
   if (!isWhatsAppReady(await getSession())) {
     blockers.push('WhatsApp no está conectado o sus envíos están apagados. Revísalo en Ajustes: por ahí llega el código de firma.');
   }
-  if (!contract.representative) blockers.push('Elige un representante: es quien firma como arrendador.');
+  if (!contract.representative) {
+    blockers.push(
+      contract.signedAt
+        ? 'El contrato se activó sin representante, que es quien firma como arrendador, y ya no se puede editar. Sube la copia firmada en papel.'
+        : 'Elige un representante: es quien firma como arrendador.'
+    );
+  }
   if (!/^\d{10}$/.test(contract.tenant.phone ?? '')) blockers.push('El inquilino no tiene un teléfono de 10 dígitos en su perfil.');
   if (contract.witnessInfo?.name) blockers.push('Este contrato lleva la firma de un testigo. Fírmenlo en papel.');
   const addReason = (error) => {
     if (!error.status) throw error;
     blockers.push(error.message);
   };
+  await assertSignable(prisma, contract).catch(addReason);
+  // Ya activo, su propiedad y su cambio se resolvieron al activarlo.
+  if (contract.signedAt) return blockers;
   if (contract.transferredFromId) {
     await previewTransfer(contract.id).then((preview) => blockers.push(...preview.blockers), addReason);
   }
@@ -94,7 +117,8 @@ export const getSignature = async (contractId) => {
       select: { status: true, lastError: true },
     }));
   return {
-    blockers: contract.signedAt ? [] : await findBlockers(contract),
+    blockers: contract.signature?.signedAt ? [] : await findBlockers(contract),
+    isWhatsAppReady: isWhatsAppReady(await getSession()),
     legalNotice: electronicSignatureBasis(jurisdiction)
       ? null
       : `No hemos confirmado que el ${jurisdiction.civilCode} equipare esta firma con la autógrafa. Hasta que lo revise un abogado, la firma en papel es la opción segura.`,
@@ -104,7 +128,7 @@ export const getSignature = async (contractId) => {
 
 export const requestSignature = async (contractId, { strokes, includeDeposit, rentCredit }, { user, ip, device }) => {
   const contract = await getContract(contractId);
-  if (contract.signedAt) throw { status: 409, message: 'Este contrato ya está firmado' };
+  await assertSignable(prisma, contract);
   const [blocker] = await findBlockers(contract);
   if (blocker) throw { status: 409, message: blocker };
 
@@ -118,7 +142,8 @@ export const requestSignature = async (contractId, { strokes, includeDeposit, re
   let result;
   try {
     result = await prisma.$transaction(async (tx) => {
-      const current = await lockForSigning(tx, contractId);
+      const current = await lockContract(tx, contractId);
+      await assertSignable(tx, current);
       // El PDF se generó antes del candado: si alguien editó entretanto, describe otros términos.
       if (+current.updatedAt !== +contract.updatedAt) {
         throw { status: 409, message: 'El contrato cambió mientras se preparaba. Revísalo y vuelve a enviarlo.' };
@@ -180,7 +205,8 @@ export const resendRequest = async (contractId) => {
 
 export const cancelRequest = async (contractId) => {
   const fileName = await prisma.$transaction(async (tx) => {
-    const contract = await lockForSigning(tx, contractId);
+    const contract = await lockContract(tx, contractId);
+    if (contract.signature?.signedAt) throw { status: 409, message: 'Este contrato ya está firmado' };
     const discarded = await discardPendingSignature(tx, contractId);
     if (!discarded) throw { status: 404, message: 'Este contrato no tiene una firma pendiente' };
     await recordAudit(tx, {
@@ -206,7 +232,9 @@ export const getRequestedDocumentPath = async (contractId) => {
 const findByToken = async (token) => {
   const signature = await prisma.contractSignature.findUnique({ where: { token }, include: withContract });
   // También al ya firmado: el enlace sigue abriendo la copia hasta su vencimiento, y no más.
-  if (!signature || signature.expiresAt < new Date()) {
+  // Si el contrato terminó o se canceló mientras esperaba la firma, tampoco.
+  const isOver = signature && !signature.signedAt && ['CANCELLED', 'EXPIRED'].includes(signature.contract.status);
+  if (!signature || isOver || signature.expiresAt < new Date()) {
     throw { status: 410, message: 'Este enlace ya no sirve. Pide uno nuevo al administrador.' };
   }
   return signature;
@@ -330,7 +358,8 @@ export const signContract = async (token, { strokes, code }, { ip, device }) => 
   try {
     await runAsActor({ id: null, firstName: pending.tenantName, lastName: '' }, () =>
       prisma.$transaction(async (tx) => {
-        const locked = await lockForSigning(tx, contract.id);
+        const locked = await lockContract(tx, contract.id);
+        await assertSignable(tx, locked);
         // El código es la condición: si entretanto se canceló, se pidió otro o ya se firmó, no aplica.
         const { count } = await tx.contractSignature.updateMany({
           where: { id: pending.id, signedAt: null, code },
@@ -339,18 +368,20 @@ export const signContract = async (token, { strokes, code }, { ip, device }) => 
         if (count === 0) throw { status: 409, message: 'Esta solicitud cambió. Abre el enlace de nuevo.' };
         const admin = await tx.user.findUnique({ where: { id: pending.landlordUserId }, select: { phone: true } });
         await tx.signedCopy.create({ data: { contractId: contract.id, fileName: copyName } });
-        await activateContract(tx, locked, {
-          signedDigitallyPhone: true,
-          includeDeposit: pending.includeDeposit,
-          rentCredit: pending.rentCredit === null ? undefined : Number(pending.rentCredit),
-          signature: {
-            signedAt: evidence.signedAt,
-            adminPhone: admin?.phone ?? null,
-          },
-        }).catch((error) => {
-          // El motivo es para el administrador: puede nombrar a otro inquilino.
-          throw error.status ? { isActivation: true, reason: error.message } : error;
-        });
+        const signature = { signedAt: evidence.signedAt, adminPhone: admin?.phone ?? null };
+        if (locked.signedAt) {
+          await attachSignature(tx, locked, signature);
+        } else {
+          await activateContract(tx, locked, {
+            signedDigitallyPhone: true,
+            includeDeposit: pending.includeDeposit,
+            rentCredit: pending.rentCredit === null ? undefined : Number(pending.rentCredit),
+            signature,
+          }).catch((error) => {
+            // El motivo es para el administrador: puede nombrar a otro inquilino.
+            throw error.status ? { isActivation: true, reason: error.message } : error;
+          });
+        }
         // Al final: si algo de lo anterior falla, no se pisa el PDF del borrador.
         saveContractPdf(contract.id, signedPdf);
       })

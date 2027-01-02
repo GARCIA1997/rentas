@@ -6,7 +6,7 @@ import { Modal } from '@/components/Modal';
 import { BarButton, NavigationBar } from '@/components/ios/NavigationBar';
 import { EmptyState, ListSkeleton } from '@/components/ios/Controls';
 import { Form, FormError, FormSection, PhoneField, SwitchField, TextField, useFormId } from '@/components/ios/Form';
-import { hasSignature, SignaturePad, SignatureStrokes } from '@/components/SignaturePad';
+import { SignatureField, SignatureStrokes } from '@/components/SignaturePad';
 import { btnDestructive } from '@/components/ios/buttons';
 import { useAuth } from '@/hooks/useAuth';
 import { checkIdDocument } from '@/lib/curp';
@@ -86,7 +86,6 @@ export default function RepresentativesPage() {
 
   const handleSubmit = async () => {
     if (!token) return;
-    if (signature.length > 0 && !hasSignature(signature)) throw new Error('La firma quedó incompleta. Bórrala y fírmala otra vez.');
     setIsSaving(true);
     // Sólo viaja si cambió: así la bitácora no anota una firma nueva en cada edición.
     const data = signature === savedSignature ? form : { ...form, signature: signature.length > 0 ? signature : null };
@@ -216,12 +215,11 @@ export default function RepresentativesPage() {
             title="Firma"
             footer="Opcional. Se propone al enviar un contrato a firma electrónica, y cualquier administrador puede usarla: guárdala sólo con permiso de esta persona."
           >
-            <SignaturePad
-              label="Firma del representante"
-              placeholder="Firmar aquí con el dedo"
+            <SignatureField
+              title={form.fullName ? `Firma de ${form.fullName}` : 'Firma del representante'}
               strokes={signature}
               onChange={setSignature}
-              isLocked={signature.length > 0 && signature === savedSignature}
+              onRemove={() => setSignature([])}
             />
           </FormSection>
           <FormSection>

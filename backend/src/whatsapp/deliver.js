@@ -21,7 +21,7 @@ const reasonToCancel = async (message) => {
 
   if (message.kind === 'SIGNATURE_REQUEST') {
     const pending = await prisma.contractSignature.count({
-      where: { id: message.referenceId, signedAt: null, expiresAt: { gt: new Date() } },
+      where: { id: message.referenceId, signedAt: null, expiresAt: { gt: new Date() }, contract: { status: { notIn: ['CANCELLED', 'EXPIRED'] } } },
     });
     return pending > 0 ? null : 'La solicitud de firma ya no está vigente';
   }
