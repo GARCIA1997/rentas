@@ -1,13 +1,22 @@
 import { prisma } from '../db/prisma.js';
 import { sendPushToUsers } from './pushService.js';
 
-// Notificación in-app más push con el mismo destino.
-export const notifyUsers = async (userIds, notificationType, message, url) => {
+// Notificación in-app más push con el mismo destino. Cada canal tiene su interruptor en Ajustes: el de
+// la app es notificationsEnabled; el push se apaga dando de baja el dispositivo.
+export const notifyUsers = async (userIds, notificationType, message, url, title) => {
   if (userIds.length === 0) return;
-  await prisma.notificationLog.createMany({
-    data: userIds.map((userId) => ({ userId, notificationType, whatsappMessage: message })),
+  const readers = await prisma.user.findMany({
+    where: { id: { in: userIds }, notificationsEnabled: true },
+    select: { id: true },
   });
-  await sendPushToUsers(userIds, { title: 'KsaRed', body: message, url });
+  await prisma.notificationLog.createMany({
+    data: readers.map(({ id }) => ({
+      userId: id,
+      notificationType,
+      whatsappMessage: title ? `${title}. ${message}` : message,
+    })),
+  });
+  await sendPushToUsers(userIds, { title: title ?? 'KsaRed', body: message, url });
 };
 
 export const notifyAdmins = async (notificationType, message, url) => {

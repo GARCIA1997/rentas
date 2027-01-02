@@ -78,7 +78,7 @@ export default function PrivacyPage() {
 
       <Section title="Cómo limitar su uso">
         <p>
-          Para dejar de recibir WhatsApp, avisa al responsable. Las notificaciones se apagan en Ajustes. También puedes pedir que se limite cualquier uso que
+          Para dejar de recibir WhatsApp, responde BAJA o avisa al responsable. Las notificaciones se apagan en Ajustes. También puedes pedir que se limite cualquier uso que
           no sea necesario para tu renta.
         </p>
       </Section>

@@ -7,5 +7,7 @@ export const RULES_VERSION = '2026-12-27';
 
 const baseUrl = () => (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '');
 
+export const appUrl = (path) => `${baseUrl()}${path}`;
+
 /** Portada pública con las reglas, el aviso de privacidad y los términos: el único enlace que se comparte. */
-export const legalUrl = () => `${baseUrl()}/legal`;
+export const legalUrl = () => appUrl('/legal');

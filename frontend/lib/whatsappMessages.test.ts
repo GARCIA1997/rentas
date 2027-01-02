@@ -14,7 +14,7 @@ const payment = {
 } as Parameters<typeof receiptText>[0];
 
 test('el recordatorio a mano cobra el saldo y lleva el enlace legal', () => {
-  const text = reminderText(payment, { isOverdue: false, legalUrl });
+  const text = reminderText(payment, { daysLeft: 2, legalUrl });
   assert.match(text, /^Hola María, te recordamos tu próximo pago\.\n\n\*Renta de enero de 2027\*/);
   assert.match(text, /Fecha límite: martes 5 de enero\n/);
   assert.match(text, /\*Por pagar: \$3,500\*/);
@@ -22,7 +22,11 @@ test('el recordatorio a mano cobra el saldo y lleva el enlace legal', () => {
 });
 
 test('el vencido lo dice', () => {
-  assert.match(reminderText(payment, { isOverdue: true, legalUrl }), /tienes un pago vencido[^]*Venció: martes 5 de enero/);
+  assert.match(reminderText(payment, { daysLeft: -1, legalUrl }), /tienes un pago vencido[^]*Venció: martes 5 de enero/);
+});
+
+test('el del mismo día dice que es hoy', () => {
+  assert.match(reminderText(payment, { daysLeft: 0, legalUrl }), /hoy es la fecha límite[^]*Fecha límite: hoy, martes 5 de enero/);
 });
 
 test('el recibo de un abono incluye el saldo; el liquidado, no', () => {

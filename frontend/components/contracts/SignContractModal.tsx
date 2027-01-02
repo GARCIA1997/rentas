@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useSigningTerms } from './SigningTerms';
-import { ChoiceRow, Form, FormError, FormSection, ListRow, useFormId, ValueRow } from '@/components/ios/Form';
+import { ChoiceRow, Form, FormError, FormSection, ListRow, SwitchField, useFormId, ValueRow } from '@/components/ios/Form';
 import { Modal } from '@/components/Modal';
 import { SignatureField, SignatureStrokes } from '@/components/SignaturePad';
 import { useToast } from '@/components/ToastProvider';
@@ -40,6 +40,7 @@ export function SignContractModal({
   const [strokes, setStrokes] = useState<SignatureStrokes>([]);
   const [saved, setSaved] = useState<SignatureStrokes | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [authorizesWhatsApp, setAuthorizesWhatsApp] = useState(true);
   const isUsingSaved = saved !== null && strokes === saved;
   const representativeId = contract.representative?.id;
   const representativeName = contract.representative?.fullName ?? 'el representante';
@@ -65,8 +66,8 @@ export function SignContractModal({
     setIsSaving(true);
     try {
       if (method === 'paper') {
-        await contractsApi.markSigned(contract.id, { signedDigitallyPhone: false, ...terms }, token);
-        showToast('Contrato registrado como firmado en papel.', 'success');
+        await contractsApi.markSigned(contract.id, { signedDigitallyPhone: false, authorizesWhatsApp, ...terms }, token);
+        showToast('Contrato activo. Sube la copia con firmas en Expediente para que empiecen los avisos.', 'success');
         onSigned?.();
       } else {
         const { whatsappQueued, ...sent } = await signaturesApi.request(contract.id, { ...(!isUsingSaved && { strokes }), ...terms }, token);
@@ -111,6 +112,16 @@ export function SignContractModal({
             <p className="px-4 py-3 text-[15px] leading-5 text-subtle">
               El contrato queda activo en este momento y ya no se podrá editar. Regístralo sólo si las dos partes ya firmaron.
             </p>
+          </FormSection>
+        )}
+        {method === 'paper' && (
+          <FormSection footer="Los avisos empiezan cuando subes la copia con firmas en Expediente. Si antes respondió BAJA, sigue sin recibirlos.">
+            <SwitchField
+              label="Aceptó avisos por WhatsApp"
+              detail="Apágalo si el inquilino no quiere recibirlos"
+              checked={authorizesWhatsApp}
+              onChange={setAuthorizesWhatsApp}
+            />
           </FormSection>
         )}
         {method === 'digital' && !canSend && (

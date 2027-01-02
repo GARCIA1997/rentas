@@ -1,7 +1,8 @@
 import fs from 'fs/promises';
 import { prisma } from '../db/prisma.js';
 import { generateReceiptPdf } from '../services/rentPaymentService.js';
-import { generateContractPdf, getContractPdfPath } from '../services/contractService.js';
+import { getSignedCopyPath } from '../services/signedCopyService.js';
+import { mexicoToday } from '../utils/mexicoDate.js';
 import { receiptFolio } from '../utils/paymentConcept.js';
 import * as outbox from './outbox.js';
 import { isExpired } from './policy.js';
@@ -9,10 +10,11 @@ import { isExpired } from './policy.js';
 // Error que un reintento no arregla (p. ej. el número no tiene WhatsApp).
 export class PermanentError extends Error {}
 
-const REMINDERS = ['PAYMENT_UPCOMING', 'PAYMENT_OVERDUE'];
+const REMINDERS = ['PAYMENT_UPCOMING', 'PAYMENT_DUE', 'PAYMENT_OVERDUE'];
+const UNSIGNED = 'El contrato no tiene su copia con firmas';
 
 // Entre encolar y enviar pueden pasar horas: se revisa que el mensaje todavía sea cierto.
-const reasonToCancel = async (message) => {
+const reasonToCancel = async (message, now) => {
   if (message.kind === 'TEST') return null;
   // El código lo pide el propio inquilino desde la página de firma: eso autoriza ese mensaje.
   if (message.kind === 'SIGNATURE_CODE') return (await outbox.findLiveCode(message)) ? null : 'El código ya no sirve';
@@ -29,32 +31,26 @@ const reasonToCancel = async (message) => {
   if (REMINDERS.includes(message.kind) || message.kind === 'PAYMENT_RECEIPT') {
     const payment = await prisma.rentPayment.findUnique({
       where: { id: message.referenceId },
-      select: { status: true },
+      select: { status: true, dueDate: true, contract: { select: { status: true, signedCopy: { select: { id: true } } } } },
     });
     if (!payment) return 'El pago ya no existe';
+    if (!payment.contract.signedCopy) return UNSIGNED;
     if (REMINDERS.includes(message.kind) && payment.status === 'PAID') return 'El pago ya se registró';
+    if (REMINDERS.includes(message.kind) && payment.contract.status === 'CANCELLED') return 'El contrato se canceló';
+    // "Hoy" y "próximo" dejan de ser ciertos si el mensaje sale otro día.
+    if (['PAYMENT_UPCOMING', 'PAYMENT_DUE'].includes(message.kind) && payment.dueDate < mexicoToday(now)) return 'La fecha límite ya pasó';
     if (message.kind === 'PAYMENT_RECEIPT' && payment.status !== 'PAID') return 'El pago se revirtió';
   }
 
   if (message.kind === 'CONTRACT_SIGNED' || message.kind === 'CONTRACT_EXPIRING') {
     const contract = await prisma.contract.findUnique({
       where: { id: message.referenceId },
-      select: { status: true },
+      select: { status: true, signedCopy: { select: { id: true } } },
     });
     if (contract?.status !== 'ACTIVE') return 'El contrato ya no está activo';
+    if (!contract.signedCopy) return UNSIGNED;
   }
   return null;
-};
-
-// Un contrato firmado se manda tal como se generó; regenerarlo podría cambiar el texto si la
-// plantilla se editó después de la firma.
-const contractPdf = async (contractId) => {
-  const existing = await getContractPdfPath(contractId)
-    .then((path) => fs.readFile(path))
-    .catch(() => null);
-  if (existing) return existing;
-  await generateContractPdf(contractId);
-  return fs.readFile(await getContractPdfPath(contractId));
 };
 
 export const buildDocument = async (message) => {
@@ -65,13 +61,13 @@ export const buildDocument = async (message) => {
       fileName: `recibo-${receiptFolio(message.referenceId)}.pdf`,
     };
   }
-  return { content: await contractPdf(message.referenceId), fileName: 'contrato.pdf' };
+  return { content: await fs.readFile(await getSignedCopyPath(message.referenceId)), fileName: 'contrato-firmado.pdf' };
 };
 
 // Entrega un mensaje ya tomado de la cola. `provider` es el único que conoce WhatsApp.
-export const deliver = async (message, provider, { loadDocument = buildDocument } = {}) => {
+export const deliver = async (message, provider, { loadDocument = buildDocument, now = new Date() } = {}) => {
   try {
-    const reason = await reasonToCancel(message);
+    const reason = await reasonToCancel(message, now);
     if (reason) {
       await outbox.cancelMessage(message.id, reason);
       return 'CANCELLED';

@@ -10,8 +10,8 @@ import { applyRentCredit } from '../utils/rentCredit.js';
 import { addDays, mexicoToday } from '../utils/mexicoDate.js';
 import { addMonths, termEnd } from '../utils/contractTerm.js';
 import { recordAudit } from './auditService.js';
-import { enqueue } from '../whatsapp/outbox.js';
-import { contractSignedAdminMessage, contractSignedMessage, isBackfilled } from '../whatsapp/messages.js';
+import { enqueue, optIn } from '../whatsapp/outbox.js';
+import { contractSignedAdminMessage, contractSignedMessage } from '../whatsapp/messages.js';
 import { getLegalProfile } from './legalProfileService.js';
 import { lockProperties } from './contractLock.js';
 import { assertNoPendingSignature, discardPendingSignature, removeSignatureFile } from './pendingSignature.js';
@@ -471,7 +471,7 @@ export const assertPropertyAvailable = async (tx, contract) => {
 };
 
 const enqueueSignedCopies = async (tx, contract, adminPhone) => {
-  const copies = [contractSignedMessage(contract, { isElectronic: true })];
+  const copies = [contractSignedMessage(contract)];
   if (adminPhone) copies.push(contractSignedAdminMessage(contract, adminPhone));
   await enqueue(copies, tx);
 };
@@ -524,11 +524,8 @@ export const activateContract = async (tx, contract, { signedDigitallyPhone, inc
 
   await tx.property.update({ where: { id: contract.propertyId }, data: { status: 'OCUPADA' } });
 
-  if (signature) {
-    await enqueueSignedCopies(tx, signed, signature.adminPhone);
-  } else if (!isBackfilled(signed.startDate, signed.signedAt)) {
-    await enqueue([contractSignedMessage(signed)], tx);
-  }
+  // En papel se avisa al guardar la copia con firmas (signedCopyService).
+  if (signature) await enqueueSignedCopies(tx, signed, signature.adminPhone);
 
   await recordAudit(tx, {
     action: 'SIGNED',
@@ -560,10 +557,11 @@ export const attachSignature = async (tx, contract, { signedAt, adminPhone }) =>
 };
 
 /** Registra una firma hecha fuera de la app. Una firma electrónica a medias queda sin efecto. */
-export const markAsSigned = async (id, options) => {
+export const markAsSigned = async (id, { authorizesWhatsApp, ...options }) => {
   const { signed, discardedFile } = await prisma.$transaction(async (tx) => {
     const contract = await lockForSigning(tx, id);
     const discardedFile = await discardPendingSignature(tx, id);
+    if (authorizesWhatsApp) await optIn(contract.tenantId, {}, tx);
     return { signed: await activateContract(tx, contract, options), discardedFile };
   });
   await removeSignatureFile(discardedFile);

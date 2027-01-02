@@ -184,6 +184,9 @@ model Tenant {
   ineBackUrl      String?
   // Consentimiento para recibir avisos por WhatsApp. null = no autorizó, no se le envía nada.
   whatsappOptInAt DateTime?
+  // Se dio de baja. Firmar en papel no lo vuelve a autorizar; sólo él al firmar en su teléfono, o el
+  // administrador desde su perfil.
+  whatsappOptOutAt DateTime?
   // Archivado: sale de las listas y selectores, pero conserva su historial.
   archivedAt      DateTime?
   createdAt       DateTime     @default(now())
@@ -329,10 +332,9 @@ model RentPayment {
   status                  PaymentStatus @default(PENDING)
   // Marca de una sola vía para el recordatorio de pago por push (ver paymentReminderService.js)
   // — evita reenviar el mismo aviso en cada corrida diaria del cron. Cada uno se dispara
-  // como máximo una vez por pago: "próximo" cuando faltan pocos días, "vencido" al pasar
-  // la fecha límite sin pagarse. `status` no sirve para esta comprobación porque sólo se
-  // recalcula al escribir el registro (crear/editar), no pasivamente con el paso del tiempo.
+  // como máximo una vez por pago: próximo, el día del vencimiento y vencido.
   upcomingReminderSentAt  DateTime?
+  dueReminderSentAt       DateTime?
   overdueReminderSentAt   DateTime?
   // Un recargo por mora es un RentPayment EXTRA ligado a la renta que se atrasó. Único:
   // una renta genera a lo mucho un recargo.
@@ -651,6 +653,7 @@ model RegistrationInvite {
 
 enum WhatsAppMessageKind {
   PAYMENT_UPCOMING
+  PAYMENT_DUE
   PAYMENT_OVERDUE
   PAYMENT_RECEIPT
   CONTRACT_SIGNED
@@ -720,7 +723,7 @@ model WhatsAppMessage {
 // Las credenciales de WhatsApp NO viven aquí, sino en el SQLite del worker.
 model WhatsAppSession {
   id           String                @id @default("default")
-  enabled      Boolean               @default(false) // interruptor general de envíos a inquilinos
+  enabled      Boolean               @default(true) // interruptor general de envíos a inquilinos
   status       WhatsAppSessionStatus @default(UNLINKED)
   phone        String?
   qr           String?               @db.Text

@@ -1,4 +1,6 @@
 import { prisma } from '../db/prisma.js';
+import { contractSignedMessage, isBackfilled } from '../whatsapp/messages.js';
+import { enqueue } from '../whatsapp/outbox.js';
 import { recordAudit } from './auditService.js';
 import { getMyTenant } from './meService.js';
 import { generatePdfBuffer } from './pdfService.js';
@@ -68,6 +70,16 @@ export const saveSignedCopy = async (contractId, files, adminId) => {
         create: { contractId, ...data },
         select: { id: true, createdAt: true },
       });
+      if (!current) {
+        const signed = await tx.contract.findUnique({
+          where: { id: contractId },
+          include: { tenant: { select: { fullName: true } }, property: { select: { name: true } } },
+        });
+        // Guardar la copia de un contrato que ya venía corriendo es poner al día el expediente.
+        if (signed.status === 'ACTIVE' && !isBackfilled(signed.startDate, data.createdAt)) {
+          await enqueue([contractSignedMessage(signed)], tx);
+        }
+      }
       // Reemplazarla borra la evidencia anterior.
       if (current) {
         await recordAudit(tx, {

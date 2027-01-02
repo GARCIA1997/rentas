@@ -12,7 +12,7 @@ import { isBackfilled, receiptMessage } from '../whatsapp/messages.js';
 const includeRelations = {
   tenant: { select: { id: true, fullName: true, phone: true } },
   property: { select: { id: true, name: true, address: true, city: true } },
-  contract: { select: { id: true, penaltyRules: true, status: true } },
+  contract: { select: { id: true, penaltyRules: true, status: true, signedCopy: { select: { id: true } } } },
   lateFee: { select: { id: true, amountDue: true, status: true } },
   proofs: {
     where: { status: 'PENDING' },
@@ -68,7 +68,8 @@ export const syncPayment = async (tx, id, { sendsReceipt = true } = {}) => {
   });
 
   const justSettled = isSettled && previousStatus !== 'PAID';
-  if (!sendsReceipt || !justSettled || isBackfilled(payment.dueDate, payment.createdAt)) return payment;
+  const isContractSigned = Boolean(payment.contract.signedCopy);
+  if (!sendsReceipt || !justSettled || !isContractSigned || isBackfilled(payment.dueDate, payment.createdAt)) return payment;
   const queued = await enqueue([receiptMessage(payment)], tx);
   return { ...payment, whatsappQueued: queued > 0 };
 };

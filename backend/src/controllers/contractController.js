@@ -49,6 +49,7 @@ const cancelValidators = [
 const signValidators = [
   body('includeDeposit').optional().isBoolean({ strict: true }).withMessage('Valor inválido'),
   body('rentCredit').optional().isFloat({ min: 0, max: 9999999999 }).withMessage('El descuento no puede ser negativo').toFloat(),
+  body('authorizesWhatsApp').optional().isBoolean({ strict: true }).withMessage('Valor inválido'),
 ];
 
 const runValidators = async (req, validators) => {
@@ -171,8 +172,8 @@ export const markSigned = async (req, res, next) => {
     if (!errors.isEmpty()) {
       return res.status(422).json({ errors: errors.array() });
     }
-    const { signedDigitallyPhone, includeDeposit, rentCredit } = req.body;
-    const contract = await contractService.markAsSigned(req.params.id, { signedDigitallyPhone, includeDeposit, rentCredit });
+    const { signedDigitallyPhone, includeDeposit, rentCredit, authorizesWhatsApp } = req.body;
+    const contract = await contractService.markAsSigned(req.params.id, { signedDigitallyPhone, includeDeposit, rentCredit, authorizesWhatsApp });
     res.json(contract);
   } catch (error) {
     next(error);

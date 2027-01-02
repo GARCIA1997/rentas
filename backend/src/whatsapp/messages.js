@@ -1,7 +1,7 @@
-import { legalUrl } from '../db/legalPages.js';
+import { appUrl, legalUrl } from '../db/legalPages.js';
 import { formatMoney } from '../utils/formatMoney.js';
 import { addDays, mexicoToday } from '../utils/mexicoDate.js';
-import { paymentConcept } from '../utils/paymentConcept.js';
+import { paymentConcept, receiptFolio } from '../utils/paymentConcept.js';
 
 // Construye cada mensaje como un registro para la cola: texto, referencia y clave de
 // idempotencia. Funciones puras: no tocan la base ni saben cómo se envía.
@@ -34,9 +34,16 @@ const compose = (...paragraphs) =>
     .filter(Boolean)
     .join('\n\n');
 
+// Quien tiene cuenta puede mandar su comprobante; a los demás no se les ofrece.
+const howToReport = (tenant) =>
+  tenant.userId ? `Si ya pagaste, envía tu comprobante desde la app:\n${appUrl('/profile')}` : 'Si ya pagaste, avísanos para registrarlo.';
+
 const details = (title, lines) => [`*${title}*`, ...lines.filter(Boolean)].join('\n');
 
-const reminder = (kind, payment, { intro, dueLabel, closing }) => ({
+// "Cargo extra" solo no dice qué se cobra.
+const extraDetail = ({ paymentType, notes }) => paymentType === 'EXTRA' && notes && `Detalle: ${notes}`;
+
+const reminder = (kind, payment, { intro, due, closing }) => ({
   kind,
   tenantId: payment.tenantId,
   referenceId: payment.id,
@@ -45,8 +52,9 @@ const reminder = (kind, payment, { intro, dueLabel, closing }) => ({
   body: compose(
     `${greeting(payment.tenant)}, ${intro}`,
     details(paymentConcept(payment), [
+      extraDetail(payment),
       `Propiedad: ${payment.property.name}`,
-      `${dueLabel}: ${formatWeekday(payment.dueDate)}`,
+      due,
       Number(payment.amountPaid) > 0 &&
         `Importe: ${formatMoney(payment.amountDue)}\nAbonado: ${formatMoney(payment.amountPaid)}`,
       `*Por pagar: ${formatMoney(balanceOf(payment))}*`,
@@ -58,15 +66,22 @@ const reminder = (kind, payment, { intro, dueLabel, closing }) => ({
 export const upcomingPaymentMessage = (payment) =>
   reminder('PAYMENT_UPCOMING', payment, {
     intro: 'te recordamos tu próximo pago.',
-    dueLabel: 'Fecha límite',
-    closing: 'Si ya pagaste, avísanos para registrarlo.',
+    due: `Fecha límite: ${formatWeekday(payment.dueDate)}`,
+    closing: howToReport(payment.tenant),
+  });
+
+export const duePaymentMessage = (payment) =>
+  reminder('PAYMENT_DUE', payment, {
+    intro: 'hoy es la fecha límite de tu pago.',
+    due: `Fecha límite: hoy, ${formatWeekday(payment.dueDate)}`,
+    closing: howToReport(payment.tenant),
   });
 
 export const overduePaymentMessage = (payment) =>
   reminder('PAYMENT_OVERDUE', payment, {
     intro: 'tienes un pago vencido.',
-    dueLabel: 'Venció',
-    closing: 'Si ya pagaste, avísanos para registrarlo. Si necesitas más tiempo, escríbenos.',
+    due: `Venció: ${formatWeekday(payment.dueDate)}`,
+    closing: `${howToReport(payment.tenant)}\n\nSi necesitas más tiempo, escríbenos.`,
   });
 
 export const receiptMessage = (payment) => ({
@@ -80,25 +95,25 @@ export const receiptMessage = (payment) => ({
   body: compose(
     `${greeting(payment.tenant)}, recibimos tu pago. ¡Gracias! Te compartimos tu recibo.`,
     details(paymentConcept(payment), [
+      extraDetail(payment),
       `Propiedad: ${payment.property.name}`,
       `Fecha de pago: ${formatDay(payment.transactions.at(-1).paidAt)}`,
+      `Folio: ${receiptFolio(payment.id)}`,
       `*Pagado: ${formatMoney(payment.amountPaid)}*`,
     ])
   ),
 });
 
-export const contractSignedMessage = (contract, { isElectronic = false } = {}) => ({
+/** La copia con firmas: sale al firmar electrónicamente o al guardar la que se firmó en papel. */
+export const contractSignedMessage = (contract) => ({
   kind: 'CONTRACT_SIGNED',
   tenantId: contract.tenantId,
   referenceId: contract.id,
-  // Sin representante el PDF saldría con el arrendador "No asignado".
-  hasDocument: Boolean(contract.representativeId),
-  // Clave propia: un contrato activado antes sin firmas ya mandó la otra.
-  dedupeKey: `CONTRACT_SIGNED:${contract.id}${isElectronic ? ':electronic' : ''}`,
+  hasDocument: true,
+  // Clave propia: antes se avisaba al activar el contrato, aunque no hubiera copia con firmas.
+  dedupeKey: `CONTRACT_SIGNED:${contract.id}:copy`,
   body: compose(
-    isElectronic
-      ? `${greeting(contract.tenant)}, tu contrato quedó firmado. Te compartimos tu copia con las firmas de ambas partes.`
-      : `${greeting(contract.tenant)}, tu contrato quedó activo.${contract.representativeId ? ' Te compartimos una copia.' : ''}`,
+    `${greeting(contract.tenant)}, tu contrato quedó firmado. Te compartimos tu copia con las firmas de ambas partes.`,
     details(contract.property.name, [
       `Inicia: ${formatDay(contract.startDate)}`,
       `Termina: ${formatDay(contract.endDate)}`,

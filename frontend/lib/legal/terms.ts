@@ -1,6 +1,6 @@
 import type { LegalSection } from './rules';
 
-export const TERMS_DATE = '2027-01-01';
+export const TERMS_DATE = '2027-01-02';
 
 export const TERMS: LegalSection[] = [
   {
@@ -43,7 +43,7 @@ export const TERMS: LegalSection[] = [
   {
     title: 'Avisos por WhatsApp y notificaciones',
     paragraphs: [
-      'Los recibos, recordatorios y avisos de tu contrato llegan por WhatsApp sólo si lo autorizas. Puedes retirar la autorización cuando quieras avisando al administrador.',
+      'Los recibos, recordatorios y avisos de tu contrato llegan por WhatsApp sólo si lo autorizas, por ejemplo al firmar tu contrato. Puedes salirte cuando quieras respondiendo BAJA o avisando al administrador.',
       'Las notificaciones del teléfono se activan y se apagan en Ajustes.',
     ],
   },

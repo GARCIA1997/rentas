@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { app } from '../src/index.js';
 import { prisma } from '../src/db/prisma.js';
 import { closeBrowser } from '../src/services/pdfService.js';
+import { sendPaymentReminders } from '../src/services/paymentReminderService.js';
 import { queueDailyNotices } from '../src/services/whatsappNoticeService.js';
 import * as outbox from '../src/whatsapp/outbox.js';
 import { acquireLease, getSession, releaseLease, takeCommand, updateSession } from '../src/whatsapp/session.js';
@@ -101,6 +102,13 @@ const main = async () => {
     prisma.rentPayment.create({
       data: { contractId: contract.id, tenantId: tenant.id, propertyId: property.id, amountDue: 5000, dueDate: day(dueDate), paymentMethod: 'MANUAL', ...extra },
     });
+  const uploadCopy = async () => {
+    const form = new FormData();
+    form.append('files', new Blob(['%PDF-1.4'], { type: 'application/pdf' }), 'papel.pdf');
+    const headers = { Authorization: `Bearer ${created.token}` };
+    const res = await fetch(`http://127.0.0.1:${PORT}/api/contracts/${contract.id}/signed-copy`, { method: 'POST', headers, body: form });
+    assert.equal(res.status, 201, await res.text());
+  };
   const consent = (optIn) => api(`/tenants/${tenant.id}/whatsapp-consent`, { method: 'PUT', body: { optIn } });
 
   console.log('\n▶ permisos y estado');
@@ -149,6 +157,14 @@ const main = async () => {
   console.log('\n▶ recordatorios');
   await prisma.contract.update({ where: { id: contract.id }, data: { status: 'ACTIVE' } });
   const provider = fakeProvider();
+  const unsigned = await newPayment('2027-03-03');
+  await step('sin la copia con firmas no se avisa, aunque el contrato esté activo', async () => {
+    assert.equal(await queueDailyNotices(NOW), 0);
+    const paid = await api(`/rent-payments/${unsigned.id}/mark-paid`, { method: 'POST', body: {} });
+    assert.ok(!paid.body.whatsappQueued);
+    assert.equal(await prisma.whatsAppMessage.count({ where: { tenantId: tenant.id } }), 0);
+  });
+  await prisma.signedCopy.create({ data: { contractId: contract.id, fileName: 'prueba.pdf' } });
   const soon = await newPayment('2027-03-04', { amountPaid: 1000 });
   const today = await newPayment('2027-03-02');
   const late = await newPayment('2027-02-27');
@@ -156,11 +172,29 @@ const main = async () => {
   await step('avisa próximos, hoy, vencidos recientes y fin de contrato; la deuda vieja no', async () => {
     assert.equal(await queueDailyNotices(NOW), 4);
     assert.equal((await only({ referenceId: soon.id })).kind, 'PAYMENT_UPCOMING');
-    assert.equal((await only({ referenceId: today.id })).kind, 'PAYMENT_UPCOMING');
+    assert.equal((await only({ referenceId: today.id })).kind, 'PAYMENT_DUE');
     assert.equal((await only({ referenceId: late.id })).kind, 'PAYMENT_OVERDUE');
     assert.equal(await prisma.whatsAppMessage.count({ where: { referenceId: old.id } }), 0);
   });
   await step('correr dos veces no duplica', async () => assert.equal(await queueDailyNotices(NOW), 0));
+  await step('en la app avisa una vez por etapa, y no los de un contrato cancelado', async () => {
+    const user = await prisma.user.create({ data: { phone: PHONE, firstName: 'Ana', lastName: 'Prueba', passwordHash: 'x', role: 'INQUILINO' } });
+    created.userId = user.id;
+    const logs = () => prisma.notificationLog.count({ where: { userId: user.id } });
+    await prisma.tenant.update({ where: { id: tenant.id }, data: { userId: user.id } });
+    await prisma.contract.update({ where: { id: contract.id }, data: { status: 'CANCELLED' } });
+    await sendPaymentReminders(NOW);
+    assert.equal(await logs(), 0);
+    await prisma.contract.update({ where: { id: contract.id }, data: { status: 'ACTIVE' } });
+    await sendPaymentReminders(NOW);
+    await sendPaymentReminders(NOW);
+    assert.equal(await logs(), 3);
+    // Con «En la app» apagado no entra a la bandeja.
+    await prisma.user.update({ where: { id: user.id }, data: { notificationsEnabled: false } });
+    await prisma.rentPayment.update({ where: { id: today.id }, data: { dueReminderSentAt: null } });
+    await sendPaymentReminders(NOW);
+    assert.equal(await logs(), 3);
+  });
   await step('fuera de horario no sale nada', async () => {
     assert.deepEqual(await drain(provider, { now: new Date('2027-03-02T05:00:00Z') }), []);
   });
@@ -187,9 +221,16 @@ const main = async () => {
     assert.equal((await api(`/rent-payments/${late.id}/mark-paid`, { method: 'POST', body: {} })).body.whatsappQueued, true);
     assert.deepEqual(await drain(provider), ['SENT']);
   });
-  await step('firmar avisa el contrato y su fin próximo se avisa una sola vez', async () => {
-    assert.equal((await api(`/contracts/${contract.id}/mark-signed`, { method: 'POST', body: {} })).status, 200);
+  await step('firmar en papel autoriza los avisos y guardar la copia envía el contrato', async () => {
+    await prisma.signedCopy.delete({ where: { contractId: contract.id } });
+    await prisma.tenant.update({ where: { id: tenant.id }, data: { whatsappOptInAt: null, whatsappOptOutAt: null } });
+    assert.equal((await api(`/contracts/${contract.id}/mark-signed`, { method: 'POST', body: { authorizesWhatsApp: true } })).status, 200);
+    assert.ok((await prisma.tenant.findUnique({ where: { id: tenant.id } })).whatsappOptInAt);
+    assert.equal(await prisma.whatsAppMessage.count({ where: { kind: 'CONTRACT_SIGNED' } }), 0);
+    await uploadCopy();
     await only({ kind: 'CONTRACT_SIGNED' });
+  });
+  await step('el fin próximo del contrato se avisa una sola vez', async () => {
     await queueDailyNotices(NOW);
     await queueDailyNotices(new Date('2027-03-10T16:00:00Z'));
     await only({ kind: 'CONTRACT_EXPIRING' });
@@ -242,6 +283,8 @@ const main = async () => {
     const row = await queueReceipt();
     assert.equal(await outbox.optOutByPhone(PHONE), 1);
     assert.equal((await row()).status, 'CANCELLED');
+    await outbox.optIn(tenant.id);
+    assert.equal((await prisma.tenant.findUnique({ where: { id: tenant.id } })).whatsappOptInAt, null, 'firmar en papel respeta la baja');
   });
   await step('con los envíos apagados sólo sale la prueba al admin', async () => {
     await consent(true);

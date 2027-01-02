@@ -7,6 +7,7 @@ import {
   signatureRequestMessage,
   contractExpiringMessage,
   contractSignedMessage,
+  duePaymentMessage,
   isBackfilled,
   overduePaymentMessage,
   receiptMessage,
@@ -53,10 +54,20 @@ test('un pago revertido y vuelto a registrar genera otro recibo', () => {
   );
 });
 
-test('el contrato sin representante se avisa sin PDF', () => {
-  const contract = { id: 'c1', tenantId: 't1', tenant: payment.tenant, property: payment.property, startDate: payment.dueDate, endDate: payment.dueDate, paymentDay: 5, monthlyRent: 5000 };
-  assert.equal(contractSignedMessage(contract).hasDocument, false);
-  assert.equal(contractSignedMessage({ ...contract, representativeId: 'r1' }).hasDocument, true);
+test('el aviso del día de pago dice que es hoy y usa su propia clave', () => {
+  const message = duePaymentMessage(payment);
+  assert.match(message.body, /hoy es la fecha límite de tu pago[^]*Fecha límite: hoy, martes 5 de enero/);
+  assert.notEqual(message.dedupeKey, upcomingPaymentMessage(payment).dedupeKey);
+});
+
+test('sólo quien tiene cuenta recibe el enlace para enviar su comprobante', () => {
+  assert.doesNotMatch(duePaymentMessage(payment).body, /comprobante/);
+  assert.match(duePaymentMessage({ ...payment, tenant: { ...payment.tenant, userId: 'u1' } }).body, /comprobante desde la app:\nhttps?:\/\/\S+\/profile/);
+});
+
+test('un cargo extra dice qué se cobra; las notas de una renta no salen', () => {
+  assert.match(upcomingPaymentMessage({ ...payment, paymentType: 'EXTRA', notes: 'Limpieza' }).body, /Cargo extra\*\nDetalle: Limpieza/);
+  assert.doesNotMatch(upcomingPaymentMessage({ ...payment, notes: 'Nota interna' }).body, /interna/);
 });
 
 test('distingue la puesta al día de un pago tardío', () => {
@@ -84,6 +95,7 @@ test('todo aviso al inquilino lleva el enlace legal y cómo darse de baja', () =
   const contract = { id: 'c1', tenant, property, startDate: payment.dueDate, endDate: payment.dueDate, paymentDay: 5, monthlyRent: 5000 };
   const messages = [
     upcomingPaymentMessage(payment),
+    duePaymentMessage(payment),
     overduePaymentMessage(payment),
     receiptMessage(payment),
     contractSignedMessage(contract),
