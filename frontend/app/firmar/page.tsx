@@ -35,6 +35,7 @@ function Signed({ signature, documentUrl }: { signature: PublicSignature; docume
 /** Aceptar, trazar la firma y confirmarla con el código. */
 function SignForm({ token, signature, onSigned }: { token: string; signature: PublicSignature; onSigned: (signature: PublicSignature) => void }) {
   const [isAccepted, setIsAccepted] = useState(false);
+  const [authorizesWhatsApp, setAuthorizesWhatsApp] = useState(signature.suggestsWhatsApp);
   const [strokes, setStrokes] = useState<SignatureStrokes>([]);
   const [hasCode, setHasCode] = useState(false);
   const [code, setCode] = useState('');
@@ -54,7 +55,7 @@ function SignForm({ token, signature, onSigned }: { token: string; signature: Pu
     setIsBusy(true);
     try {
       if (action === 'sign') {
-        onSigned(await signaturesApi.sign(token, { strokes, code, accepted: isAccepted }));
+        onSigned(await signaturesApi.sign(token, { strokes, code, accepted: isAccepted, authorizesWhatsApp }));
         return;
       }
       const { resendInSeconds } = await signaturesApi.sendCode(token);
@@ -77,6 +78,14 @@ function SignForm({ token, signature, onSigned }: { token: string; signature: Pu
       <FormSection title="Tu firma">
         <SwitchField label="Acepto el contrato" detail={signature.consentText} checked={isAccepted} onChange={setIsAccepted} />
         <SignatureField title={`Firma de ${signature.tenantName}`} strokes={strokes} onChange={setStrokes} />
+      </FormSection>
+      <FormSection footer="Es opcional y no cambia tu contrato. Si lo apagas, descarga tu copia aquí al terminar.">
+        <SwitchField
+          label="Recibir avisos por WhatsApp"
+          detail="Tu copia, recibos y recordatorios. Te sales respondiendo BAJA"
+          checked={authorizesWhatsApp}
+          onChange={setAuthorizesWhatsApp}
+        />
       </FormSection>
       {hasCode && (
         <FormSection

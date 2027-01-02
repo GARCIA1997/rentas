@@ -1,6 +1,7 @@
 import { prisma } from '../db/prisma.js';
 import { currentContract } from '../utils/currentContract.js';
-import { sendPushToUsers } from './pushService.js';
+import { notifyAdmins, notifyUsers } from './notificationService.js';
+import { hasSignedCopy } from '../utils/paymentNotice.js';
 import { enqueue } from '../whatsapp/outbox.js';
 import { reportUpdateMessage } from '../whatsapp/messages.js';
 
@@ -15,26 +16,19 @@ const STATUS_LABELS = {
 const tenantReportUrl = (reportId) => `/profile/reports/${reportId}`;
 const adminReportUrl = (tenantId, reportId) => `/tenants/${tenantId}/reports/${reportId}`;
 
-// El modelo NotificationLog nació pensado para WhatsApp (whatsappMessage NOT NULL) y nunca
-// se conectó a nada. Se reusa aquí como el texto de la notificación in-app — es el único
-// campo de texto que trae, y agregar uno nuevo sólo para renombrar hubiera sido una
-// migración sin beneficio real. Cada notificación in-app dispara además un push real
-// (Web Push estándar, vía pushService) con la misma URL de destino, para que tocar la
-// notificación del sistema operativo lleve directo a la conversación, no a un genérico.
-const notify = async (userIds, notificationType, message, url) => {
-  if (userIds.length === 0) return;
-  await prisma.notificationLog.createMany({
-    data: userIds.map((userId) => ({ userId, notificationType, whatsappMessage: message })),
-  });
-  await sendPushToUsers(userIds, { title: 'KsaRed', body: message, url });
+// Por WhatsApp sí se llega al inquilino que todavía no tiene cuenta en la app, pero sólo con un contrato
+// firmado. El aviso ya está guardado en el hilo: si encolar falla, no se le devuelve un error al admin.
+const notifyTenantByWhatsApp = async (report, eventId, text) => {
+  try {
+    const signed = await prisma.contract.count({ where: { tenantId: report.tenantId, ...hasSignedCopy } });
+    if (signed === 0) return;
+    await enqueue([
+      reportUpdateMessage({ tenantId: report.tenantId, tenant: report.tenant, reportId: report.id, eventId, text }),
+    ]);
+  } catch (err) {
+    console.error('No se pudo encolar el aviso de reporte por WhatsApp:', err);
+  }
 };
-
-// Por WhatsApp sí se llega al inquilino que todavía no tiene cuenta en la app. El aviso ya
-// está guardado en el hilo: si encolar falla, no se le devuelve un error al admin.
-const notifyTenantByWhatsApp = (report, eventId, text) =>
-  enqueue([
-    reportUpdateMessage({ tenantId: report.tenantId, tenant: report.tenant, reportId: report.id, eventId, text }),
-  ]).catch((err) => console.error('No se pudo encolar el aviso de reporte por WhatsApp:', err));
 
 const messageInclude = {
   sender: { select: { id: true, firstName: true, lastName: true, role: true } },
@@ -75,9 +69,7 @@ export const createReport = async (userId, { description }) => {
     },
   });
 
-  const admins = await prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } });
-  await notify(
-    admins.map((admin) => admin.id),
+  await notifyAdmins(
     'MAINTENANCE_REPORT',
     `${tenant.fullName} reportó una incidencia: ${report.description.slice(0, 140)}`,
     adminReportUrl(tenant.id, report.id)
@@ -166,9 +158,7 @@ export const addTenantMessage = async (userId, reportId, body) => {
     include: messageInclude,
   });
 
-  const admins = await prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } });
-  await notify(
-    admins.map((admin) => admin.id),
+  await notifyAdmins(
     'MAINTENANCE_REPORT',
     `${tenant.fullName} respondió en su reporte: ${message.body.slice(0, 140)}`,
     adminReportUrl(tenant.id, reportId)
@@ -193,7 +183,7 @@ export const addAdminMessage = async (reportId, senderId, body) => {
   });
 
   if (report.tenant.userId) {
-    await notify(
+    await notifyUsers(
       [report.tenant.userId],
       'REPORT_STATUS_CHANGED',
       `El administrador respondió tu reporte: ${message.body.slice(0, 140)}`,
@@ -221,7 +211,7 @@ export const updateReportStatus = async (id, status) => {
   });
 
   if (report.tenant.userId && status !== report.status) {
-    await notify(
+    await notifyUsers(
       [report.tenant.userId],
       'REPORT_STATUS_CHANGED',
       `Tu reporte cambió de estatus a: ${STATUS_LABELS[status]}`,

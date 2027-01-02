@@ -23,7 +23,7 @@ const payment = {
 
 test('el recibo liquidado detalla concepto, importe con letra y sin saldo', () => {
   const html = buildReceiptHtml(payment);
-  for (const text of ['ABCD1234', 'Renta de enero de 2027', '1 de 12', 'Cinco mil pesos 00/100 M.N.', 'Liquidado', 'Efectivo', '$0.00']) {
+  for (const text of ['ABCD1234', 'renta de enero de 2027', '1 de 12', 'Cinco mil pesos 00/100 M.N.', 'Liquidado', 'Efectivo', '$0.00']) {
     assert.ok(html.includes(text), text);
   }
   assert.ok(html.includes('Ana &lt;b&gt;López'));
@@ -43,8 +43,8 @@ test('el recibo de un abono dice cuánto falta', () => {
 
 test('lo que cubrió el depósito no se presenta como dinero recibido', () => {
   const html = buildReceiptHtml({ ...payment, transactions: [{ ...payment.transactions[0], method: 'DEPOSITO' }] });
-  assert.ok(html.includes('Cubierto con el depósito en garantía'));
-  assert.ok(!html.includes('Total recibido'));
+  assert.ok(html.includes('Del depósito en garantía de'));
+  assert.ok(!html.includes('Recibimos de'));
 });
 
 test('recibos, actas y liquidación llevan el enlace legal', () => {

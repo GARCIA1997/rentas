@@ -535,7 +535,7 @@ export const contractsApi = {
   generatePdf: (id: string, token: string) =>
     apiCall(`/api/contracts/${id}/generate-pdf`, { method: 'POST', token }) as Promise<Contract>,
   getTransfer: (id: string, token: string) => apiCall(`/api/contracts/${id}/transfer`, { token }) as Promise<TransferPreview>,
-  markSigned: (id: string, data: { signedDigitallyPhone: boolean; includeDeposit: boolean; rentCredit?: number }, token: string) =>
+  markSigned: (id: string, data: { signedDigitallyPhone: boolean; includeDeposit: boolean; rentCredit?: number; authorizesWhatsApp: boolean }, token: string) =>
     apiCall(`/api/contracts/${id}/mark-signed`, {
       method: 'POST',
       body: JSON.stringify(data),
@@ -745,6 +745,8 @@ export interface PublicSignature {
   documentOpenedAt: string | null;
   signedAt: string | null;
   consentText: string;
+  /** Falso si antes se dio de baja de los avisos. */
+  suggestsWhatsApp: boolean;
   property: { name: string; address: string; city: string };
   startDate: string;
   endDate: string;
@@ -770,7 +772,7 @@ export const signaturesApi = {
   publicDocumentUrl: (linkToken: string) => `${API_URL}/api/signatures/${encodeURIComponent(linkToken)}/document`,
   sendCode: (linkToken: string) =>
     apiCall(`/api/signatures/${encodeURIComponent(linkToken)}/code`, { method: 'POST' }) as Promise<{ resendInSeconds: number }>,
-  sign: (linkToken: string, data: { strokes: [number, number][][]; code: string; accepted: boolean }) =>
+  sign: (linkToken: string, data: { strokes: [number, number][][]; code: string; accepted: boolean; authorizesWhatsApp: boolean }) =>
     apiCall(`/api/signatures/${encodeURIComponent(linkToken)}`, { method: 'POST', body: JSON.stringify(data) }) as Promise<PublicSignature>,
 };
 
@@ -1120,7 +1122,7 @@ export const expensesApi = {
 export function buildWhatsAppReminderUrl(payment: RentPayment): string {
   const phone = payment.tenant?.phone?.replace(/\D/g, '') ?? '';
   // `status` sólo se recalcula al guardar el pago: la fecha es la que dice si ya venció.
-  const message = reminderText(payment, { isOverdue: daysUntil(payment.dueDate) < 0, legalUrl: legalUrl() });
+  const message = reminderText(payment, { daysLeft: daysUntil(payment.dueDate), legalUrl: legalUrl() });
   return `https://wa.me/52${phone}?text=${encodeURIComponent(message)}`;
 }
 
@@ -1185,6 +1187,8 @@ export interface WhatsAppStatus {
   qrImage: string | null;
   lastError: string | null;
   authorizedTenants: number;
+  /** Activos sin copia con firmas: a sus inquilinos no se les avisa. */
+  unsignedContracts: number;
   pending: number;
 }
 
@@ -1192,6 +1196,7 @@ export interface WhatsAppMessage {
   id: string;
   kind:
     | 'PAYMENT_UPCOMING'
+    | 'PAYMENT_DUE'
     | 'PAYMENT_OVERDUE'
     | 'PAYMENT_RECEIPT'
     | 'CONTRACT_SIGNED'

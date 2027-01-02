@@ -194,6 +194,11 @@ const main = async () => {
     }
   });
   const sign = (code, extra) => visit(`/signatures/${token}`, { method: 'POST', body: { strokes: STROKES, code, accepted: true, ...extra } });
+  await step('la baja se sugiere apagada en la página de firma', async () => {
+    assert.equal((await visit(`/signatures/${token}`)).body.suggestsWhatsApp, true);
+    await prisma.tenant.update({ where: { id: tenant.id }, data: { whatsappOptOutAt: new Date() } });
+    assert.equal((await visit(`/signatures/${token}`)).body.suggestsWhatsApp, false);
+  });
   await step('un código nuevo cancela el anterior que no salió', async () => {
     await askCode();
     await askCode();
@@ -236,7 +241,12 @@ const main = async () => {
   await step('dos envíos simultáneos firman una sola vez y activan el contrato', async () => {
     await askCode();
     const { code } = await row();
-    const results = await Promise.all([sign(code), sign(code)]);
+    // Autoriza al firmar: por eso sí le llega su copia.
+    await prisma.tenant.update({ where: { id: tenant.id }, data: { whatsappOptInAt: null } });
+    const approve = { authorizesWhatsApp: true };
+    const results = await Promise.all([sign(code, approve), sign(code, approve)]);
+    const signer = await prisma.tenant.findUnique({ where: { id: tenant.id } });
+    assert.ok(signer.whatsappOptInAt && !signer.whatsappOptOutAt);
     assert.deepEqual(results.map(({ status }) => status).sort(), [200, 409], JSON.stringify(results.map((r) => r.body)));
     const contract = await prisma.contract.findUnique({ where: { id: contractId }, include: { rentPayments: true, property: true } });
     assert.equal(contract.status, 'ACTIVE');

@@ -12,9 +12,10 @@ const assertWorkerOnline = async () => {
 };
 
 export const getStatus = async () => {
-  const [session, authorizedTenants, pending] = await Promise.all([
+  const [session, authorizedTenants, unsignedContracts, pending] = await Promise.all([
     getSession(),
     prisma.tenant.count({ where: { whatsappOptInAt: { not: null }, phone: { not: null } } }),
+    prisma.contract.count({ where: { status: 'ACTIVE', signedCopy: { is: null } } }),
     prisma.whatsAppMessage.count({ where: { status: { in: ['QUEUED', 'SENDING'] } } }),
   ]);
   const { enabled, status, phone, qr, pairingCode, lastError, command } = session;
@@ -28,6 +29,7 @@ export const getStatus = async () => {
     lastError,
     qrImage: qr ? await QRCode.toDataURL(qr, { margin: 1, width: 480 }) : null,
     authorizedTenants,
+    unsignedContracts,
     pending,
   };
 };
@@ -46,10 +48,10 @@ export const requestLink = async (phone) => {
   return getStatus();
 };
 
-// Desvincular también apaga los envíos: volver a vincular no debe reanudarlos sin querer.
+// El interruptor no cambia: los envíos están encendidos salvo que alguien los apague.
 export const requestUnlink = async () => {
   await assertWorkerOnline();
-  await updateSession({ command: 'UNLINK', commandPhone: null, enabled: false });
+  await updateSession({ command: 'UNLINK', commandPhone: null });
   return getStatus();
 };
 

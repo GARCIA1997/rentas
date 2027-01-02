@@ -84,7 +84,10 @@ export function ContractRecordsSection({
 
   return (
     <>
-      <FormSection title="Expediente">
+      <FormSection
+        title="Expediente"
+        footer={records.signedCopy ? undefined : 'Sin el contrato con firmas, el inquilino no recibe recordatorios ni recibos automáticos.'}
+      >
         <ListRow
           icon="history_edu"
           label="Contrato con firmas"

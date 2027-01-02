@@ -29,6 +29,6 @@ export const runOnce = async (provider, { now = new Date(), ...options } = {}) =
     return { result: null, waitMs: IDLE_MS };
   }
 
-  const result = await deliver(message, provider, options);
+  const result = await deliver(message, provider, { now, ...options });
   return { result, waitMs: result === 'CANCELLED' ? 0 : randomGapMs() };
 };

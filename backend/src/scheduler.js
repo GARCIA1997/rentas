@@ -35,7 +35,7 @@ export const startScheduler = () => {
     async () => {
       try {
         const result = await sendPaymentReminders();
-        console.log(`Recordatorios de pago enviados: ${result.upcomingSent} próximos, ${result.overdueSent} vencidos.`);
+        console.log(`Recordatorios de pago enviados: ${result.upcoming} próximos, ${result.due} del día, ${result.overdue} vencidos.`);
       } catch (err) {
         console.error('Error enviando recordatorios de pago:', err);
       }

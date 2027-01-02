@@ -16,6 +16,7 @@ const signValidators = [
   strokes,
   body('code').isString().matches(/^\d{6}$/).withMessage('El código tiene 6 dígitos'),
   body('accepted').custom((value) => value === true).withMessage('Acepta el contrato para firmarlo'),
+  body('authorizesWhatsApp').optional().isBoolean({ strict: true }).withMessage('Valor inválido'),
 ];
 
 const origin = (req) => ({ ip: req.ip, device: String(req.get('user-agent') ?? 'No identificado').slice(0, 300) });

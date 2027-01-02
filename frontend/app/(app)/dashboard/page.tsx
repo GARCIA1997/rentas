@@ -24,6 +24,7 @@ import {
 import { daysUntil, formatDate } from '@/lib/formatDate';
 import { formatMoney as money } from '@/lib/formatMoney';
 import { useToast } from '@/components/ToastProvider';
+import { PushPrompt } from '@/components/PushPrompt';
 import { NavigationBar } from '@/components/ios/NavigationBar';
 import { EmptyState, ListSkeleton } from '@/components/ios/Controls';
 import { FormSection, ValueRow } from '@/components/ios/Form';
@@ -110,6 +111,7 @@ function AdminDashboard() {
       <NavigationBar large showAccount title={`Hola, ${user?.firstName ?? ''}`} subtitle={currentPeriod()} />
 
       <main className="w-full max-w-5xl mx-auto px-4 pt-2 flex-1 space-y-6">
+        <PushPrompt />
         {isLoading ? (
           <ListSkeleton />
         ) : !stats ? (
@@ -251,6 +253,7 @@ function TenantDashboard() {
       <NavigationBar large showAccount title={`Hola, ${user?.firstName ?? ''}`} subtitle={tenant?.currentProperty?.name} />
 
       <main className="w-full max-w-5xl mx-auto flex-1 px-4 pt-2 space-y-6">
+        <PushPrompt />
         {isLoading ? (
           <ListSkeleton />
         ) : !tenant ? (

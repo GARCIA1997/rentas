@@ -46,6 +46,7 @@ const documents = {
 
 const notices = [
   messages.upcomingPaymentMessage(partial),
+  messages.duePaymentMessage({ ...payment, amountPaid: 0, tenant: { ...tenant, userId: 'u1' } }),
   messages.overduePaymentMessage(partial),
   messages.receiptMessage(payment),
   messages.contractSignedMessage(contract),

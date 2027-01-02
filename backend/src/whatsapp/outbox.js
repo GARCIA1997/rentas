@@ -25,8 +25,9 @@ export const SESSION_ID = 'default';
 export const enqueue = async (messages, tx = prisma) => {
   if (messages.length === 0) return 0;
 
-  const session = await tx.whatsAppSession.findUnique({ where: { id: SESSION_ID }, select: { enabled: true } });
-  if (!session?.enabled) return 0;
+  const session = await tx.whatsAppSession.findUnique({ where: { id: SESSION_ID }, select: { enabled: true, status: true } });
+  // Sin número vinculado no se acumula nada que salga de golpe el día que se vincule.
+  if (!session?.enabled || session.status === 'UNLINKED') return 0;
 
   const reachable = await tx.tenant.findMany({
     where: {
@@ -129,18 +130,30 @@ export const findSentText = async (providerMessageId) => {
 // Quien responde BAJA deja de recibir avisos, incluidos los que ya estaban en cola.
 export const optOutByPhone = async (phone) => {
   const tenants = await prisma.tenant.findMany({
-    where: { phone, whatsappOptInAt: { not: null } },
+    // También quien aún no había autorizado: firmar en papel no debe incluirlo después.
+    where: { phone, whatsappOptOutAt: null },
     select: { id: true },
   });
   await optOut(tenants.map((t) => t.id));
   return tenants.length;
 };
 
-export const optOut = (tenantIds) =>
-  prisma.$transaction([
-    prisma.tenant.updateMany({ where: { id: { in: tenantIds } }, data: { whatsappOptInAt: null } }),
-    prisma.whatsAppMessage.updateMany({
-      where: { tenantId: { in: tenantIds }, status: 'QUEUED' },
-      data: { status: 'CANCELLED', lastError: 'El inquilino retiró su autorización' },
-    }),
-  ]);
+export const optOut = async (tenantIds, tx) => {
+  if (!tx) return prisma.$transaction((own) => optOut(tenantIds, own));
+  await tx.tenant.updateMany({ where: { id: { in: tenantIds } }, data: { whatsappOptInAt: null, whatsappOptOutAt: new Date() } });
+  await tx.whatsAppMessage.updateMany({
+    // El código de firma lo pide él mismo y no depende de esta autorización.
+    where: { tenantId: { in: tenantIds }, status: 'QUEUED', kind: { not: 'SIGNATURE_CODE' } },
+    data: { status: 'CANCELLED', lastError: 'El inquilino retiró su autorización' },
+  });
+};
+
+/**
+ * Autoriza los avisos. `isExplicit` es una decisión expresa: del inquilino al firmar en su teléfono, o
+ * del administrador en su perfil. Sin ella se respeta una baja anterior.
+ */
+export const optIn = (tenantId, { isExplicit = false } = {}, tx = prisma) =>
+  tx.tenant.updateMany({
+    where: { id: tenantId, whatsappOptInAt: null, ...(!isExplicit && { whatsappOptOutAt: null }) },
+    data: { whatsappOptInAt: new Date(), whatsappOptOutAt: null },
+  });

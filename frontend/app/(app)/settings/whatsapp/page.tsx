@@ -23,6 +23,7 @@ const statusLabels: Record<WhatsAppStatus['status'], string> = {
 
 const kindLabels: Record<WhatsAppMessage['kind'], string> = {
   PAYMENT_UPCOMING: 'Pago próximo',
+  PAYMENT_DUE: 'Día de pago',
   PAYMENT_OVERDUE: 'Pago vencido',
   PAYMENT_RECEIPT: 'Recibo',
   CONTRACT_SIGNED: 'Contrato firmado',
@@ -120,7 +121,7 @@ export default function WhatsAppSettingsPage() {
   const handleUnlink = async () => {
     const confirmed = await confirm({
       title: 'Desvincular número',
-      message: 'Se cerrará la sesión y se apagarán los envíos. Lo que esté en cola queda detenido.',
+      message: 'Se cerrará la sesión y nada saldrá hasta vincular un número. Lo que lleve menos de 3 días en cola sale entonces.',
       confirmLabel: 'Desvincular',
       destructive: true,
     });
@@ -145,10 +146,11 @@ export default function WhatsAppSettingsPage() {
             )}
             {status.workerOnline && <FormError>{status.lastError}</FormError>}
 
-            <FormSection footer="Es un solo número para todos los administradores. Para cambiarlo, desvincula primero el actual.">
+            <FormSection footer="Es un solo número para todos los administradores. Para cambiarlo, desvincula primero el actual. Un contrato sin su copia con firmas no genera avisos.">
               <ValueRow label="Estado">{status.workerOnline ? statusLabels[status.status] : 'Apagado'}</ValueRow>
               {status.phone && <ValueRow label="Número">{status.phone}</ValueRow>}
               <ValueRow label="Inquilinos con autorización">{status.authorizedTenants}</ValueRow>
+              <ValueRow label="Contratos activos sin firmas">{status.unsignedContracts}</ValueRow>
               <ValueRow label="En cola">{status.pending}</ValueRow>
             </FormSection>
 

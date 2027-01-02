@@ -33,7 +33,9 @@ const compose = (payment: MessagePayment, legalUrl: string, intro: string, lines
     .filter(Boolean)
     .join('\n\n');
 
-export const reminderText = (payment: MessagePayment, { isOverdue, legalUrl }: { isOverdue: boolean; legalUrl: string }) => {
+export const reminderText = (payment: MessagePayment, { daysLeft, legalUrl }: { daysLeft: number; legalUrl: string }) => {
+  const isOverdue = daysLeft < 0;
+  const isToday = daysLeft === 0;
   const day = format(payment.dueDate, { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', '');
   const partial =
     Number(payment.amountPaid) > 0
@@ -42,8 +44,8 @@ export const reminderText = (payment: MessagePayment, { isOverdue, legalUrl }: {
   return compose(
     payment,
     legalUrl,
-    isOverdue ? 'tienes un pago vencido.' : 'te recordamos tu próximo pago.',
-    [`${isOverdue ? 'Venció' : 'Fecha límite'}: ${day}`, ...partial, `*Por pagar: ${formatMoney(balanceOf(payment))}*`],
+    isOverdue ? 'tienes un pago vencido.' : isToday ? 'hoy es la fecha límite de tu pago.' : 'te recordamos tu próximo pago.',
+    [`${isOverdue ? 'Venció' : 'Fecha límite'}: ${isToday ? 'hoy, ' : ''}${day}`, ...partial, `*Por pagar: ${formatMoney(balanceOf(payment))}*`],
     `Si ya pagaste, avísanos para registrarlo.${isOverdue ? ' Si necesitas más tiempo, escríbenos.' : ''}`
   );
 };

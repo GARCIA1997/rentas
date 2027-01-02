@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs/promises';
 import { prisma } from '../db/prisma.js';
 import { electronicSignatureBasis, resolveJurisdiction } from '../db/legalFramework.js';
-import { enqueue } from '../whatsapp/outbox.js';
+import { enqueue, optIn, optOut } from '../whatsapp/outbox.js';
 import { signatureCodeMessage, signatureRequestMessage } from '../whatsapp/messages.js';
 import { getSession, isWorkerOnline } from '../whatsapp/session.js';
 import { recordAudit, runAsActor } from './auditService.js';
@@ -41,7 +41,7 @@ const isPending = (signature) => Boolean(signature) && !signature.signedAt && si
 const withContract = {
   contract: {
     include: {
-      tenant: { select: { fullName: true } },
+      tenant: { select: { fullName: true, whatsappOptOutAt: true } },
       property: { select: { name: true, address: true, city: true } },
     },
   },
@@ -258,6 +258,8 @@ export const getPublicSignature = async (token) => {
     documentOpenedAt: signature.documentOpenedAt,
     signedAt: signature.signedAt,
     consentText: CONSENT_TEXT,
+    // Así aparece el interruptor de avisos: encendido, salvo que ya se haya dado de baja.
+    suggestsWhatsApp: !contract.tenant.whatsappOptOutAt,
     property: contract.property,
     startDate: contract.startDate,
     endDate: contract.endDate,
@@ -341,7 +343,7 @@ const readOriginal = async ({ fileName, documentHash }) => {
   return original;
 };
 
-export const signContract = async (token, { strokes, code }, { ip, device }) => {
+export const signContract = async (token, { strokes, code, authorizesWhatsApp }, { ip, device }) => {
   const pending = await verifyCode((await findUnsigned(token)).id, code);
   const { contract } = pending;
   const evidence = {
@@ -366,6 +368,10 @@ export const signContract = async (token, { strokes, code }, { ip, device }) => 
           data: { ...evidence, code: null, signedHash: sha256(signedPdf) },
         });
         if (count === 0) throw { status: 409, message: 'Esta solicitud cambió. Abre el enlace de nuevo.' };
+        // Antes de activar: de esto depende que reciba su copia. Una página abierta antes de existir
+        // el interruptor no lo manda, y entonces no cambia nada.
+        if (authorizesWhatsApp) await optIn(contract.tenantId, { isExplicit: true }, tx);
+        else if (authorizesWhatsApp === false) await optOut([contract.tenantId], tx);
         const admin = await tx.user.findUnique({ where: { id: pending.landlordUserId }, select: { phone: true } });
         await tx.signedCopy.create({ data: { contractId: contract.id, fileName: copyName } });
         const signature = { signedAt: evidence.signedAt, adminPhone: admin?.phone ?? null };

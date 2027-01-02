@@ -180,7 +180,7 @@ Frontend: `npm run dev`, `npm run build`, `npm run lint`, `npx tsc --noEmit`.
 - **`PushSubscription` es 1:N con `User`**, no 1:1 — un mismo usuario puede tener varias
   suscripciones activas (un navegador/dispositivo por suscripción). `endpoint` es único a nivel
   de tabla porque es el identificador real de esa suscripción ante el navegador/push service.
-- **`RentPayment.upcomingReminderSentAt`/`overdueReminderSentAt`** son la marca de "ya se
+- **`RentPayment.upcomingReminderSentAt`/`dueReminderSentAt`/`overdueReminderSentAt`** son la marca de "ya se
   avisó" del cron de recordatorios de pago (ver sección "Recordatorios de pago" más abajo) —
   sin ellos, cada corrida diaria reenviaría el mismo push. No confundir con `status`, que sólo
   se recalcula al escribir el registro.
@@ -635,7 +635,7 @@ controller, sin ruta. En vez de crear modelos nuevos se conectaron los existente
   no leídas del usuario) en vez de tracking por notificación individual — se dispara al abrir la
   campana. Suficiente para el volumen de esta app; no hay endpoint de marcar una sola.
 
-`reportService.js` centraliza el fan-out en un helper `notify()`: crea el `NotificationLog`
+`notificationService.js` centraliza el fan-out en `notifyUsers()`/`notifyAdmins()`: crea el `NotificationLog`
 (in-app, lo que ve la campana) **y** llama a `sendPushToUsers()` (push real, ver abajo) con la
 misma URL de deep-link. Nuevo reporte → fan-out a todos los admins
 (`prisma.user.findMany({ where: { role: 'ADMIN' } })`); nuevo mensaje o cambio de estatus →
@@ -696,26 +696,21 @@ detalle porque:
 del bloque `isEntryPoint` de `index.js` — igual que `app.listen()` — para que **no**
 se dispare al importar `app` en los tests ni en el smoke test.
 
-- Cada `RentPayment` recibe **como máximo dos** avisos en toda su vida: uno cuando
-  faltan ≤3 días para `dueDate` ("próximo a vencer") y otro si llega a vencerse sin
-  pagarse ("vencido") — nunca un recordatorio diario repetido. Los campos
-  `upcomingReminderSentAt`/`overdueReminderSentAt` en `RentPayment` son la marca de
-  "ya se avisó"; la corrida diaria sólo considera pagos donde el campo correspondiente
-  sigue `null`.
-- **Deliberadamente no usa `RentPayment.status`** para decidir qué está vencido:
-  `status` sólo se recalcula al escribir el registro (crear/editar, ver
-  `computeStatus()` en `rentPaymentService.js`), así que un pago sin tocar puede seguir
-  marcado `PENDING` mucho después de su fecha límite. El scheduler compara `dueDate`
-  contra `mexicoToday()`, no contra el instante actual: `dueDate` se guarda a medianoche UTC,
-  y comparar con `now` a las 9:00 daba por vencido un pago el mismo día en que tocaba pagarlo.
-  `paidDate: null` es el filtro de "todavía debe algo" — coherente con que el único
-  camino que marca un pago como pagado (`markAsPaid`) siempre pone `amountPaid` y
-  `paidDate` juntos, nunca uno sin el otro.
+- Cada `RentPayment` recibe **como máximo tres** avisos: cuando faltan 1 a 3 días, el mismo día del
+  vencimiento y una vez ya vencido (hasta 7 días de atraso). Las marcas `*ReminderSentAt` evitan repetirlos.
+- **`utils/paymentNotice.js` decide qué se avisa y en qué etapa**, para el push y para WhatsApp: no poner
+  otro filtro en cada servicio. Compara `dueDate` contra `mexicoToday()`, no contra el instante actual.
+- **Sin copia con firmas no hay avisos** (`hasSignedCopy`, lo pidió Alejandro): ni recordatorios, ni recibo
+  automático, ni fin de contrato, ni WhatsApp de reportes. `signedAt` no basta, porque un contrato se puede
+  marcar como firmado sin estarlo. Quedan fuera los mensajes de la propia firma y, en la app, las respuestas
+  a reportes y comprobantes que inició el inquilino.
+- "En la app" (`User.notificationsEnabled`) sólo gobierna la bandeja; el push se apaga por dispositivo.
+  Ambos pasan por `notifyUsers()`.
+- `PushPrompt`, en Inicio, ofrece activar el push: el navegador no permite encenderlo sin un toque.
 - Sólo se notifica a tenants con cuenta vinculada (`tenant.userId` no nulo) — mismo
   criterio que reportes. El deep-link del push apunta a `/dashboard` (ahí vive el
   resumen "Próximo pago" del inquilino).
-- Reusa el mismo par notificación-in-app + Web Push que `reportService.js`
-  (`NotificationLog` + `sendPushToUsers`), bajo `NotificationType.PAYMENT_REMINDER`
+- Usa `notificationService.js` (`NotificationLog` + Web Push), bajo `NotificationType.PAYMENT_REMINDER`
   (existía en el enum desde la migración inicial, sin conectar hasta ahora).
 
 ## Cobranza: abonos, mora, comprobantes y gastos
@@ -748,7 +743,9 @@ se dispare al importar `app` en los tests ni en el smoke test.
 
 ## Recibos y avisos
 
-- `services/pdfDocument.js` es el encabezado, los estilos y el pie con el enlace legal de recibos, actas y
+- El recibo está redactado como uno en papel ("Recibimos de … la cantidad de …"). Los títulos usan una
+  tipografía con serifa que en producción es FreeSerif, de `ttf-freefont` en el Dockerfile.
+- `services/pdfDocument.js` es el membrete, los estilos y el pie con el enlace legal de recibos, actas y
   liquidación. Los contratos no lo usan: su formato vive en la plantilla con la que se firmaron.
 - **Hay recibo desde el primer abono**, no sólo al liquidar: las reglas publicadas y la Ley Inquilinaria
   (art. 10) piden uno por cada pago. Con saldo sale como "Recibo de pago parcial". Por WhatsApp automático
@@ -898,15 +895,18 @@ Si WhatsApp se cae, cobrar sigue funcionando.
 | `baileysProvider.js` | **Único que conoce Baileys.** Para pasar a WhatsApp Cloud API se reemplaza éste |
 | `session.js` | Fila única `WhatsAppSession`: estado, órdenes de la API y arrendamiento del worker |
 
-Qué se encola: recibo al liquidar un pago (`rentPaymentService`), contrato al firmar
-(`contractService`), respuestas y cambios de estatus de un reporte (`reportService`), y a las
-9:00 los pagos próximos/vencidos y el fin de contrato a 60 y 30 días (`whatsappNoticeService`).
+Qué se encola: recibo al liquidar un pago (`rentPaymentService`), la copia con firmas al firmar
+electrónicamente (`contractService`) o al subir la de papel (`signedCopyService`), respuestas y cambios de estatus de un reporte (`reportService`), y a las
+9:00 los pagos próximos, del día y vencidos, y el fin de contrato a 60 y 30 días (`whatsappNoticeService`).
 
 **Tres candados antes de que salga algo**: el contenedor sólo existe con
-`COMPOSE_PROFILES=whatsapp`; `WhatsAppSession.enabled` nace en `false`; y cada inquilino necesita
-`whatsappOptInAt`. La prueba al admin es lo único que ignora los dos últimos. El código de firma ignora sólo la
+`COMPOSE_PROFILES=whatsapp`; el interruptor `WhatsAppSession.enabled`, que nace encendido (lo pidió
+Alejandro) pero sin número vinculado no acumula nada; y cada inquilino necesita `whatsappOptInAt`. La prueba al admin es lo único que ignora los dos últimos. El código de firma ignora sólo la
 autorización y el horario, porque lo pide el propio inquilino en ese momento.
 
+- **La autorización se obtiene al firmar** (decisión de Alejandro), no se da por hecha: el inquilino la ve
+  encendida en `/firmar` y puede apagarla; en papel la marca el administrador. Una baja queda en
+  `whatsappOptOutAt` y firmar en papel no la revierte (`optIn` en `outbox.js`).
 - **La idempotencia es `dedupeKey` único**, no una marca en `RentPayment`. Repetir un evento o el
   cron no duplica; mover el vencimiento o volver a registrar un pago revertido sí genera otro.
 - **Un mensaje interrumpido queda `UNCONFIRMED` y no se reenvía solo**: no se sabe si llegó.
@@ -924,7 +924,7 @@ autorización y el horario, porque lo pide el propio inquilino en ese momento.
   subirla, probar con otro número y revisar sus avisos de seguridad.
 
 `npm run test:whatsapp` prueba todo contra Postgres con un proveedor falso (vacía la cola de esa
-base). Encenderlo: `COMPOSE_PROFILES=whatsapp` en el `.env`, `up -d`, y Ajustes → WhatsApp.
+base). Encenderlo: `COMPOSE_PROFILES=whatsapp` en el `.env`, `up -d`, y vincular el número en Ajustes → WhatsApp.
 Apagarlo: `docker compose ... stop whatsapp` además de quitar la variable, porque `up -d` no
 detiene un contenedor cuyo perfil se desactivó.
 
